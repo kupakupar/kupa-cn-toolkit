@@ -1,3 +1,9 @@
+---
+trigger: always_on
+alwaysApply: true
+description: Windows PowerShell 7 命令行避坑与超时防卡死规范
+---
+
 # Windows PowerShell 7 命令行避坑与防卡死规范
 
 - Windows 终端默认运行 `pwsh`（PowerShell 7），转义符为反引号 `` ` `` 而非 `\`：**严禁在双引号内使用 Bash 风格 `\"` 转义**。

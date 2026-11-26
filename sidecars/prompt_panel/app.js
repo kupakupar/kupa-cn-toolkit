@@ -178,7 +178,7 @@
 
       const cliVer = ds?.clientVersion || cn.clientVersion || 'unknown';
       const dictVer = cn.bundledCnVersion || '2.35.2';
-      const toolVer = d.pluginVersion || '1.0.0';
+      const toolVer = d.pluginVersion || '1.0.1';
       $('client-meta').textContent = `Antigravity v${cliVer} · 汉化词库 v${dictVer} · 工具箱 v${toolVer}`;
     }
 

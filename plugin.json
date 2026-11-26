@@ -1,7 +1,7 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "开源 Antigravity 客户端中文增强与效率工具箱：集成界面全量汉化（覆盖 v2.35.2）、上下文监控圆环、右键打开存放位置、思考内容展开极速译中、侧边栏新旧对话自动与一键中文标题、全局简体中文回复规范及 Windows PowerShell 7 命令行守卫。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -1,12 +1,12 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "1.0.0",
-  "tag": "v1.0.0",
-  "publishedAt": "2026-11-26T16:46:06.597Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v1.0.0/kupa-cn-toolkit-v1.0.0.zip",
-  "sha256": "7788fd6b29fc070f3c6fcd9e12e9dd8ada937899b80ad33c7ad87b95070bf963",
-  "size": 417977,
-  "requiresAsarReinstall": true,
-  "changelog": "Kupa CN Toolkit v1.0.0 独立开源首发：移除所有提示词注入与私有云依赖，集成 Antigravity v2.35.2 全量汉化、上下文监控圆环、右键打开存放位置、顶部工具栏纯 Logo 图标与磁吸悬浮控制窗、思考内容展开极速译中、侧边栏新旧对话自动与一键中文标题及 Windows PowerShell 7 命令行守卫。"
+  "version": "1.0.1",
+  "tag": "v1.0.1",
+  "publishedAt": "2026-11-26T17:20:43.936Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v1.0.1/kupa-cn-toolkit-v1.0.1.zip",
+  "sha256": "98c30763fc801b65f961d76f047b915bb7167a1df78f359f0429d4410de63af3",
+  "size": 419016,
+  "requiresAsarReinstall": false,
+  "changelog": "Kupa CN Toolkit v1.0.1：将 Sidecar 后台自动标题轮询从 8 秒全量翻页大幅降压为 45 秒单接口轻量检测，减少 90%+ Language Server RPC 压力；新增父进程与语言服务端口失活自毁守护彻底杜绝僵尸 Sidecar 堆积；补齐全局简体中文与 PowerShell 7 静态规则 YAML frontmatter，消除 Invalid rule trigger 报错。"
 }

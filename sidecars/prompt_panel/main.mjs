@@ -7,12 +7,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import net from 'node:net';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
-import { callLocalLsRpc } from '../../lib/ls-rpc.mjs';
+import { callLocalLsRpc, parseLsEndpoint } from '../../lib/ls-rpc.mjs';
 import {
   applyTranslatedTitles,
   collectPendingEnglishTitles,
@@ -27,8 +28,11 @@ const PLUGIN_ROOT = resolve(__dirname, '..', '..');
 const require = createRequire(import.meta.url);
 const RUNNING_STATUS_RE = /RUNNING|BUSY|IN_PROGRESS/i;
 const DESKTOP_STATUS_TTL_MS = 30_000;
-const AUTO_TITLE_POLL_MS = 8_000;
+const AUTO_TITLE_INIT_DELAY_MS = 10_000;
+const AUTO_TITLE_POLL_MS = 45_000;
 const AUTO_TITLE_RECENT_WINDOW_MS = 60 * 60 * 1000;
+const LS_WATCHDOG_MS = 30_000;
+const LS_WATCHDOG_MAX_FAILS = 2;
 
 const trajectoryMetaCache = {
   titles: new Map(),
@@ -36,12 +40,16 @@ const trajectoryMetaCache = {
   summaries: null,
   pendingEnglishCount: 0,
   fetchedAt: 0,
+  fullAttemptedAt: 0,
+  fullFetched: false,
   ok: false,
   pending: null,
 };
 
 let autoTitleInitTimer = null;
 let autoTitleTimer = null;
+let lsWatchdogTimer = null;
+let lsConnectFailStreak = 0;
 let autoTitleRunning = false;
 let historyTitleTranslating = false;
 let titleMutationQueue = Promise.resolve();
@@ -138,7 +146,7 @@ function readPluginVersion() {
   } catch {
     // Ignore manifest read error.
   }
-  return '1.0.0';
+  return '1.0.1';
 }
 
 function getCachedDesktopStatus({ force = false } = {}) {
@@ -242,7 +250,7 @@ function getCachedCnStatus({ force = false } = {}) {
   }
 }
 
-function syncTrajectoryMetaFromSummaries(summaries) {
+function syncTrajectoryMetaFromSummaries(summaries, { preservePendingCount = false, markFullFetched = false } = {}) {
   if (!summaries || typeof summaries !== 'object') return;
   const nextTitles = new Map(trajectoryMetaCache.titles);
   const nextRunning = new Set();
@@ -256,11 +264,22 @@ function syncTrajectoryMetaFromSummaries(summaries) {
   }
   trajectoryMetaCache.titles = nextTitles;
   trajectoryMetaCache.running = nextRunning;
-  trajectoryMetaCache.summaries = summaries;
-  trajectoryMetaCache.pendingEnglishCount = collectPendingEnglishTitles(summaries, {
-    mode: 'history',
-    limit: 0,
-  }).length;
+  const shouldPreserve = preservePendingCount && trajectoryMetaCache.fullFetched;
+  if (shouldPreserve) {
+    trajectoryMetaCache.summaries = {
+      ...(trajectoryMetaCache.summaries || {}),
+      ...summaries,
+    };
+  } else {
+    trajectoryMetaCache.summaries = summaries;
+    trajectoryMetaCache.pendingEnglishCount = collectPendingEnglishTitles(summaries, {
+      mode: 'history',
+      limit: 0,
+    }).length;
+  }
+  if (markFullFetched) {
+    trajectoryMetaCache.fullFetched = true;
+  }
   trajectoryMetaCache.ok = true;
   trajectoryMetaCache.fetchedAt = Date.now();
 }
@@ -309,31 +328,45 @@ function enqueueTitleTask(fn) {
   return run;
 }
 
-async function fetchFreshSummaries(addr, csrf, timeoutMs = 3000) {
+async function fetchFreshSummaries(addr, csrf, timeoutMs = 3000, { includeConversationList = true } = {}) {
   const invokeRpc = (method, bodyObj, rpcOpts) => callLocalLsRpc(addr, csrf, method, bodyObj, rpcOpts);
-  const [convRes, trajRes] = await Promise.allSettled([
-    listAllConversations(invokeRpc, { pageSize: 100, maxPages: 5, includeArchived: false, timeoutMs }),
-    invokeRpc('GetAllCascadeTrajectories', { excludeSubtrajectories: true }, { timeoutMs }),
-  ]);
+  let convList = null;
+  let trajMap = null;
 
-  if (convRes.status === 'rejected' && trajRes.status === 'rejected') {
-    throw convRes.reason || trajRes.reason;
+  if (!includeConversationList) {
+    const trajRes = await invokeRpc('GetAllCascadeTrajectories', { excludeSubtrajectories: true }, { timeoutMs });
+    trajMap =
+      trajRes?.trajectorySummaries && typeof trajRes.trajectorySummaries === 'object'
+        ? trajRes.trajectorySummaries
+        : null;
+  } else {
+    const [convRes, trajRes] = await Promise.allSettled([
+      listAllConversations(invokeRpc, { pageSize: 100, maxPages: 5, includeArchived: false, timeoutMs }),
+      invokeRpc('GetAllCascadeTrajectories', { excludeSubtrajectories: true }, { timeoutMs }),
+    ]);
+
+    if (convRes.status === 'rejected' && trajRes.status === 'rejected') {
+      throw convRes.reason || trajRes.reason;
+    }
+
+    convList = convRes.status === 'fulfilled' && Array.isArray(convRes.value) ? convRes.value : null;
+    trajMap =
+      trajRes.status === 'fulfilled' &&
+      trajRes.value?.trajectorySummaries &&
+      typeof trajRes.value.trajectorySummaries === 'object'
+        ? trajRes.value.trajectorySummaries
+        : null;
   }
-
-  const convList = convRes.status === 'fulfilled' && Array.isArray(convRes.value) ? convRes.value : null;
-  const trajMap =
-    trajRes.status === 'fulfilled' &&
-    trajRes.value?.trajectorySummaries &&
-    typeof trajRes.value.trajectorySummaries === 'object'
-      ? trajRes.value.trajectorySummaries
-      : null;
 
   if (!convList && !trajMap) {
     return null;
   }
 
   const summaries = mergeConversationSummaries(convList, trajMap);
-  syncTrajectoryMetaFromSummaries(summaries);
+  syncTrajectoryMetaFromSummaries(summaries, {
+    preservePendingCount: !includeConversationList,
+    markFullFetched: Boolean(includeConversationList),
+  });
   return summaries;
 }
 
@@ -350,7 +383,9 @@ async function autoTranslateRecentTitles() {
   try {
     await enqueueTitleTask(async () => {
       if (shutdownCompleted || historyTitleTranslating) return;
-      const summaries = await fetchFreshSummaries(addr, csrf, 2500).catch(() => null);
+      const summaries = await fetchFreshSummaries(addr, csrf, 2500, { includeConversationList: false }).catch(
+        () => null
+      );
       if (!summaries) return;
 
       const processedMap = readTranslatedTitlesMap();
@@ -489,11 +524,12 @@ async function translateHistoryEnglishTitles() {
 
 function refreshTrajectoryMeta() {
   if (trajectoryMetaCache.pending) return trajectoryMetaCache.pending;
+  trajectoryMetaCache.fullAttemptedAt = Date.now();
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387';
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
   const pending = (async () => {
     try {
-      await fetchFreshSummaries(addr, csrf, 2500);
+      await fetchFreshSummaries(addr, csrf, 2500, { includeConversationList: true });
     } catch {
       // Ignore transient LS RPC error and keep previous cache.
     } finally {
@@ -520,7 +556,7 @@ function actionError(status, message, code = 'bad_request') {
 }
 
 async function buildStateResponse(clientEtag = '', { force = false } = {}) {
-  if (trajectoryMetaCache.fetchedAt === 0 && !trajectoryMetaCache.pending) {
+  if (!trajectoryMetaCache.fullFetched && trajectoryMetaCache.fullAttemptedAt === 0 && !trajectoryMetaCache.pending) {
     void refreshTrajectoryMeta();
   }
   const core = {
@@ -667,6 +703,90 @@ bridgeServer.listen(0, '127.0.0.1', () => {
   }
 });
 
+function probeTcpEndpoint(host, port, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    let socket;
+    try {
+      socket = net.createConnection({ host, port });
+    } catch {
+      finish(false);
+      return;
+    }
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => {
+      try {
+        socket.destroy();
+      } catch {}
+      finish(true);
+    });
+    socket.once('timeout', () => {
+      try {
+        socket.destroy();
+      } catch {}
+      finish(false);
+    });
+    socket.once('error', () => {
+      try {
+        socket.destroy();
+      } catch {}
+      finish(false);
+    });
+  });
+}
+
+function startParentLsWatchdog() {
+  if (lsWatchdogTimer || shutdownCompleted) return;
+  const rawAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  if (!rawAddr) return;
+
+  let endpoint = null;
+  try {
+    endpoint = parseLsEndpoint(rawAddr);
+  } catch {
+    return;
+  }
+
+  let checking = false;
+  lsWatchdogTimer = setInterval(async () => {
+    if (shutdownCompleted || checking) return;
+    checking = true;
+    try {
+      if (process.ppid && process.ppid > 1) {
+        try {
+          process.kill(process.ppid, 0);
+        } catch (err) {
+          if (err?.code === 'ESRCH') {
+            shutdown();
+            process.exit(0);
+          }
+        }
+      }
+
+      const reachable = await probeTcpEndpoint(endpoint.host, endpoint.port, 1500);
+      if (reachable) {
+        lsConnectFailStreak = 0;
+      } else {
+        lsConnectFailStreak++;
+        if (lsConnectFailStreak >= LS_WATCHDOG_MAX_FAILS) {
+          shutdown();
+          process.exit(0);
+        }
+      }
+    } finally {
+      checking = false;
+    }
+  }, LS_WATCHDOG_MS);
+  if (typeof lsWatchdogTimer.unref === 'function') {
+    lsWatchdogTimer.unref();
+  }
+}
+
 function shutdown() {
   if (shutdownCompleted) return;
   shutdownCompleted = true;
@@ -677,6 +797,10 @@ function shutdown() {
   if (autoTitleTimer) {
     clearInterval(autoTitleTimer);
     autoTitleTimer = null;
+  }
+  if (lsWatchdogTimer) {
+    clearInterval(lsWatchdogTimer);
+    lsWatchdogTimer = null;
   }
   removeBridgeInfo(process.pid);
   try {
@@ -775,11 +899,12 @@ app.api('/api/desktop/action', async (data) => {
 autoTitleInitTimer = setTimeout(() => {
   autoTitleInitTimer = null;
   void autoTranslateRecentTitles();
-}, 1500);
+}, AUTO_TITLE_INIT_DELAY_MS);
 if (typeof autoTitleInitTimer.unref === 'function') autoTitleInitTimer.unref();
 autoTitleTimer = setInterval(() => {
   void autoTranslateRecentTitles();
 }, AUTO_TITLE_POLL_MS);
 if (typeof autoTitleTimer.unref === 'function') autoTitleTimer.unref();
+startParentLsWatchdog();
 
 app.run();

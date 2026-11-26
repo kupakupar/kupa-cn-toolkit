@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/kupakupar/kupa-cn-toolkit/main/inst
 
 ### 手动安装
 
-1. 从 [Releases](https://github.com/kupakupar/kupa-cn-toolkit/releases) 下载 `kupa-cn-toolkit-v1.0.0.zip`；
+1. 从 [Releases](https://github.com/kupakupar/kupa-cn-toolkit/releases) 下载 `kupa-cn-toolkit-v1.0.1.zip`；
 2. 解压至 `~/.gemini/config/plugins/prompt-injector/`（确保目录内直接包含 `plugin.json`）；
 3. 启动 Antigravity 后运行 `node lib/cn-runner.cjs --action install-all --auto-restart`，或打开控制窗点击 **一键全套安装 / 升级恢复**。
 
