@@ -1,0 +1,12 @@
+{
+  "name": "kupa-cn-toolkit",
+  "displayName": "Kupa CN Toolkit",
+  "version": "1.0.0",
+  "tag": "v1.0.0",
+  "publishedAt": "2026-11-26T16:46:06.597Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v1.0.0/kupa-cn-toolkit-v1.0.0.zip",
+  "sha256": "7788fd6b29fc070f3c6fcd9e12e9dd8ada937899b80ad33c7ad87b95070bf963",
+  "size": 417977,
+  "requiresAsarReinstall": true,
+  "changelog": "Kupa CN Toolkit v1.0.0 独立开源首发：移除所有提示词注入与私有云依赖，集成 Antigravity v2.35.2 全量汉化、上下文监控圆环、右键打开存放位置、顶部工具栏纯 Logo 图标与磁吸悬浮控制窗、思考内容展开极速译中、侧边栏新旧对话自动与一键中文标题及 Windows PowerShell 7 命令行守卫。"
+}

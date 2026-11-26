@@ -1,0 +1,785 @@
+/**
+ * Kupa CN Toolkit Sidecar Backend.
+ * - Serves the control panel Web UI & local loopback bridge for desktop host.
+ * - Manages Chinese localization / file-reveal / desktop loader status and settings.
+ * - Runs background English sidebar title detection & one-click batch history title translation.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SidecarApp, Response } from 'sidecar_sdk';
+import { callLocalLsRpc } from '../../lib/ls-rpc.mjs';
+import {
+  applyTranslatedTitles,
+  collectPendingEnglishTitles,
+  listAllConversations,
+  mergeConversationSummaries,
+  readTranslatedTitlesMap,
+  translateTitlesBatch,
+} from '../../lib/title-translator.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = resolve(__dirname, '..', '..');
+const require = createRequire(import.meta.url);
+const RUNNING_STATUS_RE = /RUNNING|BUSY|IN_PROGRESS/i;
+const DESKTOP_STATUS_TTL_MS = 30_000;
+const AUTO_TITLE_POLL_MS = 8_000;
+const AUTO_TITLE_RECENT_WINDOW_MS = 60 * 60 * 1000;
+
+const trajectoryMetaCache = {
+  titles: new Map(),
+  running: new Set(),
+  summaries: null,
+  pendingEnglishCount: 0,
+  fetchedAt: 0,
+  ok: false,
+  pending: null,
+};
+
+let autoTitleInitTimer = null;
+let autoTitleTimer = null;
+let autoTitleRunning = false;
+let historyTitleTranslating = false;
+let titleMutationQueue = Promise.resolve();
+let shutdownCompleted = false;
+
+let desktopInstaller = null;
+try {
+  desktopInstaller = require('../../desktop/install-desktop.cjs');
+} catch {
+  desktopInstaller = null;
+}
+
+let cnCore = null;
+try {
+  cnCore = require('../../lib/cn-core.cjs');
+} catch {
+  cnCore = null;
+}
+
+let desktopStatusCache = { at: 0, value: null };
+let cnStatusCache = { at: 0, value: null };
+
+function getDataDir() {
+  const override = process.env.PROMPT_INJECTOR_DATA_DIR?.trim();
+  if (override) return resolve(override);
+  return join(homedir(), '.gemini', 'config', 'plugin-data', 'prompt-injector');
+}
+
+function bridgeFilePath() {
+  return join(getDataDir(), 'runtime-bridge.json');
+}
+
+function atomicWriteJson(filePath, data) {
+  const payload = JSON.stringify(data, null, 2) + '\n';
+  const rand = randomBytes(4).toString('hex');
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${rand}.tmp`;
+  mkdirSync(dirname(filePath), { recursive: true });
+  try {
+    writeFileSync(tmpPath, payload, 'utf-8');
+    try {
+      renameSync(tmpPath, filePath);
+    } catch {
+      writeFileSync(filePath, payload, 'utf-8');
+    }
+  } finally {
+    try {
+      if (existsSync(tmpPath)) unlinkSync(tmpPath);
+    } catch {
+      // Ignore temp cleanup error.
+    }
+  }
+}
+
+function writeBridgeInfo(info) {
+  atomicWriteJson(bridgeFilePath(), {
+    pid: process.pid,
+    port: Number(info.port),
+    secret: String(info.secret),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function readBridgeInfo() {
+  try {
+    const file = bridgeFilePath();
+    if (!existsSync(file)) return null;
+    const data = JSON.parse(readFileSync(file, 'utf-8'));
+    if (!data || !Number.isInteger(data.port) || data.port <= 0 || typeof data.secret !== 'string' || !data.secret) {
+      return null;
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function removeBridgeInfo(expectedPid = process.pid) {
+  try {
+    const cur = readBridgeInfo();
+    if (cur && cur.pid === expectedPid && existsSync(bridgeFilePath())) {
+      unlinkSync(bridgeFilePath());
+    }
+  } catch {
+    // Ignore cleanup errors.
+  }
+}
+
+function readPluginVersion() {
+  try {
+    const manifest = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'plugin.json'), 'utf-8'));
+    if (typeof manifest?.version === 'string' && manifest.version.trim()) {
+      return manifest.version.trim();
+    }
+  } catch {
+    // Ignore manifest read error.
+  }
+  return '1.0.0';
+}
+
+function getCachedDesktopStatus({ force = false } = {}) {
+  if (!desktopInstaller) {
+    return { supported: false, detectError: '桌面挂载模块未就绪', installed: false };
+  }
+  const now = Date.now();
+  if (!force && desktopStatusCache.value && now - desktopStatusCache.at < DESKTOP_STATUS_TTL_MS) {
+    return desktopStatusCache.value;
+  }
+  try {
+    const val = desktopInstaller.inspectDesktopStatus({ skipLog: true });
+    desktopStatusCache = { at: now, value: val };
+    return val;
+  } catch (err) {
+    return { supported: false, detectError: err?.message || '检测失败', installed: false };
+  }
+}
+
+const THOUGHT_BUILTIN_MODELS = [
+  { id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', label: 'Gemini 2.5 Flash (极速)', group: 'fast' },
+  { id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE', label: 'Gemini 2.5 Flash Lite (超极速)', group: 'fast' },
+];
+const THOUGHT_MODELS_TTL_MS = 300_000;
+let lsModelsCache = { addr: '', fetchedAt: 0, accountModels: [], pending: null };
+
+async function listCnTranslationModels() {
+  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  let accountModels = lsModelsCache.accountModels;
+  const fresh =
+    lsModelsCache.addr === addr &&
+    lsModelsCache.fetchedAt > 0 &&
+    Date.now() - lsModelsCache.fetchedAt < THOUGHT_MODELS_TTL_MS;
+
+  if (addr && !fresh) {
+    if (!lsModelsCache.pending) {
+      lsModelsCache.pending = (async () => {
+        try {
+          const j = await callLocalLsRpc(addr, csrf, 'GetUserStatus', {}, {
+            timeoutMs: 2500,
+            connectHeader: true,
+          });
+          const cfgs =
+            j?.userStatus?.cascadeModelConfigData?.clientModelConfigs ||
+            j?.cascadeModelConfigData?.clientModelConfigs ||
+            [];
+          if (Array.isArray(cfgs)) {
+            const next = [];
+            const seen = new Set();
+            for (const c of cfgs) {
+              const id = String(c?.modelOrAlias?.model || '').trim();
+              const label = String(c?.label || c?.modelId || id).trim();
+              if (!id || seen.has(id)) continue;
+              if (/image|audio|tts|embed|video/i.test(id) || /orchestrator/i.test(label + id)) continue;
+              seen.add(id);
+              next.push({ id, label, group: 'account' });
+            }
+            lsModelsCache = { addr, fetchedAt: Date.now(), accountModels: next, pending: null };
+            return next;
+          }
+        } catch {
+          // 静默兜底保留内置极速模型
+        } finally {
+          lsModelsCache.pending = null;
+        }
+        return lsModelsCache.accountModels;
+      })();
+    }
+    accountModels = await lsModelsCache.pending;
+  }
+
+  const models = [];
+  const seen = new Set();
+  for (const b of THOUGHT_BUILTIN_MODELS) {
+    seen.add(b.id);
+    models.push(b);
+  }
+  for (const a of accountModels) {
+    if (seen.has(a.id)) continue;
+    seen.add(a.id);
+    models.push(a);
+  }
+  return { models };
+}
+
+function getCachedCnStatus({ force = false } = {}) {
+  if (!cnCore) {
+    return { detectError: '中文增强模块未就绪', updateCovered: false };
+  }
+  const now = Date.now();
+  if (!force && cnStatusCache.value && now - cnStatusCache.at < DESKTOP_STATUS_TTL_MS) {
+    return cnStatusCache.value;
+  }
+  try {
+    const val = cnCore.inspectEnvironment({ syncInitialState: true, skipLog: true });
+    cnStatusCache = { at: now, value: val };
+    return val;
+  } catch (err) {
+    return { detectError: err?.message || '检测失败', updateCovered: false };
+  }
+}
+
+function syncTrajectoryMetaFromSummaries(summaries) {
+  if (!summaries || typeof summaries !== 'object') return;
+  const nextTitles = new Map(trajectoryMetaCache.titles);
+  const nextRunning = new Set();
+  for (const [id, item] of Object.entries(summaries)) {
+    const key = String(id).toLowerCase();
+    const title = String(item?.annotations?.title || item?.summary || '').trim();
+    if (title) nextTitles.set(key, title);
+    if (RUNNING_STATUS_RE.test(String(item?.status || ''))) {
+      nextRunning.add(key);
+    }
+  }
+  trajectoryMetaCache.titles = nextTitles;
+  trajectoryMetaCache.running = nextRunning;
+  trajectoryMetaCache.summaries = summaries;
+  trajectoryMetaCache.pendingEnglishCount = collectPendingEnglishTitles(summaries, {
+    mode: 'history',
+    limit: 0,
+  }).length;
+  trajectoryMetaCache.ok = true;
+  trajectoryMetaCache.fetchedAt = Date.now();
+}
+
+function syncTranslatedRecordsIntoCache(records) {
+  if (!Array.isArray(records) || !records.length) return;
+  const nextTitles = new Map(trajectoryMetaCache.titles);
+  const nextSummaries =
+    trajectoryMetaCache.summaries && typeof trajectoryMetaCache.summaries === 'object'
+      ? { ...trajectoryMetaCache.summaries }
+      : null;
+  for (const rec of records) {
+    const convId = String(rec?.convId || '').trim();
+    const title = String(rec?.title || '').trim();
+    if (!convId || !title) continue;
+    const key = convId.toLowerCase();
+    nextTitles.set(key, title);
+    if (nextSummaries) {
+      const matchedKey = Object.prototype.hasOwnProperty.call(nextSummaries, convId)
+        ? convId
+        : Object.keys(nextSummaries).find((k) => k.toLowerCase() === key);
+      if (matchedKey && nextSummaries[matchedKey]) {
+        nextSummaries[matchedKey] = {
+          ...nextSummaries[matchedKey],
+          annotations: {
+            ...(nextSummaries[matchedKey].annotations || {}),
+            title,
+          },
+        };
+      }
+    }
+  }
+  trajectoryMetaCache.titles = nextTitles;
+  if (nextSummaries) {
+    trajectoryMetaCache.summaries = nextSummaries;
+    trajectoryMetaCache.pendingEnglishCount = collectPendingEnglishTitles(nextSummaries, {
+      mode: 'history',
+      limit: 0,
+    }).length;
+  }
+}
+
+function enqueueTitleTask(fn) {
+  const run = titleMutationQueue.then(fn, fn);
+  titleMutationQueue = run.catch(() => {});
+  return run;
+}
+
+async function fetchFreshSummaries(addr, csrf, timeoutMs = 3000) {
+  const invokeRpc = (method, bodyObj, rpcOpts) => callLocalLsRpc(addr, csrf, method, bodyObj, rpcOpts);
+  const [convRes, trajRes] = await Promise.allSettled([
+    listAllConversations(invokeRpc, { pageSize: 100, maxPages: 5, includeArchived: false, timeoutMs }),
+    invokeRpc('GetAllCascadeTrajectories', { excludeSubtrajectories: true }, { timeoutMs }),
+  ]);
+
+  if (convRes.status === 'rejected' && trajRes.status === 'rejected') {
+    throw convRes.reason || trajRes.reason;
+  }
+
+  const convList = convRes.status === 'fulfilled' && Array.isArray(convRes.value) ? convRes.value : null;
+  const trajMap =
+    trajRes.status === 'fulfilled' &&
+    trajRes.value?.trajectorySummaries &&
+    typeof trajRes.value.trajectorySummaries === 'object'
+      ? trajRes.value.trajectorySummaries
+      : null;
+
+  if (!convList && !trajMap) {
+    return null;
+  }
+
+  const summaries = mergeConversationSummaries(convList, trajMap);
+  syncTrajectoryMetaFromSummaries(summaries);
+  return summaries;
+}
+
+async function autoTranslateRecentTitles() {
+  if (shutdownCompleted || autoTitleRunning || historyTitleTranslating) return;
+  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387').trim();
+  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  if (!addr) return;
+
+  const cnState = getCachedCnStatus()?.state || cnCore?.readState?.() || null;
+  if (!cnState || cnState.autoChineseTitle === false) return;
+
+  autoTitleRunning = true;
+  try {
+    await enqueueTitleTask(async () => {
+      if (shutdownCompleted || historyTitleTranslating) return;
+      const summaries = await fetchFreshSummaries(addr, csrf, 2500).catch(() => null);
+      if (!summaries) return;
+
+      const processedMap = readTranslatedTitlesMap();
+      const activeIds = new Set(trajectoryMetaCache.running);
+      const pending = collectPendingEnglishTitles(summaries, {
+        mode: 'auto',
+        processedMap,
+        activeIds,
+        recentWindowMs: AUTO_TITLE_RECENT_WINDOW_MS,
+        limit: 10,
+      });
+      if (!pending.length) return;
+
+      const invokeRpc = (method, bodyObj, rpcOpts) => callLocalLsRpc(addr, csrf, method, bodyObj, rpcOpts);
+      const translated = await translateTitlesBatch(
+        pending.map((it) => ({ title: it.effectiveTitle })),
+        { state: cnState, invokeRpc }
+      );
+      const source = cnState.thoughtTranslateEngine === 'google' ? 'google' : 'llm';
+      const pairs = pending
+        .map((it, idx) => ({
+          convId: it.convId,
+          title: translated[idx],
+          originalTitle: it.effectiveTitle,
+          source,
+        }))
+        .filter((p) => Boolean(p.title));
+      if (!pairs.length) return;
+
+      const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
+      if (applyRes.records.length) {
+        syncTranslatedRecordsIntoCache(applyRes.records);
+      }
+    });
+  } catch {
+    // 后台自动译名静默兜底，绝不影响 Sidecar 主循环
+  } finally {
+    autoTitleRunning = false;
+  }
+}
+
+async function translateHistoryEnglishTitles() {
+  if (historyTitleTranslating) {
+    return {
+      ok: true,
+      busy: true,
+      total: 0,
+      translated: 0,
+      skipped: 0,
+      failed: 0,
+      remaining: trajectoryMetaCache.pendingEnglishCount,
+      message: '历史标题翻译正在进行中',
+    };
+  }
+  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387').trim();
+  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  if (!addr) {
+    throw actionError(400, '尚未连接到 Antigravity 语言服务，请稍后重试', 'ls_unavailable');
+  }
+
+  historyTitleTranslating = true;
+  try {
+    return await enqueueTitleTask(async () => {
+      const cnState = getCachedCnStatus({ force: true })?.state || cnCore?.readState?.() || {};
+      let summaries = null;
+      try {
+        summaries = await fetchFreshSummaries(addr, csrf, 4000);
+      } catch (err) {
+        throw actionError(502, err?.message || '无法读取 Antigravity 会话列表', 'ls_fetch_failed');
+      }
+      if (!summaries) {
+        throw actionError(502, '未能获取有效的会话列表数据', 'ls_empty_summaries');
+      }
+
+      const pending = collectPendingEnglishTitles(summaries, { mode: 'history', limit: 200 });
+      if (!pending.length) {
+        trajectoryMetaCache.pendingEnglishCount = 0;
+        return {
+          ok: true,
+          total: 0,
+          translated: 0,
+          skipped: 0,
+          failed: 0,
+          remaining: 0,
+          message: '当前侧边栏历史标题均已为中文，无需翻译',
+        };
+      }
+
+      const invokeRpc = (method, bodyObj, rpcOpts) => callLocalLsRpc(addr, csrf, method, bodyObj, rpcOpts);
+      let translated = [];
+      try {
+        translated = await translateTitlesBatch(
+          pending.map((it) => ({ title: it.effectiveTitle })),
+          { state: cnState, invokeRpc }
+        );
+      } catch (err) {
+        throw actionError(502, err?.message || '历史标题批量翻译失败', 'title_translate_failed');
+      }
+
+      const source = cnState.thoughtTranslateEngine === 'google' ? 'google' : 'llm';
+      const pairs = [];
+      let untranslated = 0;
+      for (let i = 0; i < pending.length; i++) {
+        if (translated[i]) {
+          pairs.push({
+            convId: pending[i].convId,
+            title: translated[i],
+            originalTitle: pending[i].effectiveTitle,
+            source,
+          });
+        } else {
+          untranslated++;
+        }
+      }
+
+      const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
+      if (applyRes.records.length) {
+        syncTranslatedRecordsIntoCache(applyRes.records);
+      }
+      await fetchFreshSummaries(addr, csrf, 2500).catch(() => null);
+
+      return {
+        ok: true,
+        total: pending.length,
+        translated: applyRes.applied,
+        skipped: untranslated,
+        failed: applyRes.failed,
+        remaining: trajectoryMetaCache.pendingEnglishCount,
+        engine: source,
+      };
+    });
+  } finally {
+    historyTitleTranslating = false;
+  }
+}
+
+function refreshTrajectoryMeta() {
+  if (trajectoryMetaCache.pending) return trajectoryMetaCache.pending;
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387';
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  const pending = (async () => {
+    try {
+      await fetchFreshSummaries(addr, csrf, 2500);
+    } catch {
+      // Ignore transient LS RPC error and keep previous cache.
+    } finally {
+      trajectoryMetaCache.pending = null;
+    }
+  })();
+  trajectoryMetaCache.pending = pending;
+  return pending;
+}
+
+function computeEtag(payload) {
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
+}
+
+function jsonError(status, message, code = 'bad_request') {
+  return new Response(JSON.stringify({ error: message, code }), {
+    status,
+    contentType: 'application/json; charset=utf-8',
+  });
+}
+
+function actionError(status, message, code = 'bad_request') {
+  return Object.assign(new Error(message), { httpStatus: status, code });
+}
+
+async function buildStateResponse(clientEtag = '', { force = false } = {}) {
+  if (trajectoryMetaCache.fetchedAt === 0 && !trajectoryMetaCache.pending) {
+    void refreshTrajectoryMeta();
+  }
+  const core = {
+    pluginVersion: readPluginVersion(),
+    desktop: getCachedDesktopStatus({ force }),
+    cnToolkit: getCachedCnStatus({ force }),
+    cnTitleStats: {
+      pendingEnglishCount: trajectoryMetaCache.pendingEnglishCount,
+      translating: historyTitleTranslating,
+      metaReady: trajectoryMetaCache.ok,
+    },
+  };
+  const etag = computeEtag(core);
+  if (clientEtag && clientEtag === etag) {
+    return { unchanged: true, etag };
+  }
+  return { ...core, etag };
+}
+
+// 启动时同步静态中文规范与 PowerShell 避坑规范文件
+try {
+  if (cnCore) {
+    const initState = cnCore.readState();
+    cnCore.syncCnLanguageRuleFile(initState.cnLanguageRule);
+    cnCore.syncPwshGuardRuleFile(initState.pwshCommandGuard);
+  }
+} catch {
+  // Ignore startup rule sync error.
+}
+
+async function handlePanelAction(action, data = {}) {
+  switch (action) {
+    case 'state': {
+      const etag = typeof data?.etag === 'string' ? data.etag : '';
+      const force = data?.force === true || data?.force === '1' || data?.force === 'true';
+      return await buildStateResponse(etag, { force });
+    }
+    case 'desktop.status': {
+      return getCachedDesktopStatus({ force: true });
+    }
+    case 'desktop.install':
+    case 'desktop.uninstall': {
+      if (!desktopInstaller) {
+        throw actionError(500, '桌面挂载模块未就绪', 'desktop_unavailable');
+      }
+      const op = action === 'desktop.install' ? 'install' : 'uninstall';
+      try {
+        const res = desktopInstaller.dispatchDesktopAction(op, data || {});
+        desktopStatusCache = { at: 0, value: null };
+        cnStatusCache = { at: 0, value: null };
+        return res;
+      } catch (err) {
+        throw actionError(400, err?.message || '调度桌面操作失败', 'desktop_action_failed');
+      }
+    }
+    case 'cn.status': {
+      return getCachedCnStatus({ force: true });
+    }
+    case 'cn.models': {
+      return listCnTranslationModels();
+    }
+    case 'cn.settings': {
+      if (!cnCore) {
+        throw actionError(500, '中文增强模块未就绪', 'cn_unavailable');
+      }
+      try {
+        const cnStatus = cnCore.updateSettings(data || {});
+        cnStatusCache = { at: Date.now(), value: cnStatus };
+        return { ...(await buildStateResponse('')), cnStatus };
+      } catch (err) {
+        throw actionError(400, err?.message || '更新中文增强设置失败', 'cn_settings_failed');
+      }
+    }
+    case 'cn.action': {
+      if (!cnCore) {
+        throw actionError(500, '中文增强模块未就绪', 'cn_unavailable');
+      }
+      try {
+        const res = cnCore.dispatchAction(data || {});
+        cnStatusCache = { at: 0, value: null };
+        desktopStatusCache = { at: 0, value: null };
+        return res;
+      } catch (err) {
+        throw actionError(400, err?.message || '调度中文增强操作失败', 'cn_action_failed');
+      }
+    }
+    case 'cn.translateHistoryTitles': {
+      const historyTitleResult = await translateHistoryEnglishTitles();
+      return { ...(await buildStateResponse('')), historyTitleResult };
+    }
+    default:
+      throw actionError(400, `未知操作: ${action}`, 'unknown_action');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Loopback-only internal bridge server for desktop main host
+// ---------------------------------------------------------------------------
+const hookSecret = randomBytes(32).toString('hex');
+const bridgeServer = createServer(async (req, res) => {
+  if (req.method !== 'POST' || req.url !== '/bridge') {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  if (req.headers['x-hook-secret'] !== hookSecret) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'unauthorized' }));
+    return;
+  }
+  let body = '';
+  req.on('data', (chunk) => {
+    body += chunk;
+    if (body.length > 512 * 1024) {
+      res.writeHead(413);
+      res.end();
+      req.destroy();
+    }
+  });
+  req.on('end', async () => {
+    try {
+      const payload = body ? JSON.parse(body) : {};
+      const act = String(payload?.action || '').trim();
+      const out = await handlePanelAction(act, payload?.data || {});
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, data: out }));
+    } catch (err) {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: err?.message || '操作失败',
+          code: err?.code || 'bridge_error',
+        })
+      );
+    }
+  });
+});
+
+bridgeServer.listen(0, '127.0.0.1', () => {
+  const addr = bridgeServer.address();
+  if (addr && typeof addr === 'object') {
+    writeBridgeInfo({ port: addr.port, secret: hookSecret });
+  }
+});
+
+function shutdown() {
+  if (shutdownCompleted) return;
+  shutdownCompleted = true;
+  if (autoTitleInitTimer) {
+    clearTimeout(autoTitleInitTimer);
+    autoTitleInitTimer = null;
+  }
+  if (autoTitleTimer) {
+    clearInterval(autoTitleTimer);
+    autoTitleTimer = null;
+  }
+  removeBridgeInfo(process.pid);
+  try {
+    bridgeServer.close();
+  } catch {
+    // Ignore close errors.
+  }
+}
+
+process.on('exit', () => shutdown());
+process.on('SIGINT', () => {
+  shutdown();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  shutdown();
+  process.exit(0);
+});
+
+// ---------------------------------------------------------------------------
+// Sidecar Web UI & HTTP API
+// ---------------------------------------------------------------------------
+const app = new SidecarApp();
+
+function registerApiAction(pathName, actionName, method = 'POST') {
+  app.api(
+    pathName,
+    async (data) => {
+      try {
+        return await handlePanelAction(actionName, data);
+      } catch (err) {
+        return jsonError(err?.httpStatus || 400, err?.message || '操作失败', err?.code || 'bad_request');
+      }
+    },
+    method
+  );
+}
+
+function getStaticAssetVersion(filePath) {
+  try {
+    const content = readFileSync(filePath, 'utf-8');
+    return createHash('sha256').update(content).digest('hex').slice(0, 8);
+  } catch {
+    return '0';
+  }
+}
+
+const NO_CACHE_HEADERS = {
+  'Cache-Control': 'no-store, max-age=0',
+  Pragma: 'no-cache',
+};
+
+app.page('/', () => {
+  const cssVer = getStaticAssetVersion(join(__dirname, 'styles.css'));
+  const jsVer = getStaticAssetVersion(join(__dirname, 'app.js'));
+  const html = readFileSync(join(__dirname, 'index.html'), 'utf-8')
+    .replace('href="/styles.css"', `href="/styles.css?v=${cssVer}"`)
+    .replace('src="/app.js"', `src="/app.js?v=${jsVer}"`);
+  return new Response(html, {
+    contentType: 'text/html; charset=utf-8',
+    headers: NO_CACHE_HEADERS,
+  });
+});
+
+app.api('/styles.css', () => new Response(readFileSync(join(__dirname, 'styles.css'), 'utf-8'), {
+  contentType: 'text/css; charset=utf-8',
+  headers: NO_CACHE_HEADERS,
+}), 'GET');
+
+app.api('/app.js', () => new Response(readFileSync(join(__dirname, 'app.js'), 'utf-8'), {
+  contentType: 'application/javascript; charset=utf-8',
+  headers: NO_CACHE_HEADERS,
+}), 'GET');
+
+registerApiAction('/api/state', 'state', 'GET');
+registerApiAction('/api/desktop/status', 'desktop.status', 'GET');
+registerApiAction('/api/cn/status', 'cn.status', 'GET');
+registerApiAction('/api/cn/models', 'cn.models', 'GET');
+registerApiAction('/api/cn/settings', 'cn.settings', 'POST');
+registerApiAction('/api/cn/action', 'cn.action', 'POST');
+registerApiAction('/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST');
+
+app.api('/api/desktop/action', async (data) => {
+  const op = String(data?.action || '').trim();
+  const mapped = op === 'install' ? 'desktop.install' : op === 'uninstall' ? 'desktop.uninstall' : '';
+  if (!mapped) {
+    return jsonError(400, '不支持的桌面挂载操作', 'invalid_desktop_action');
+  }
+  try {
+    return await handlePanelAction(mapped, data);
+  } catch (err) {
+    return jsonError(err?.httpStatus || 400, err?.message || '操作失败', err?.code || 'bad_request');
+  }
+}, 'POST');
+
+autoTitleInitTimer = setTimeout(() => {
+  autoTitleInitTimer = null;
+  void autoTranslateRecentTitles();
+}, 1500);
+if (typeof autoTitleInitTimer.unref === 'function') autoTitleInitTimer.unref();
+autoTitleTimer = setInterval(() => {
+  void autoTranslateRecentTitles();
+}, AUTO_TITLE_POLL_MS);
+if (typeof autoTitleTimer.unref === 'function') autoTitleTimer.unref();
+
+app.run();

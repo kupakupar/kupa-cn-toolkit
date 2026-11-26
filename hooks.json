@@ -1,0 +1,24 @@
+{
+  "kupa-cn-toolkit": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node hooks/command-guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node hooks/auto-title.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kupa CN Toolkit</title>
+  <script src="/preload.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="loading" class="loading" aria-live="polite" aria-busy="true">
+    <div class="skel-header">
+      <span class="skel skel-line" style="width: 48%; height: 14px"></span>
+      <span class="skel skel-line" style="width: 68%"></span>
+    </div>
+    <div class="skel-rows" aria-hidden="true">
+      <div class="skel-card"></div>
+      <div class="skel-card" style="height: 140px"></div>
+    </div>
+    <p class="loading-caption">正在检测本地环境…</p>
+  </div>
+
+  <div id="app" class="app hidden">
+    <!-- 共享固定顶栏 -->
+    <header class="header shell-header">
+      <div class="header-row">
+        <div class="title-wrap">
+          <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+          <h1 class="app-title">Kupa CN Toolkit</h1>
+          <span id="status-pill" class="status-pill">检测中</span>
+        </div>
+        <div class="header-tools">
+          <button type="button" id="refresh-status-btn" class="icon-btn sm" title="刷新客户端状态与可用模型" aria-label="刷新状态">
+            <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 7.5A5 5 0 1 0 11.8 11.2"/>
+              <path d="M13 3.5v4h-4"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="client-meta" class="meta">正在连接 Antigravity 本地服务…</div>
+    </header>
+
+    <main class="main stack">
+      <!-- 卡片 1：Antigravity 客户端补丁与恢复 -->
+      <section id="card-desktop-mount" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">客户端增强补丁</h2>
+            <p id="desktop-mount-sub" class="card-sub">一体管理中文汉化、上下文监控、右键打开位置与顶部悬浮窗</p>
+          </div>
+          <span id="desktop-mount-badge" class="inline-badge">检测中</span>
+        </div>
+
+        <div id="cn-status-grid" class="status-grid" aria-label="客户端增强状态"></div>
+
+        <p id="desktop-mount-hint" class="field-hint hidden"></p>
+
+        <div class="btn-row primary-action-row">
+          <button type="button" id="cn-install-all-btn" class="primary-btn">一键全套安装 / 升级恢复</button>
+          <button type="button" id="cn-confirm-all-btn" class="primary-btn hidden">确认全套恢复并重启</button>
+          <button type="button" id="cn-cancel-all-btn" class="secondary-btn hidden">取消</button>
+        </div>
+
+        <details class="sub-disclosure">
+          <summary class="sub-disclosure-summary">
+            <span>单项维护与还原</span>
+            <span class="sub-disclosure-hint">单独管理顶部入口或还原官方英文</span>
+          </summary>
+          <div class="sub-disclosure-body">
+            <div class="btn-row">
+              <button type="button" id="desktop-install-btn" class="secondary-btn sm">重装顶部入口</button>
+              <button type="button" id="desktop-confirm-install-btn" class="primary-btn sm hidden">确认并重启客户端</button>
+              <button type="button" id="desktop-cancel-install-btn" class="ghost-btn sm hidden">取消</button>
+              <span class="spacer"></span>
+              <button type="button" id="desktop-uninstall-btn" class="secondary-btn sm hidden">移除顶部入口</button>
+              <button type="button" id="desktop-confirm-uninstall-btn" class="danger-btn sm hidden">确认移除并重启</button>
+              <button type="button" id="desktop-cancel-uninstall-btn" class="ghost-btn sm hidden">取消</button>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="cn-restore-official-btn" class="secondary-btn sm">还原官方英文</button>
+              <button type="button" id="cn-confirm-restore-btn" class="danger-btn sm hidden">确认还原并重启</button>
+              <button type="button" id="cn-cancel-restore-btn" class="ghost-btn sm hidden">取消</button>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- 卡片 2：译中与开发效率增强 -->
+      <section id="card-cn-features" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">译中与效率增强</h2>
+            <p class="card-sub">即改即生效，无需重启客户端</p>
+          </div>
+        </div>
+
+        <div class="option-list plain">
+          <label class="option-row">
+            <div class="option-info">
+              <div class="option-title">侧边栏标题自动译中</div>
+              <div class="option-desc">新对话或运行中对话生成英文标题时自动译为中文写回；手动改回英文后不再覆盖</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="cn-auto-title" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <div id="cn-title-history-box" class="sub-option-box">
+            <div class="sub-option-row">
+              <span id="cn-title-history-info" class="sub-option-label">正在检查历史英文标题...</span>
+              <button type="button" id="cn-translate-history-btn" class="secondary-btn sm">一键翻历史标题</button>
+            </div>
+          </div>
+
+          <label class="option-row">
+            <div class="option-info">
+              <div class="option-title">全局简体中文回复与工具摘要</div>
+              <div class="option-desc">约束最终回复与工具摘要为简体中文，不限制模型原生思考语言</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="cn-lang-rule" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <label class="option-row">
+            <div class="option-info">
+              <div class="option-title">Windows 命令行避坑与超时防卡死</div>
+              <div class="option-desc">向主/子智能体注入 PowerShell 7 避坑规则，拦截必崩转义并自动补齐后台超时提醒（绝不篡改命令）</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="cn-pwsh-guard" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <label class="option-row">
+            <div class="option-info">
+              <div class="option-title">思考内容展开自动译中</div>
+              <div class="option-desc">只要思考内容处于展开状态（含自动展开）即立刻译中，折叠状态不翻译、零消耗</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="cn-auto-translate-thinking" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <div id="cn-thought-opts" class="sub-option-box">
+            <div class="sub-option-row">
+              <span class="sub-option-label">翻译引擎</span>
+              <div class="segmented" id="cn-thought-engine-seg" role="group" aria-label="思考翻译引擎">
+                <button type="button" data-thought-engine="model" class="seg-btn on" aria-pressed="true" title="高质量，展开按需消耗额度">内置模型</button>
+                <button type="button" data-thought-engine="google" class="seg-btn" aria-pressed="false" title="0 模型额度消耗">免费网页</button>
+              </div>
+            </div>
+            <div id="cn-thought-model-row" class="sub-option-row sub-option-row-model">
+              <div class="sub-option-head">
+                <span class="sub-option-label">翻译模型</span>
+                <button
+                  type="button"
+                  id="cn-thought-model-trigger"
+                  class="model-select-trigger"
+                  aria-expanded="false"
+                  aria-controls="cn-thought-model-panel"
+                >
+                  <span id="cn-thought-model-label" class="model-select-label">自动极速 (Gemini 2.5 Flash)</span>
+                  <svg class="icon combo-chevron" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M4 6l4 4 4-4"/>
+                  </svg>
+                </button>
+              </div>
+              <div id="cn-thought-model-panel" class="model-select-panel hidden" role="listbox" aria-label="选择思考翻译模型"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
