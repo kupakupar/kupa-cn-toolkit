@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { createCdpInjector } from '../../lib/cdp-injector.mjs';
 import { callLocalLsRpc, parseLsEndpoint } from '../../lib/ls-rpc.mjs';
+import { invalidatePromptPredictions, predictNextPrompt } from '../../lib/prompt-predictor.mjs';
 import {
   applyTranslatedTitles,
   collectPendingEnglishTitles,
@@ -691,6 +692,7 @@ const CDP_BUNDLE_SETTING_KEYS = [
   'enableContextMonitor',
   'enableFileReveal',
   'enableTopbarWidget',
+  'enablePromptPredict',
   'brandTitle',
 ];
 
@@ -749,6 +751,44 @@ async function handlePanelAction(action, data = {}) {
     }
     case 'thought.listModels': {
       return await listCnTranslationModels();
+    }
+    case 'prompt.predict': {
+      const isPromptPredictEnabled = () => {
+        const cur = cnCore?.readState?.();
+        return cur ? cur.enablePromptPredict !== false : false;
+      };
+      if (!isPromptPredictEnabled()) {
+        return { suggestion: '', disabled: true };
+      }
+      const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+      const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+      if (!addr) {
+        throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
+      }
+      let accountConfigs = [];
+      try {
+        const listed = await listCnTranslationModels();
+        if (Array.isArray(listed?.models)) {
+          accountConfigs = listed.models.map((m) => ({
+            model: m.id,
+            label: m.label,
+          }));
+        }
+      } catch {
+        // 忽略模型目录拉取失败，继续走内置极速模型链
+      }
+      if (!isPromptPredictEnabled()) {
+        return { suggestion: '', disabled: true };
+      }
+      return await predictNextPrompt(data || {}, {
+        isEnabledFn: isPromptPredictEnabled,
+        accountConfigs,
+        lsRpcFn: (method, body, rpcOpts) =>
+          callLocalLsRpc(addr, csrf, method, body, {
+            timeoutMs: rpcOpts?.timeoutMs || 9000,
+            connectHeader: true,
+          }),
+      });
     }
     case 'file.reveal': {
       if (!cdpLauncher || typeof cdpLauncher.revealFileInExplorer !== 'function') {
@@ -839,22 +879,33 @@ async function handlePanelAction(action, data = {}) {
         const cnStatus = cnCore.updateSettings(data || {});
         cnStatusCache = { at: Date.now(), value: cnStatus };
 
+        if (cnStatus?.state?.enablePromptPredict === false) {
+          invalidatePromptPredictions();
+        }
+
         const bundleKeyChanged = CDP_BUNDLE_SETTING_KEYS.some(
           (k) => Object.prototype.hasOwnProperty.call(data || {}, k) && cnStatus?.state?.[k] !== prevState?.[k]
         );
         let needsReload = false;
+        let syncWarning = '';
         if (bundleKeyChanged && cdpInjector) {
-          // 仅关闭界面汉化或变更品牌标题需要刷新页面还原原文；其余 3 项模块支持无刷新即时热切换
+          // 仅关闭界面汉化或变更品牌标题需要刷新页面还原原文；其余模块支持无刷新即时热切换
           const cnTurnedOff = prevState?.enableCn !== false && cnStatus?.state?.enableCn === false;
           const brandChanged = prevState?.brandTitle !== cnStatus?.state?.brandTitle;
           needsReload = Boolean((cnTurnedOff || brandChanged) && !data?.reloadPages && cdpInjector.getStatus().connected);
           if (cdpInjector.getStatus().connected) {
-            await cdpInjector.reinjectAll({ reloadPages: Boolean(data?.reloadPages) }).catch(() => null);
+            const syncRes = await cdpInjector.reinjectAll({ reloadPages: Boolean(data?.reloadPages) }).catch((e) => ({
+              ok: false,
+              message: e?.message || '同步窗口状态失败',
+            }));
+            if (syncRes && syncRes.ok === false) {
+              syncWarning = syncRes.message || '设置已保存，但部分窗口未能即时同步，可点击「重新同步模块」重试';
+            }
           } else {
             cdpInjector.invalidateBundleCache();
           }
         }
-        return { ...(await buildStateResponse('')), cnStatus, needsReload };
+        return { ...(await buildStateResponse('')), cnStatus, needsReload, ...(syncWarning ? { syncWarning } : {}) };
       } catch (err) {
         throw actionError(400, err?.message || '更新中文增强设置失败', 'cn_settings_failed');
       }

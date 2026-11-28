@@ -524,6 +524,7 @@
       $('cn-pwsh-guard-row').classList.toggle('hidden', !isWin);
       const guardOk = Boolean(cn.hasPwshGuardRule && st.pwshCommandGuard !== false);
       $('cn-pwsh-guard').checked = guardOk;
+      $('cn-prompt-predict').checked = st.enablePromptPredict !== false;
 
       const thoughtEnabled = st.autoTranslateThinking !== false;
       const thoughtEngine = st.thoughtTranslateEngine === 'google' ? 'google' : 'model';
@@ -697,7 +698,9 @@
           ui.cnNeedsReload = Boolean(res.needsReload);
         }
         renderAll();
-        if (res.needsReload) {
+        if (res.syncWarning) {
+          toast(res.syncWarning, 'warn');
+        } else if (res.needsReload) {
           toast('已关闭中文汉化，点击「立即刷新窗口」还原英文', 'warn');
         } else if (msg) {
           toast(msg, 'success');
@@ -990,6 +993,13 @@
       saveCnSetting(
         { pwshCommandGuard: e.target.checked },
         e.target.checked ? '已开启 Windows 终端安全防卡死' : '已关闭 Windows 终端安全防卡死',
+        e.target
+      )
+    );
+    $('cn-prompt-predict').addEventListener('change', (e) =>
+      saveCnSetting(
+        { enablePromptPredict: e.target.checked },
+        e.target.checked ? '已开启下一句提示词预知' : '已关闭下一句提示词预知',
         e.target
       )
     );

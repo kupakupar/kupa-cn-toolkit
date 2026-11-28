@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.0.0",
-  "tag": "v2.0.0",
-  "publishedAt": "2026-11-28T08:46:59.386Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.0.0/kupa-cn-toolkit-v2.0.0.zip",
-  "sha256": "9310b2f18d5a6be185158e0cb7744d1885c1942b6d7aab2525ab0c1eefa77167",
-  "size": 461495,
+  "version": "2.1.0",
+  "tag": "v2.1.0",
+  "publishedAt": "2026-11-28T13:58:00.891Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.1.0/kupa-cn-toolkit-v2.1.0.zip",
+  "sha256": "a3ec4738436e54fbe5c9885ff98e01c2a710ee90c70b2fafcc680e16ee33d377",
+  "size": 479856,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.0.0：全新零修改 app.asar 的桌面实时增强架构（官方 CDP 通道 + 官方侧边面板永久入口），彻底告别客户端更新覆盖；全面重构极简自然中文交互与苹果级统一动效体系，支持模块无刷新即时热开关、防误触安全确认条、GPU 零延迟拖拽与 FLIP 磁吸停靠，并修复思考块单向切换与构成条动画等核心体验问题。"
+  "changelog": "Kupa CN Toolkit v2.1.0：全新上线「下一句提示词预知（Ghost Text）」功能——AI 回复结束后自动结合本轮上下文在空输入框浮出灰字预测，按 Tab / → 填入编辑、直打字或 Esc 自动让位，复用内置极速模型零额外 Key，支持隐私脱敏、缓存重武装、IME/弹窗防冲突与零刷新热开关。"
 }

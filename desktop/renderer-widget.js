@@ -1543,13 +1543,14 @@
         (target.getAttribute(THEME_PROBE_ATTR) === '1' ||
           target.getAttribute('data-kd-thought-trans') === '1' ||
           target.getAttribute('data-kd-thought-ctrl') === '1' ||
-          target.getAttribute('data-kd-thought-menu') === '1')
+          target.getAttribute('data-kd-thought-menu') === '1' ||
+          target.getAttribute('data-kupa-prompt-ghost') === '1')
       ) {
         return true;
       }
       if (
         target.closest &&
-        target.closest('[data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], [data-kd-thought-menu="1"]')
+        target.closest('[data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], [data-kd-thought-menu="1"], [data-kupa-prompt-ghost="1"]')
       ) {
         return true;
       }

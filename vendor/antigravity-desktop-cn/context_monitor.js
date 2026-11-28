@@ -2746,6 +2746,7 @@ function rendererBootstrap() {
         }
 
         function isOwnUiTarget(target) {
+            if (target && target.closest && target.closest('[data-kupa-prompt-ghost="1"]')) return true;
             if (cardPortal && (target === cardPortal || cardPortal.contains(target))) return true;
             for (const inst of instances.values()) {
                 if (target === inst.host || inst.host.contains(target)) return true;

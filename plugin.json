@@ -1,8 +1,8 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.0.0",
-  "description": "开源 Antigravity 客户端免改 App 中文增强与效率工具箱：基于官方 CDP 通道与永久侧边面板入口，无须修改 app.asar 即可动态启用界面全量汉化、上下文监控圆环、右键打开存放位置、右上角纯 Logo 悬浮控制窗、思考内容展开极速译中、侧边栏新旧对话中文标题、全局简体中文规范及 Windows PowerShell 7 命令守卫。",
+  "version": "2.1.0",
+  "description": "开源 Antigravity 客户端免改 App 中文增强与效率工具箱：基于官方 CDP 通道与永久侧边面板入口，无须修改 app.asar 即可动态启用界面全量汉化、上下文监控圆环、右键打开存放位置、右上角纯 Logo 悬浮控制窗、下一句提示词预知（灰字 Ghost Text）、思考内容展开极速译中、侧边栏新旧对话中文标题、全局简体中文规范及 Windows PowerShell 7 命令守卫。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/cn 打开 Kupa CN Toolkit 悬浮控制窗或官方侧边面板，管理免改 App 中文增强",
