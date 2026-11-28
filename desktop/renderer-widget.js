@@ -1210,6 +1210,20 @@
         }
       };
 
+      const detectActiveConversationId = () => {
+        const uuidRe = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+        try {
+          const fromUrl = (window.location?.pathname || '') + ' ' + (window.location?.search || '') + ' ' + (window.location?.hash || '');
+          const um = fromUrl.match(uuidRe);
+          if (um) return um[0];
+          const el = document.querySelector('[data-conversation-id], [data-cascade-id], [data-chat-id]');
+          const attr = el?.getAttribute?.('data-conversation-id') || el?.getAttribute?.('data-cascade-id') || el?.getAttribute?.('data-chat-id') || '';
+          const am = attr.match(uuidRe);
+          if (am) return am[0];
+        } catch {}
+        return '';
+      };
+
       floatPanelCtrl = window.__kupadeskMountPanel({
         root: floatRoot,
         themeEl: floatHost,
@@ -1218,6 +1232,7 @@
         initialTheme: currentTheme,
         invoke: floatBridgeCall,
         isVisible: () => floatOpen,
+        getConversationId: detectActiveConversationId,
         onStateUpdate: (nextData) => {
           if (!nextData || nextData.unchanged) return;
           stateEtag = nextData.etag || stateEtag;
@@ -1235,7 +1250,9 @@
       if (!floatOpen) return;
       floatOpen = false;
       clearTimeout(floatCloseTimer);
-      if (floatPanelCtrl && typeof floatPanelCtrl.closeOpenDropdowns === 'function') {
+      if (floatPanelCtrl && typeof floatPanelCtrl.resetTransients === 'function') {
+        floatPanelCtrl.resetTransients();
+      } else if (floatPanelCtrl && typeof floatPanelCtrl.closeOpenDropdowns === 'function') {
         floatPanelCtrl.closeOpenDropdowns();
       }
       if (floatRoot) {

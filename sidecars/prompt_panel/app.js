@@ -15,6 +15,7 @@
     const invokeFn = typeof opts.invoke === 'function' ? opts.invoke : null;
     const onStateUpdate = typeof opts.onStateUpdate === 'function' ? opts.onStateUpdate : null;
     const isVisibleFn = typeof opts.isVisible === 'function' ? opts.isVisible : () => !document.hidden;
+    const getConversationIdFn = typeof opts.getConversationId === 'function' ? opts.getConversationId : null;
 
     const $ = (id) =>
       typeof root.getElementById === 'function'
@@ -31,8 +32,17 @@
       confirmMainRestart: false,
       confirmAdvRestart: false,
       confirmRestoreOfficial: false,
+      confirmCleanBrain: false,
       confirmArmTimer: null,
       confirmArmed: true,
+      usageDrawerOpen: false,
+      quotaData: null,
+      usageData: null,
+      brainData: null,
+      brainScanning: false,
+      exportingMd: false,
+      lastExportedFile: null,
+      activeConversationId: '',
       thoughtModels: null,
       thoughtModelDropdownOpen: false,
       focusedModelIndex: -1,
@@ -198,7 +208,10 @@
       clearTimeout(ui.confirmArmTimer);
       ui.confirmArmTimer = setTimeout(() => {
         ui.confirmArmed = true;
-        if (ui.data) renderClientView();
+        if (ui.data) {
+          renderQuotaUsageCard();
+          renderClientView();
+        }
       }, CONFIRM_ARM_MS);
     }
 
@@ -211,6 +224,9 @@
       '/api/cdp/restore-shortcuts': 'cdp.restoreShortcuts',
       '/api/cdp/restart': 'cdp.restart',
       '/api/cdp/reinject': 'cdp.reinject',
+      '/api/brain/clean': 'brain.clean',
+      '/api/export/markdown': 'export.markdown',
+      '/api/file/reveal': 'file.reveal',
     };
 
     async function apiGet(path) {
@@ -228,6 +244,9 @@
         if (pathname === '/api/cn/status') return invokeFn('cn.status', {});
         if (pathname === '/api/cdp/status') return invokeFn('cdp.status', {});
         if (pathname === '/api/desktop/status') return invokeFn('desktop.status', {});
+        if (pathname === '/api/quota/status') return invokeFn('quota.status', { force: qs.get('force') === '1' });
+        if (pathname === '/api/usage/stats') return invokeFn('usage.stats', { force: qs.get('force') === '1' });
+        if (pathname === '/api/brain/scan') return invokeFn('brain.scan', {});
         throw new Error(`未知接口: ${pathname}`);
       }
       const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
@@ -268,6 +287,293 @@
         }
       } catch {
         // 忽略拉取失败，保留默认选项
+      }
+    }
+
+    function formatTokensCompact(n) {
+      const v = Number(n || 0);
+      if (!Number.isFinite(v) || v <= 0) return '0';
+      if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)}B`;
+      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+      if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
+      return String(Math.round(v));
+    }
+
+    function formatBytesCompact(bytes) {
+      const b = Number(bytes || 0);
+      if (!Number.isFinite(b) || b <= 0) return '0 MB';
+      if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+      if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+      if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+      return `${b} B`;
+    }
+
+    function formatResetCountdownClient(resetTimeIso) {
+      if (!resetTimeIso) return '';
+      const targetMs = Date.parse(resetTimeIso);
+      if (!Number.isFinite(targetMs)) return '';
+      const diffSec = Math.max(0, Math.round((targetMs - Date.now()) / 1000));
+      if (diffSec <= 45) return '即将重置';
+      const totalMin = Math.ceil(diffSec / 60);
+      const days = Math.floor(totalMin / 1440);
+      const hours = Math.floor((totalMin % 1440) / 60);
+      const mins = totalMin % 60;
+      if (days > 0) return hours > 0 ? `${days}天${hours}小时后重置` : `${days}天后重置`;
+      if (hours > 0) return mins > 0 ? `${hours}小时${mins}分后重置` : `${hours}小时后重置`;
+      return `${mins}分钟后重置`;
+    }
+
+    function playLocalPreviewChime() {
+      if (typeof window.__agTaskNotifyTestChime === 'function') {
+        try {
+          if (window.__agTaskNotifyTestChime('done')) return true;
+        } catch {}
+      }
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return false;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime + 0.015;
+        const notes = [
+          { freq: 1046.5, start: 0, dur: 0.2, peak: 0.11 },
+          { freq: 1318.51, start: 0.12, dur: 0.34, peak: 0.13 },
+        ];
+        for (const n of notes) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(n.freq, now + n.start);
+          gain.gain.setValueAtTime(0.0001, now + n.start);
+          gain.gain.exponentialRampToValueAtTime(n.peak, now + n.start + 0.018);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + n.start);
+          osc.stop(now + n.start + n.dur + 0.02);
+        }
+        setTimeout(() => {
+          try {
+            ctx.close();
+          } catch {}
+        }, 700);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    async function loadQuotaStatus({ force = false } = {}) {
+      try {
+        const res = await apiGet(`/api/quota/status${force ? '?force=1' : ''}`);
+        if (res && typeof res === 'object') {
+          ui.quotaData = res;
+          if (ui.data) renderQuotaUsageCard();
+        }
+      } catch {
+        // 静默兜底
+      }
+    }
+
+    async function loadUsageStats({ force = false } = {}) {
+      try {
+        const res = await apiGet(`/api/usage/stats${force ? '?force=1' : ''}`);
+        if (res && typeof res === 'object') {
+          ui.usageData = res;
+          if (ui.data) renderQuotaUsageCard();
+        }
+      } catch {
+        // 静默兜底
+      }
+    }
+
+    async function loadBrainScan() {
+      if (ui.brainScanning) return;
+      ui.brainScanning = true;
+      if (ui.data) renderQuotaUsageCard();
+      try {
+        const res = await apiGet('/api/brain/scan');
+        if (res && typeof res === 'object') {
+          ui.brainData = res;
+        }
+      } catch {
+        // 静默兜底
+      } finally {
+        ui.brainScanning = false;
+        if (ui.data) renderQuotaUsageCard();
+      }
+    }
+
+    function renderQuotaUsageCard() {
+      const q = ui.quotaData;
+      const u = ui.usageData;
+      const b = ui.brainData;
+
+      const planBadge = $('quota-plan-badge');
+      const planName = String(q?.plan?.name || '').trim();
+      if (planBadge) {
+        planBadge.classList.toggle('hidden', !planName);
+        if (planName) {
+          planBadge.className = 'inline-badge ok';
+          planBadge.textContent = planName;
+        }
+      }
+
+      const poolList = $('quota-pool-list');
+      if (poolList) {
+        const pools = Array.isArray(q?.pools) ? q.pools : [];
+        if (!q) {
+          poolList.innerHTML = '<div class="quota-empty">正在读取本地模型配额…</div>';
+        } else if (pools.length === 0) {
+          poolList.innerHTML = `<div class="quota-empty">${esc(q.error || '连接语言服务后将自动显示模型配额与重置倒计时')}</div>`;
+        } else {
+          poolList.innerHTML = pools
+            .map((p) => {
+              const pct = Math.max(0, Math.min(100, Number(p.remainingPct ?? 0)));
+              const frac = (pct / 100).toFixed(4);
+              const statusCls = p.status === 'critical' ? 'critical' : p.status === 'warn' ? 'warn' : 'ok';
+              const resetText = p.resetTime ? formatResetCountdownClient(p.resetTime) || p.resetText || '' : '';
+              const tip =
+                Array.isArray(p.sampleModels) && p.sampleModels.length
+                  ? `${p.sampleModels.join(' · ')}（共 ${p.modelCount || p.sampleModels.length} 个模型共享配额）`
+                  : `${p.name}（共 ${p.modelCount || 1} 个模型）`;
+              return `<div class="quota-pool-item" title="${esc(tip)}">
+                <div class="quota-pool-top">
+                  <span class="quota-pool-name-wrap">
+                    <span class="quota-pool-name">${esc(p.name)}</span>
+                    ${p.modelCount > 1 ? `<span class="quota-pool-count">${p.modelCount} 模型</span>` : ''}
+                  </span>
+                  <span class="quota-pool-right tabular-nums">
+                    ${resetText ? `<span class="quota-reset" data-quota-reset="${esc(p.resetTime || '')}">${esc(resetText)}</span>` : ''}
+                    <span class="quota-pct ${statusCls}">${pct}%</span>
+                  </span>
+                </div>
+                <div class="quota-bar-track"><span class="quota-bar-fill ${statusCls}" style="--pct:${frac}"></span></div>
+              </div>`;
+            })
+            .join('');
+        }
+      }
+
+      // 缓存掉命告警（仅在近 24 小时真实发生过中途骤降时出现）
+      const drop = u?.recentCacheDrop || null;
+      const dropWrap = $('cache-drop-wrap');
+      const dropText = $('cache-drop-text');
+      if (dropWrap && dropText) {
+        if (drop) {
+          dropText.textContent = `检测到会话中途缓存命中骤降（${drop.prevPct}% → ${drop.currPct}%），尽量避免中途切模型或改写前文`;
+        }
+        setCollapse(dropWrap, Boolean(drop));
+      }
+
+      // 快捷操作按钮状态
+      const exportBtn = $('export-md-btn');
+      if (exportBtn) {
+        exportBtn.disabled = Boolean(ui.exportingMd || ui.busyAction);
+        exportBtn.innerHTML = ui.exportingMd ? `${SPINNER_HTML}<span>导出中…</span>` : '导出当前对话 .md';
+      }
+
+      const brainQuickBtn = $('brain-quick-btn');
+      if (brainQuickBtn) {
+        const reclaim = Number(b?.reclaimableBytes || 0);
+        brainQuickBtn.textContent =
+          reclaim >= 1024 * 1024 ? `脑区瘦身 · 可省 ${formatBytesCompact(reclaim)}` : '脑区临时缓存瘦身';
+      }
+
+      const expWrap = $('export-result-wrap');
+      const expText = $('export-result-text');
+      if (expWrap && expText) {
+        if (ui.lastExportedFile) {
+          expText.textContent = `已导出 ${ui.lastExportedFile.fileName}（${ui.lastExportedFile.turnCount} 条消息）`;
+        }
+        setCollapse(expWrap, Boolean(ui.lastExportedFile));
+      }
+
+      // 抽屉开关与内容
+      const drawerToggle = $('usage-drawer-toggle');
+      if (drawerToggle) {
+        drawerToggle.setAttribute('aria-expanded', String(ui.usageDrawerOpen));
+      }
+      setCollapse($('usage-drawer-wrap'), ui.usageDrawerOpen, drawerToggle);
+
+      if (u) {
+        const todayEl = $('usage-today-val');
+        const todaySubEl = $('usage-today-sub');
+        const d7El = $('usage-7d-val');
+        const d7SubEl = $('usage-7d-sub');
+        const cacheEl = $('usage-cache-val');
+        const cacheSubEl = $('usage-cache-sub');
+
+        if (todayEl) todayEl.textContent = formatTokensCompact(u.today?.totalTokens);
+        if (todaySubEl) todaySubEl.textContent = `${u.today?.requests || 0} 次调用`;
+        if (d7El) d7El.textContent = formatTokensCompact(u.last7d?.totalTokens);
+        if (d7SubEl) d7SubEl.textContent = `活跃 ${u.last7d?.activeDays || 0} 天`;
+        const rawHit = u.last7d?.requests > 0 ? u.last7d?.cacheHitRate : u.total?.cacheHitRate;
+        const hitRate = Number.isFinite(Number(rawHit)) ? Number(rawHit) : 0;
+        if (cacheEl) cacheEl.textContent = `${hitRate.toFixed(1)}%`;
+        if (cacheSubEl) cacheSubEl.textContent = `省 ${formatTokensCompact(u.total?.cacheReadTokens)}`;
+
+        const hmMeta = $('heatmap-meta');
+        if (hmMeta) {
+          hmMeta.textContent = `累计 ${formatTokensCompact(u.total?.totalTokens)} · ${u.trackedConversations || 0} 会话`;
+        }
+
+        const hmEl = $('usage-heatmap');
+        if (hmEl && Array.isArray(u.heatmap)) {
+          const hmKey = `${u.updatedAt || ''}:${u.heatmap.length}`;
+          if (hmEl.dataset.hmKey !== hmKey) {
+            hmEl.dataset.hmKey = hmKey;
+            hmEl.innerHTML = u.heatmap
+              .map((c) => {
+                const cls = `hm-cell lv-${c.level}${c.future ? ' future' : ''}`;
+                const tip = c.future
+                  ? c.date
+                  : `${c.date}：${formatTokensCompact(c.totalTokens)} Token（${c.requests} 次调用）`;
+                return `<span class="${cls}" title="${esc(tip)}"></span>`;
+              })
+              .join('');
+          }
+        }
+      }
+
+      // 脑区缓存明细与安全确认条
+      const catList = $('brain-cat-list');
+      const cleanBtn = $('brain-clean-btn');
+      const rescanBtn = $('brain-rescan-btn');
+      if (rescanBtn) rescanBtn.disabled = Boolean(ui.brainScanning || ui.busyAction);
+      if (catList && cleanBtn) {
+        if (ui.brainScanning && !b) {
+          catList.innerHTML = '';
+          cleanBtn.disabled = true;
+          cleanBtn.innerHTML = `${SPINNER_HTML}<span>正在扫描可释放空间…</span>`;
+        } else if (b) {
+          const cats = Array.isArray(b.categories) ? b.categories.filter((c) => c.bytes > 0) : [];
+          catList.innerHTML = cats.length
+            ? cats
+                .map((c) => `<span class="brain-cat-pill">${esc(c.label)} <strong class="tabular-nums">${esc(formatBytesCompact(c.bytes))}</strong></span>`)
+                .join('')
+            : '<span class="brain-cat-pill">脑区很干净，暂无可回收临时缓存</span>';
+          const reclaim = Number(b.reclaimableBytes || 0);
+          const busyClean = ui.busyAction === 'cleanBrain';
+          cleanBtn.disabled = Boolean(busyClean || ui.busyAction || reclaim < 1024);
+          cleanBtn.innerHTML = busyClean
+            ? `${SPINNER_HTML}<span>正在安全清理…</span>`
+            : reclaim >= 1024
+              ? `清理可回收缓存（${formatBytesCompact(reclaim)}）`
+              : '暂无可回收缓存';
+          const confText = $('brain-clean-confirm-text');
+          if (confText && reclaim >= 1024) {
+            confText.textContent = `将清理 ${b.cleanableConversationCount || 0} 个历史会话的临时缓存（约 ${formatBytesCompact(reclaim)}），近 24 小时活跃会话、完整对话日志、Markdown 产物与上传附件均严格保留。`;
+          }
+        } else {
+          catList.innerHTML = '';
+          cleanBtn.disabled = false;
+          cleanBtn.textContent = '扫描可释放空间';
+        }
+      }
+      setCollapse($('brain-clean-confirm-wrap'), ui.usageDrawerOpen && ui.confirmCleanBrain, cleanBtn);
+      const confirmCleanBtn = $('brain-clean-confirm-btn');
+      if (confirmCleanBtn) {
+        confirmCleanBtn.disabled = Boolean(ui.busyAction || !ui.confirmArmed);
       }
     }
 
@@ -525,6 +831,10 @@
       const guardOk = Boolean(cn.hasPwshGuardRule && st.pwshCommandGuard !== false);
       $('cn-pwsh-guard').checked = guardOk;
       $('cn-prompt-predict').checked = st.enablePromptPredict !== false;
+      const taskNotifyEl = $('cn-task-notify');
+      if (taskNotifyEl) taskNotifyEl.checked = st.enableTaskNotify !== false;
+      const fastMcpEl = $('cn-fast-mcp-rule');
+      if (fastMcpEl) fastMcpEl.checked = Boolean(cn.hasFastMcpRule && st.fastMcpRule !== false);
 
       const thoughtEnabled = st.autoTranslateThinking !== false;
       const thoughtEngine = st.thoughtTranslateEngine === 'google' ? 'google' : 'model';
@@ -606,6 +916,7 @@
         appEl.classList.add('ready');
       }
       renderHeader();
+      renderQuotaUsageCard();
       renderClientView();
       if (onStateUpdate) {
         try {
@@ -679,8 +990,13 @@
       ui.refreshing = true;
       renderHeader();
       try {
-        await Promise.all([loadState({ force: true }), loadThoughtModels()]);
-        toast('状态已更新', 'success');
+        await Promise.all([
+          loadState({ force: true }),
+          loadThoughtModels(),
+          loadQuotaStatus({ force: true }),
+          loadUsageStats({ force: true }),
+        ]);
+        toast('状态与配额已更新', 'success');
       } catch (err) {
         toast(`刷新失败：${err.message}`, 'error');
       } finally {
@@ -716,6 +1032,7 @@
       ui.confirmMainRestart = keepKey === 'mainRestart';
       ui.confirmAdvRestart = keepKey === 'advRestart';
       ui.confirmRestoreOfficial = keepKey === 'restore';
+      ui.confirmCleanBrain = keepKey === 'cleanBrain';
       if (keepKey) {
         armConfirmProtection();
       } else {
@@ -732,6 +1049,7 @@
         ui.confirmRestoreOfficial = false;
       }
       renderHeader();
+      renderQuotaUsageCard();
       renderClientView();
     });
 
@@ -1003,6 +1321,122 @@
         e.target
       )
     );
+    $('cn-task-notify')?.addEventListener('change', (e) =>
+      saveCnSetting(
+        { enableTaskNotify: e.target.checked },
+        e.target.checked ? '已开启长任务完成与等待确认提醒' : '已关闭长任务提醒',
+        e.target
+      )
+    );
+    $('task-notify-test-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const ok = playLocalPreviewChime();
+      toast(ok ? '已播放任务完成提示音' : '当前环境不支持音频播放', ok ? 'success' : 'warn');
+    });
+    $('cn-fast-mcp-rule')?.addEventListener('change', (e) =>
+      saveCnSetting(
+        { fastMcpRule: e.target.checked },
+        e.target.checked ? '已开启本地 MCP 复合加速省额度规则' : '已关闭本地 MCP 复合加速规则',
+        e.target
+      )
+    );
+
+    // ---------- 配额、用量热力图、导出 Markdown 与脑区瘦身事件 ----------
+    $('usage-drawer-toggle')?.addEventListener('click', () => {
+      ui.usageDrawerOpen = !ui.usageDrawerOpen;
+      if (!ui.usageDrawerOpen) {
+        ui.confirmCleanBrain = false;
+      } else {
+        if (!ui.usageData) void loadUsageStats();
+        if (!ui.brainData) void loadBrainScan();
+      }
+      renderQuotaUsageCard();
+    });
+
+    $('brain-quick-btn')?.addEventListener('click', () => {
+      ui.usageDrawerOpen = true;
+      if (!ui.usageData) void loadUsageStats();
+      void loadBrainScan();
+      renderQuotaUsageCard();
+    });
+
+    $('brain-rescan-btn')?.addEventListener('click', () => {
+      ui.confirmCleanBrain = false;
+      void loadBrainScan();
+    });
+
+    $('brain-clean-btn')?.addEventListener('click', () => {
+      if (!ui.brainData) {
+        void loadBrainScan();
+        return;
+      }
+      if (Number(ui.brainData.reclaimableBytes || 0) < 1024) return;
+      if (ui.confirmCleanBrain) {
+        resetConfirms();
+      } else {
+        resetConfirms('cleanBrain');
+      }
+      renderQuotaUsageCard();
+    });
+
+    $('brain-clean-cancel-btn')?.addEventListener('click', () => {
+      resetConfirms();
+      renderQuotaUsageCard();
+      $('brain-clean-btn')?.focus();
+    });
+
+    $('brain-clean-confirm-btn')?.addEventListener('click', async () => {
+      if (ui.busyAction || !ui.confirmArmed || !ui.usageDrawerOpen || !ui.confirmCleanBrain) return;
+      ui.busyAction = 'cleanBrain';
+      renderQuotaUsageCard();
+      try {
+        const res = await apiPost('/api/brain/clean', {
+          scanToken: ui.brainData?.scanToken || '',
+        });
+        resetConfirms();
+        if (res?.scanAfter) {
+          ui.brainData = res.scanAfter;
+        }
+        const parts = [`已安全释放 ${formatBytesCompact(res?.freedBytes || 0)}`];
+        if (res?.skippedChanged > 0) parts.push(`已跳过 ${res.skippedChanged} 项近期变动`);
+        if (res?.failedCount > 0) parts.push(`${res.failedCount} 项未能删除`);
+        toast(parts.join('，'), res?.failedCount > 0 ? 'warn' : 'success');
+        if (!res?.scanAfter) await loadBrainScan();
+      } catch (err) {
+        toast(`清理失败：${err.message}`, 'error');
+      } finally {
+        ui.busyAction = '';
+        renderQuotaUsageCard();
+      }
+    });
+
+    $('export-md-btn')?.addEventListener('click', async () => {
+      if (ui.exportingMd || ui.busyAction) return;
+      ui.exportingMd = true;
+      renderQuotaUsageCard();
+      try {
+        const currentConvId = String(ui.activeConversationId || (getConversationIdFn ? getConversationIdFn() : '') || '').trim();
+        const res = await apiPost('/api/export/markdown', currentConvId ? { conversationId: currentConvId } : {});
+        ui.lastExportedFile = res;
+        toast(`已导出至下载目录：${res.fileName}`, 'success');
+      } catch (err) {
+        toast(`导出失败：${err.message}`, 'error');
+      } finally {
+        ui.exportingMd = false;
+        renderQuotaUsageCard();
+      }
+    });
+
+    $('export-reveal-btn')?.addEventListener('click', async () => {
+      const fp = ui.lastExportedFile?.filePath;
+      if (!fp) return;
+      try {
+        await apiPost('/api/file/reveal', { fileUri: fp });
+      } catch (err) {
+        toast(`打开位置失败：${err.message}`, 'error');
+      }
+    });
     $('cn-auto-translate-thinking').addEventListener('change', (e) =>
       saveCnSetting(
         { autoTranslateThinking: e.target.checked },
@@ -1086,13 +1520,46 @@
     // ---------- 生命周期、轮询与外部控制器 ----------
     void loadState({ force: true });
     void loadThoughtModels();
+    void loadQuotaStatus();
+    void loadUsageStats();
 
     const pollTimer = setInterval(() => {
       if (isVisibleFn()) void loadState();
     }, POLL_MS);
 
+    const quotaTickTimer = setInterval(() => {
+      if (!isVisibleFn()) return;
+      for (const el of Array.from(root.querySelectorAll('[data-quota-reset]'))) {
+        const iso = el.getAttribute('data-quota-reset');
+        if (iso) {
+          const next = formatResetCountdownClient(iso);
+          if (next) el.textContent = next;
+        }
+      }
+    }, 30_000);
+
+    const quotaRefreshTimer = setInterval(() => {
+      if (isVisibleFn()) {
+        void loadQuotaStatus();
+        if (ui.usageDrawerOpen) void loadUsageStats();
+      }
+    }, 60_000);
+
+    function resetTransients() {
+      resetConfirms();
+      closeOpenDropdowns({ restoreFocus: false });
+      if (ui.data) {
+        renderQuotaUsageCard();
+        renderClientView();
+      }
+    }
+
     const visHandler = () => {
-      if (isVisibleFn()) void loadState({ force: true });
+      if (!isVisibleFn()) {
+        resetTransients();
+      } else {
+        void loadState({ force: true });
+      }
     };
     const focusHandler = () => {
       if (isVisibleFn()) void loadState();
@@ -1102,16 +1569,21 @@
 
     return {
       switchView() {},
-      setConversationId() {},
+      setConversationId(id) {
+        ui.activeConversationId = typeof id === 'string' ? id.trim() : '';
+      },
       setTheme(theme) {
         if (theme && themeEl) themeEl.dataset.theme = theme;
       },
       reload(force = true) {
         return loadState({ force });
       },
+      resetTransients,
       closeOpenDropdowns: () => closeOpenDropdowns({ restoreFocus: true }),
       destroy() {
         clearInterval(pollTimer);
+        clearInterval(quotaTickTimer);
+        clearInterval(quotaRefreshTimer);
         clearTimeout(ui.toastTimer);
         clearTimeout(ui.toastBumpTimer);
         clearTimeout(ui.confirmArmTimer);

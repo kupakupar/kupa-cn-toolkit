@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.1.0",
-  "tag": "v2.1.0",
-  "publishedAt": "2026-11-28T13:58:00.891Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.1.0/kupa-cn-toolkit-v2.1.0.zip",
-  "sha256": "a3ec4738436e54fbe5c9885ff98e01c2a710ee90c70b2fafcc680e16ee33d377",
-  "size": 479856,
+  "version": "2.2.0",
+  "tag": "v2.2.0",
+  "publishedAt": "2026-11-28T16:28:23.871Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.0/kupa-cn-toolkit-v2.2.0.zip",
+  "sha256": "0f417ee2a47696bbefce7d88f8d31896ed6e4c1f2c70eddb3fa0dc589396c4cc",
+  "size": 528565,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.1.0：全新上线「下一句提示词预知（Ghost Text）」功能——AI 回复结束后自动结合本轮上下文在空输入框浮出灰字预测，按 Tab / → 填入编辑、直打字或 Esc 自动让位，复用内置极速模型零额外 Key，支持隐私脱敏、缓存重武装、IME/弹窗防冲突与零刷新热开关。"
+  "changelog": "Kupa CN Toolkit v2.2.0：重磅上线五大效率能力——模型配额池与重置倒计时、本机 12 周用量热力图与缓存掉命告警、后台长任务完成与等待确认提醒（苹果风合成提示音+系统通知）、对话一键导出 Markdown 与脑区临时缓存安全瘦身、以及内置零依赖本地复合加速 MCP（kupa-fast-tools）；同步修复提示词预知与原生 Lexical 占位文案重叠问题。"
 }

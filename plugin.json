@@ -1,11 +1,11 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.1.0",
-  "description": "开源 Antigravity 客户端免改 App 中文增强与效率工具箱：基于官方 CDP 通道与永久侧边面板入口，无须修改 app.asar 即可动态启用界面全量汉化、上下文监控圆环、右键打开存放位置、右上角纯 Logo 悬浮控制窗、下一句提示词预知（灰字 Ghost Text）、思考内容展开极速译中、侧边栏新旧对话中文标题、全局简体中文规范及 Windows PowerShell 7 命令守卫。",
+  "version": "2.2.0",
+  "description": "开源 Antigravity 客户端免改 App 中文增强与效率工具箱：基于官方 CDP 通道、永久侧边面板与本地复合加速 MCP，无须修改 app.asar 即可启用界面全量汉化、上下文监控圆环、模型配额池与重置倒计时、本机 12 周用量热力图与缓存掉命告警、长任务完成与等待确认声音/系统通知、对话一键导出 Markdown、脑区临时缓存安全瘦身、下一句提示词预知、思考内容极速译中、侧边栏中文标题与终端安全守卫。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "/cn 打开 Kupa CN Toolkit 悬浮控制窗或官方侧边面板，管理免改 App 中文增强",
-    "查看当前 Antigravity 免改 App（CDP）通道状态、快捷方式配置与译中设置"
+    "/cn 打开 Kupa CN Toolkit 悬浮控制窗或官方侧边面板，查看模型配额、用量热力图与效率工具",
+    "查看当前 Antigravity 模型配额重置倒计时、脑区缓存可清理空间与增强开关"
   ]
 }

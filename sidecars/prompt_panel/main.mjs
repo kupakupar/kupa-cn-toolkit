@@ -16,6 +16,8 @@ import { SidecarApp, Response } from 'sidecar_sdk';
 import { createCdpInjector } from '../../lib/cdp-injector.mjs';
 import { callLocalLsRpc, parseLsEndpoint } from '../../lib/ls-rpc.mjs';
 import { invalidatePromptPredictions, predictNextPrompt } from '../../lib/prompt-predictor.mjs';
+import { createQuotaUsageService } from '../../lib/quota-usage.mjs';
+import { cleanBrainCache, exportConversationToFile, scanBrainCache } from '../../lib/workspace-tools.mjs';
 import {
   applyTranslatedTitles,
   collectPendingEnglishTitles,
@@ -115,6 +117,14 @@ const contextMonitorService =
   ctxMonitorMod && typeof ctxMonitorMod.createContextMonitorService === 'function'
     ? ctxMonitorMod.createContextMonitorService(resolveSidecarLsEndpoint)
     : null;
+
+const quotaUsageService = createQuotaUsageService({
+  getLsConfigFn: () => ({
+    addr: String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim(),
+    csrf: String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim(),
+  }),
+  getDataDirFn: () => getDataDir(),
+});
 
 function getCachedShortcutsStatus({ force = false } = {}) {
   if (!cdpLauncher || typeof cdpLauncher.inspectShortcuts !== 'function') {
@@ -676,12 +686,15 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
   return { ...core, etag };
 }
 
-// 启动时同步静态中文规范与 PowerShell 避坑规范文件
+// 启动时同步静态中文规范、PowerShell 避坑规范与 MCP 提速路由规范文件
 try {
   if (cnCore) {
     const initState = cnCore.readState();
     cnCore.syncCnLanguageRuleFile(initState.cnLanguageRule);
     cnCore.syncPwshGuardRuleFile(initState.pwshCommandGuard);
+    if (typeof cnCore.syncFastMcpRuleFile === 'function') {
+      cnCore.syncFastMcpRuleFile(initState.fastMcpRule);
+    }
   }
 } catch {
   // Ignore startup rule sync error.
@@ -693,6 +706,7 @@ const CDP_BUNDLE_SETTING_KEYS = [
   'enableFileReveal',
   'enableTopbarWidget',
   'enablePromptPredict',
+  'enableTaskNotify',
   'brandTitle',
 ];
 
@@ -937,6 +951,56 @@ async function handlePanelAction(action, data = {}) {
     case 'cn.translateHistoryTitles': {
       const historyTitleResult = await translateHistoryEnglishTitles();
       return { ...(await buildStateResponse('')), historyTitleResult };
+    }
+    case 'quota.status': {
+      return await quotaUsageService.getQuotaStatus({
+        force: data?.force === true || data?.force === '1' || data?.force === 'true',
+      });
+    }
+    case 'usage.stats': {
+      return await quotaUsageService.getUsageStats({
+        force: data?.force === true || data?.force === '1' || data?.force === 'true',
+      });
+    }
+    case 'brain.scan': {
+      const minAgeHours = Number.isFinite(Number(data?.minAgeHours)) ? Number(data.minAgeHours) : 24;
+      return scanBrainCache({
+        activeConvIds: trajectoryMetaCache.running,
+        minAgeHours,
+      });
+    }
+    case 'brain.clean': {
+      // 执行清理前实时刷新一次运行中会话，防止刚刚启动的活跃会话被旧缓存漏保护
+      const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+      const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+      if (addr) {
+        await fetchFreshSummaries(addr, csrf, 2000, { includeConversationList: false }).catch(() => null);
+      }
+      const minAgeHours = Number.isFinite(Number(data?.minAgeHours)) ? Number(data.minAgeHours) : 24;
+      const categories = Array.isArray(data?.categories) ? data.categories : undefined;
+      try {
+        return cleanBrainCache({
+          activeConvIds: trajectoryMetaCache.running,
+          minAgeHours,
+          categories,
+          scanToken: typeof data?.scanToken === 'string' ? data.scanToken : '',
+          dryRun: Boolean(data?.dryRun),
+        });
+      } catch (err) {
+        throw actionError(400, err?.message || '清理脑区缓存失败', 'brain_clean_failed');
+      }
+    }
+    case 'export.markdown': {
+      try {
+        return await exportConversationToFile({
+          conversationId: typeof data?.conversationId === 'string' ? data.conversationId : '',
+          title: typeof data?.title === 'string' ? data.title : '',
+          includeThinking: Boolean(data?.includeThinking),
+          trajectorySummaries: trajectoryMetaCache.summaries,
+        });
+      } catch (err) {
+        throw actionError(400, err?.message || '导出 Markdown 失败', 'conversation_export_failed');
+      }
     }
     default:
       throw actionError(400, `未知操作: ${action}`, 'unknown_action');
@@ -1229,6 +1293,12 @@ registerApiAction('/api/cn/settings', 'cn.settings', 'POST');
 registerApiAction('/api/cn/action', 'cn.action', 'POST');
 registerApiAction('/api/cn/scan-history-titles', 'cn.scanHistoryTitles', 'POST');
 registerApiAction('/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST');
+registerApiAction('/api/quota/status', 'quota.status', 'GET');
+registerApiAction('/api/usage/stats', 'usage.stats', 'GET');
+registerApiAction('/api/brain/scan', 'brain.scan', 'GET');
+registerApiAction('/api/brain/clean', 'brain.clean', 'POST');
+registerApiAction('/api/export/markdown', 'export.markdown', 'POST');
+registerApiAction('/api/file/reveal', 'file.reveal', 'POST');
 
 app.api('/api/desktop/action', async (data) => {
   const op = String(data?.action || '').trim();

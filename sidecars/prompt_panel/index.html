@@ -207,11 +207,132 @@
         </div>
       </section>
 
-      <!-- 卡片 2：翻译与辅助规则（日常最高频区） -->
+      <!-- 卡片 2：模型配额、用量热力图与效率工具 -->
+      <section id="card-quota-usage" class="card">
+        <div class="card-head status-head">
+          <div class="status-head-main">
+            <div class="status-title-line">
+              <h2 class="card-title">模型配额与用量</h2>
+              <span id="quota-plan-badge" class="inline-badge hidden"></span>
+            </div>
+            <p id="quota-sub" class="card-sub">实时读取本地模型配额与重置倒计时，用量数据仅保存在本机</p>
+          </div>
+          <button
+            type="button"
+            id="usage-drawer-toggle"
+            class="disclosure-pill"
+            aria-expanded="false"
+            aria-controls="usage-drawer-wrap"
+          >
+            <span id="usage-drawer-toggle-text">统计与瘦身</span>
+            <svg class="icon chevron-icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 6l4 4 4-4"/>
+            </svg>
+          </button>
+        </div>
+
+        <div id="quota-pool-list" class="quota-pool-list" aria-live="polite">
+          <div class="quota-empty">正在读取本地模型配额…</div>
+        </div>
+
+        <!-- 仅当近 24 小时检测到会话中途缓存掉命时平滑展开 -->
+        <div id="cache-drop-wrap" class="collapse-wrap" aria-hidden="true">
+          <div class="collapse-inner">
+            <div class="inline-action-bar cache-drop-bar">
+              <span id="cache-drop-text" class="inline-action-text"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="quick-tools-row">
+          <button type="button" id="export-md-btn" class="secondary-btn sm">导出当前对话 .md</button>
+          <button type="button" id="brain-quick-btn" class="secondary-btn sm">脑区临时缓存瘦身</button>
+        </div>
+
+        <div id="export-result-wrap" class="collapse-wrap" aria-hidden="true">
+          <div class="collapse-inner">
+            <div class="inline-action-bar export-ok-bar">
+              <span id="export-result-text" class="inline-action-text"></span>
+              <button type="button" id="export-reveal-btn" class="inline-link-btn">打开位置</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 折叠区：12 周用量热力图 + 缓存节省统计 + 脑区安全瘦身 -->
+        <div id="usage-drawer-wrap" class="collapse-wrap" aria-hidden="true">
+          <div class="collapse-inner">
+            <div class="usage-drawer-body">
+              <div class="usage-kpi-grid">
+                <div class="usage-kpi">
+                  <div class="usage-kpi-label">今日用量</div>
+                  <div id="usage-today-val" class="usage-kpi-val tabular-nums">--</div>
+                  <div id="usage-today-sub" class="usage-kpi-sub tabular-nums">本机统计</div>
+                </div>
+                <div class="usage-kpi">
+                  <div class="usage-kpi-label">近 7 天</div>
+                  <div id="usage-7d-val" class="usage-kpi-val tabular-nums">--</div>
+                  <div id="usage-7d-sub" class="usage-kpi-sub tabular-nums">活跃 -- 天</div>
+                </div>
+                <div class="usage-kpi">
+                  <div class="usage-kpi-label">缓存命中</div>
+                  <div id="usage-cache-val" class="usage-kpi-val tabular-nums">--</div>
+                  <div id="usage-cache-sub" class="usage-kpi-sub tabular-nums">省 -- Token</div>
+                </div>
+              </div>
+
+              <div class="heatmap-section">
+                <div class="heatmap-head">
+                  <span class="heatmap-title">近 12 周活跃热力图</span>
+                  <span id="heatmap-meta" class="heatmap-meta tabular-nums">本机隐私统计</span>
+                </div>
+                <div id="usage-heatmap" class="usage-heatmap" role="img" aria-label="近 12 周本机 Token 活跃热力图"></div>
+                <div class="heatmap-legend" aria-hidden="true">
+                  <span>少</span>
+                  <span class="hm-cell lv-0"></span>
+                  <span class="hm-cell lv-1"></span>
+                  <span class="hm-cell lv-2"></span>
+                  <span class="hm-cell lv-3"></span>
+                  <span class="hm-cell lv-4"></span>
+                  <span>多</span>
+                </div>
+              </div>
+
+              <div class="brain-clean-section">
+                <div class="brain-clean-head">
+                  <div>
+                    <div class="option-title">脑区临时缓存安全瘦身</div>
+                    <div id="brain-clean-sub" class="option-desc">自动保护近 24 小时会话、完整对话日志、Markdown 产物与上传附件</div>
+                  </div>
+                  <button type="button" id="brain-rescan-btn" class="ghost-btn sm">重扫</button>
+                </div>
+                <div id="brain-cat-list" class="brain-cat-list"></div>
+                <div class="btn-row">
+                  <button type="button" id="brain-clean-btn" class="secondary-btn sm" disabled>正在扫描可释放空间…</button>
+                </div>
+
+                <!-- 非原地覆盖的 350ms 武装安全确认条 -->
+                <div id="brain-clean-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="confirm-sheet warn-sheet" role="alertdialog" aria-label="确认清理脑区临时缓存">
+                      <p id="brain-clean-confirm-text" class="confirm-text">将安全清理历史会话的临时截图、录屏、暂存脚本与旧工具日志，完整对话记录与近 24 小时会话不受影响。</p>
+                      <div class="confirm-actions">
+                        <button type="button" id="brain-clean-cancel-btn" class="ghost-btn sm">取消</button>
+                        <button type="button" id="brain-clean-confirm-btn" class="warn-btn sm">确认清理</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 卡片 3：翻译与辅助规则（日常最高频区） -->
       <section id="card-cn-features" class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">翻译与辅助规则</h2>
+            <h2 class="card-title">效率与辅助规则</h2>
             <p class="card-sub">即时生效，无需重启客户端</p>
           </div>
         </div>
@@ -277,6 +398,31 @@
             </div>
             <span class="switch">
               <input type="checkbox" id="cn-prompt-predict" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+
+          <div class="option-row">
+            <div class="option-info">
+              <label class="option-title option-title-label" for="cn-task-notify">长任务完成与等待确认提醒</label>
+              <div class="option-desc">
+                <label class="option-desc-label" for="cn-task-notify">切到其他窗口时，长任务结束或等待确认轻声提示，不打断当前操作</label>
+                <span class="quiet-meta"> · <button type="button" id="task-notify-test-btn" class="inline-link-btn">试听提示音</button></span>
+              </div>
+            </div>
+            <label class="switch" for="cn-task-notify">
+              <input type="checkbox" id="cn-task-notify" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <label class="option-row">
+            <div class="option-info">
+              <div class="option-title">本地 MCP 复合加速省额度</div>
+              <div class="option-desc">自动接入 kupa-fast-tools 合并批量检索、读档与原子编辑，减少多轮交互与 Token 消耗</div>
+            </div>
+            <span class="switch">
+              <input type="checkbox" id="cn-fast-mcp-rule" checked>
               <span class="switch-track" aria-hidden="true"></span>
             </span>
           </label>

@@ -14,6 +14,12 @@ const ALLOWED_BRIDGE_ACTIONS = new Set([
   'cn.settings',
   'cn.action',
   'cn.translateHistoryTitles',
+  'quota.status',
+  'usage.stats',
+  'brain.scan',
+  'brain.clean',
+  'export.markdown',
+  'file.reveal',
 ]);
 
 const THOUGHT_CACHE_MAX = 600;
@@ -887,7 +893,10 @@ function initKupaDeskDesktop({ electron, hubUtils, languageServer } = {}) {
     const senderUrl =
       (event && event.senderFrame && event.senderFrame.url) ||
       (event && event.sender && typeof event.sender.getURL === 'function' ? event.sender.getURL() : '');
-    if (!LOCAL_ORIGIN_RE.test(senderUrl)) {
+    const isSubframe = Boolean(
+      event && event.senderFrame && event.sender && event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame
+    );
+    if (isSubframe || !LOCAL_ORIGIN_RE.test(senderUrl)) {
       return { ok: false, error: 'forbidden' };
     }
     if (isPluginDisabled()) {
