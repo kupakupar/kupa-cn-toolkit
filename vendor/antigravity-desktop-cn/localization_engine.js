@@ -42,7 +42,11 @@ function getOptionValue(name, defaultValue) {
     return defaultValue;
 }
 
-const BRAND_TITLE_MODE = BRAND_TITLE_ALIASES[String(getOptionValue('--brand-title', 'english')).toLowerCase()] || 'english';
+function resolveBrandTitleMode(raw) {
+    return BRAND_TITLE_ALIASES[String(raw || 'english').toLowerCase()] || 'english';
+}
+
+const BRAND_TITLE_MODE = resolveBrandTitleMode(getOptionValue('--brand-title', 'english'));
 
 const SIGNATURE_START = "'__ANTIGRAVITY_CHINESE_LOCALIZATION_START__';";
 const SIGNATURE_END = "'__ANTIGRAVITY_CHINESE_LOCALIZATION_END__';";
@@ -73,7 +77,8 @@ function normalizeText(text) {
                .replace(/”/g, '"');
 }
 
-function loadDictionary() {
+function loadDictionary(brandTitleMode = BRAND_TITLE_MODE) {
+    const mode = resolveBrandTitleMode(brandTitleMode);
     const totalMap = {};
     const dictsDir = path.join(__dirname, DICTS_FOLDER);
     if (fs.existsSync(dictsDir)) {
@@ -92,7 +97,7 @@ function loadDictionary() {
             }
         }
     }
-    if (BRAND_TITLE_MODE === 'hidden') {
+    if (mode === 'hidden') {
         totalMap[normalizeText('Antigravity')] = '';
     } else {
         delete totalMap[normalizeText('Antigravity')];
@@ -100,8 +105,8 @@ function loadDictionary() {
     return totalMap;
 }
 
-function generateJs() {
-    const fullDict = loadDictionary();
+function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
+    const fullDict = loadDictionary(brandTitleMode);
     const longEntries = Object.entries(fullDict).filter(([k]) => k.length > 20).sort((a, b) => b[0].length - a[0].length);
 
     const dictJson = JSON.stringify(fullDict, null, 4);
@@ -9131,4 +9136,13 @@ function main() {
     }
 }
 
-main();
+if (require.main === module) {
+    main();
+} else {
+    module.exports = {
+        generateJs,
+        loadDictionary,
+        normalizeText,
+        resolveBrandTitleMode,
+    };
+}

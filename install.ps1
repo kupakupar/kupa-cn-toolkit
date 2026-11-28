@@ -4,25 +4,51 @@ function U([string]$b) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromB
 
 $BaseUrl = if ($env:KUPA_CN_BASE_URL -and $env:KUPA_CN_BASE_URL.Trim()) { $env:KUPA_CN_BASE_URL.Trim().TrimEnd('/') } else { 'https://raw.githubusercontent.com/kupakupar/kupa-cn-toolkit/main' }
 $TargetDir = if ($env:KUPA_CN_TARGET_DIR -and $env:KUPA_CN_TARGET_DIR.Trim()) { $env:KUPA_CN_TARGET_DIR.Trim() } else { Join-Path $env:USERPROFILE '.gemini\config\plugins\prompt-injector' }
-$SkipPatch = ($env:KUPA_CN_SKIP_PATCH -eq '1')
+$SkipShortcut = ($env:KUPA_CN_SKIP_SHORTCUT -eq '1' -or $env:KUPA_CN_SKIP_PATCH -eq '1')
 
-function Find-NodeExe {
-  $cmd = Get-Command node -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source)) { return $cmd.Source }
+function Find-AntigravityExe {
   $candidates = @(
-    (Join-Path $env:ProgramFiles 'nodejs\node.exe'),
-    (Join-Path ${env:ProgramFiles(x86)} 'nodejs\node.exe'),
-    (Join-Path $env:LOCALAPPDATA 'Programs\nodejs\node.exe')
+    (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
+    (Join-Path $env:ProgramFiles 'Antigravity\Antigravity.exe')
   )
   foreach ($c in $candidates) {
     if ($c -and (Test-Path -LiteralPath $c)) { return $c }
   }
-  $wingetDir = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
-  if (Test-Path -LiteralPath $wingetDir) {
-    $hit = Get-ChildItem -Path $wingetDir -Filter 'node.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($hit) { return $hit.FullName }
-  }
   return $null
+}
+
+function Configure-CdpShortcuts([string]$ExePath) {
+  $flag = '--remote-debugging-port=0'
+  $workDir = Split-Path -Parent $ExePath
+  $desktop = [Environment]::GetFolderPath('Desktop')
+  $programs = [Environment]::GetFolderPath('Programs')
+  $ws = New-Object -ComObject WScript.Shell
+  $officialPaths = @((Join-Path $desktop 'Antigravity.lnk'), (Join-Path $programs 'Antigravity.lnk'))
+  foreach ($p in $officialPaths) {
+    if (Test-Path -LiteralPath $p) {
+      $sc = $ws.CreateShortcut($p)
+      $t = [string]$sc.TargetPath
+      if ($t -and ([IO.Path]::GetFullPath($t).ToLowerInvariant() -eq [IO.Path]::GetFullPath($ExePath).ToLowerInvariant())) {
+        $cur = [string]$sc.Arguments
+        if ($cur -notmatch '(?:^|\s)--remote-debugging-port(?:=\d+)?(?:\s|$)') {
+          $sc.Arguments = if ([string]::IsNullOrWhiteSpace($cur)) { $flag } else { ($cur.Trim() + ' ' + $flag) }
+          $sc.Save()
+        }
+      }
+    }
+  }
+  foreach ($dir in @($desktop, $programs)) {
+    if ($dir -and (Test-Path -LiteralPath $dir)) {
+      $dp = Join-Path $dir 'Antigravity (Kupa CN).lnk'
+      $sc = $ws.CreateShortcut($dp)
+      $sc.TargetPath = $ExePath
+      $sc.Arguments = $flag
+      $sc.WorkingDirectory = $workDir
+      $sc.IconLocation = ($ExePath + ',0')
+      $sc.Description = 'Antigravity (Kupa CN Toolkit)'
+      $sc.Save()
+    }
+  }
 }
 
 $TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('kupa-cn-install-' + [Guid]::NewGuid().ToString('N'))
@@ -139,25 +165,22 @@ try {
     throw
   }
 
-  Write-Host "Kupa CN Toolkit v$version $(U '5o+S5Lu25paH5Lu25bey5oiQ5Yqf5a6J6KOF6Iez'): $TargetDir" -ForegroundColor Green
+  Write-Host "Kupa CN Toolkit v$version $(U '5o+S5Lu25paH5Lu25bey5a6J6KOF6Iez'): $TargetDir" -ForegroundColor Green
 
-  if (-not $SkipPatch) {
-    $nodeExe = Find-NodeExe
-    $runner = Join-Path $TargetDir 'lib\cn-runner.cjs'
-    if ($nodeExe -and (Test-Path -LiteralPath $runner)) {
-      Write-Host "[4/4] $(U '5q2j5Zyo6YOo572y5Lit5paH5rGJ5YyW44CB5Y+z6ZSu6I+c5Y2V5LiO6aG26YOo5oKs5rWu5o6n5Yi256qX5bm26YeN5ZCvIEFudGlncmF2aXR5Li4u')" -ForegroundColor Cyan
-      & $nodeExe $runner --action install-all --auto-restart
-      if ($LASTEXITCODE -ne 0) {
-        Write-Warning "$(U '5a6i5oi356uv6Ieq5Yqo6YOo572y6L+U5Zue6Z2e6Zu254q25oCB') ($LASTEXITCODE)$(U '77yM6K+35omT5byAIEFudGlncmF2aXR5IOeCueWHu+WPs+S4iuinkiBLdXBhIENOIFRvb2xraXQg5Zu+5qCH5bm254K55Ye744CM5LiA6ZSu5YWo5aWX5a6J6KOFIC8g5Y2H57qn5oGi5aSN44CN44CC')"
-      }
+  if (-not $SkipShortcut) {
+    $agyExe = Find-AntigravityExe
+    if ($agyExe) {
+      Write-Host "[4/4] $(U '5q2j5Zyo6YWN572u5YWN5pS55Y6f5YyF5ZCv5Yqo5b+r5o235pa55byP77yI5LiN5L+u5pS5IGFwcC5hc2Fy77yJLi4u')" -ForegroundColor Cyan
+      Configure-CdpShortcuts -ExePath $agyExe
+      Write-Host "$(U '5bey5pu05paw5qGM6Z2i5LiO5byA5aeL6I+c5Y2V5b+r5o235pa55byP77yM5bm25Yib5bu66Ziy5pu05paw6KaG55uW55qE44CMQW50aWdyYXZpdHkgKEt1cGEgQ04p44CN44CC')" -ForegroundColor Green
     } else {
-      Write-Host "[4/4] $(U '5pyq5qOA5rWL5YiwIE5vZGUuanPvvIzot7Pov4foh6rliqjmjILovb3jgILor7fmiZPlvIAgQW50aWdyYXZpdHkg54K55Ye75Y+z5LiK6KeSIEt1cGEgQ04gVG9vbGtpdCDlm77moIflrozmiJDkuIDplK7lronoo4XjgII=')" -ForegroundColor Yellow
+      Write-Host "[4/4] $(U '5pyq5om+5Yiw6buY6K6k5L2N572u55qEIEFudGlncmF2aXR5LmV4Ze+8jOivt+WcqOaJk+W8gOWuouaIt+err+WQjui+k+WFpSAvY24g5LiA6ZSu5ZCv55So44CC')" -ForegroundColor Yellow
     }
   } else {
-    Write-Host "[4/4] $(U '5bey6Lez6L+H5a6i5oi356uv6Ieq5Yqo5oyC6L29') (KUPA_CN_SKIP_PATCH=1)." -ForegroundColor DarkGray
+    Write-Host "[4/4] $(U '5bey6Lez6L+H5b+r5o235pa55byP6YWN572u') (KUPA_CN_SKIP_SHORTCUT=1)." -ForegroundColor DarkGray
   }
 
-  Write-Host "$(U '5YWo6YOo5a6M5oiQ77yB5ZCv5YqoIEFudGlncmF2aXR5IOWNs+WPr+eCueWHu+WPs+S4iuinkiBLdXBhIENOIFRvb2xraXQg5Zu+5qCH5omT5byA5o6n5Yi256qX44CC')" -ForegroundColor Green
+  Write-Host "$(U '5a6J6KOF5a6M5oiQ77yB6YeN5ZCv5oiW5Y+M5Ye75b+r5o235pa55byP5ZCv5YqoIEFudGlncmF2aXR5IOWNs+WPr+iHquWKqOeUn+aViO+8jOS5n+WPr+i+k+WFpSAvY24g5omT5byA5a6Y5pa55L6n6L656Z2i5p2/44CC')" -ForegroundColor Green
 } finally {
   if (Test-Path -LiteralPath $TempRoot) {
     Remove-Item -LiteralPath $TempRoot -Recurse -Force -ErrorAction SilentlyContinue

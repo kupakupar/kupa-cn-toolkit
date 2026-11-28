@@ -1,24 +1,13 @@
 'use strict';
 
-(function initAntigravityContextMonitor() {
-    if (typeof process === 'undefined' || process.type !== 'browser') return;
-    if (global.__agContextMonitorInstalled) return;
-    global.__agContextMonitorInstalled = true;
-
+function createContextMonitorService(getLsEndpointFn) {
     const http = require('http');
     const https = require('https');
-    const { app, ipcMain, BrowserWindow, webContents } = require('electron');
-    const languageServer = require('./languageServer');
-    let hubUtils = null;
-    try {
-        hubUtils = require('./utils');
-    } catch {}
 
     const RPC_SERVICE = '/exa.language_server_pb.LanguageServerService/';
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const SETTLED_STATUS_RE = /IDLE|WAITING_FOR_USER|DONE|COMPLETED|CANCELLED|CANCELED|STOPPED|FAILED|ERROR/i;
     const RUNNING_STATUS_RE = /RUNNING|BUSY|IN_PROGRESS/i;
-    const LOCAL_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i;
 
     const portProtocols = new Map();
     const sessionCache = new Map();
@@ -345,46 +334,15 @@
     // -------------------------------------------------------------------------
 
     function getLsEndpoint() {
-        let port = typeof languageServer.getLsPort === 'function' ? Number(languageServer.getLsPort()) : 0;
-        let csrf = typeof languageServer.getLsCsrfToken === 'function' ? String(languageServer.getLsCsrfToken() || '').trim() : '';
-
-        if ((!Number.isInteger(port) || port <= 0 || !csrf)) {
-            try {
-                const authBootstrap = require('./authBootstrap');
-                if ((!Number.isInteger(port) || port <= 0) && typeof authBootstrap.getActiveLsPort === 'function') {
-                    port = Number(authBootstrap.getActiveLsPort());
-                }
-                if (!csrf && typeof authBootstrap.getActiveLsCsrfToken === 'function') {
-                    csrf = String(authBootstrap.getActiveLsCsrfToken() || '').trim();
-                }
-            } catch {}
-        }
-
-        if (!csrf) {
-            const proc = typeof languageServer.getLsProcess === 'function' ? languageServer.getLsProcess() : null;
-            const args = Array.isArray(proc && proc.spawnargs) ? proc.spawnargs : [];
-            for (let i = 0; i < args.length; i++) {
-                const arg = String(args[i] || '');
-                if (arg === '--csrf_token' && i + 1 < args.length) {
-                    csrf = String(args[i + 1] || '');
-                    break;
-                }
-                if (arg.startsWith('--csrf_token=')) {
-                    csrf = arg.slice('--csrf_token='.length);
-                    break;
-                }
-            }
-        }
-        if (!Number.isInteger(port) || port <= 0 || port > 65535 || !csrf) return null;
-        return { port, csrf, key: `${port}:${csrf}` };
+        return typeof getLsEndpointFn === 'function' ? getLsEndpointFn() : null;
     }
 
-    function sendRpcOnce(protocol, port, csrf, method, payloadText) {
+    function sendRpcOnce(protocol, host, port, csrf, method, payloadText) {
         return new Promise((resolve, reject) => {
             const mod = protocol === 'https' ? https : http;
             const req = mod.request(
                 {
-                    hostname: '127.0.0.1',
+                    hostname: host || '127.0.0.1',
                     port,
                     path: RPC_SERVICE + method,
                     method: 'POST',
@@ -441,13 +399,15 @@
 
     async function callLsRpc(endpoint, method, body) {
         const payloadText = JSON.stringify(body || {});
-        const preferred = portProtocols.get(endpoint.port) || 'https';
+        const host = endpoint.host || '127.0.0.1';
+        const protoKey = `${host}:${endpoint.port}`;
+        const preferred = portProtocols.get(protoKey) || 'https';
         const order = preferred === 'https' ? ['https', 'http'] : ['http', 'https'];
         let lastErr = null;
         for (const protocol of order) {
             try {
-                const result = await sendRpcOnce(protocol, endpoint.port, endpoint.csrf, method, payloadText);
-                portProtocols.set(endpoint.port, protocol);
+                const result = await sendRpcOnce(protocol, host, endpoint.port, endpoint.csrf, method, payloadText);
+                portProtocols.set(protoKey, protocol);
                 if (portProtocols.size > 16) portProtocols.delete(portProtocols.keys().next().value);
                 return result;
             } catch (err) {
@@ -987,11 +947,7 @@
         return payload;
     }
 
-    ipcMain.handle('ag-ctx:metrics', async (event, rawId, force) => {
-        const senderUrl = event && event.senderFrame ? event.senderFrame.url : '';
-        if (!LOCAL_ORIGIN_RE.test(senderUrl)) {
-            return { status: 'offline', running: false, conversationId: null, context: null, cache: null, speed: null, breakdown: null };
-        }
+    function getMetrics(rawId, force) {
         const key = (typeof rawId === 'string' && UUID_RE.test(rawId) ? rawId.toLowerCase() : 'none') + ':' + (force ? '1' : '0');
         if (inflightRequests.has(key)) return inflightRequests.get(key);
         const promise = queryConversationContext(rawId, Boolean(force))
@@ -1001,16 +957,30 @@
             });
         inflightRequests.set(key, promise);
         return promise;
-    });
+    }
 
-    // -------------------------------------------------------------------------
-    // 4. 渲染层注入脚本（函数体直接序列化注入，避免模板字符串转义陷阱）
-    // -------------------------------------------------------------------------
+    function clearCache() {
+        sessionCache.clear();
+        summariesCache = { endpointKey: '', pending: null };
+        modelCatalogCache = { endpointKey: '', map: new Map(), fetchedAt: 0, pending: null };
+    }
 
-    function rendererBootstrap() {
+    return {
+        queryConversationContext,
+        getMetrics,
+        clearCache,
+    };
+}
+
+// -------------------------------------------------------------------------
+// 4. 渲染层注入脚本（函数体直接序列化注入，避免模板字符串转义陷阱）
+// -------------------------------------------------------------------------
+
+function rendererBootstrap() {
         if (window.__agCtxMonitorInstalled) return;
         if (!window.__agCtxBridge || typeof window.__agCtxBridge.getMetrics !== 'function') return;
         window.__agCtxMonitorInstalled = true;
+        try {
 
         const RING_HOST_CLASS = 'ag-ctx-monitor-host';
         const SPEED_HOST_CLASS = 'ag-ctx-speed-host';
@@ -1033,7 +1003,13 @@
         let breakdownOpen = false;
         let hoverTimer = null;
         let closeTimer = null;
+        let cardHideTimer = null;
         let layoutScheduled = false;
+        let cardPctDisplay = null;
+        let cardPctRaf = 0;
+        let destroyed = false;
+        const prefersReducedMotion = () =>
+            Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
         function isVisible(el) {
             return Boolean(el && el.isConnected && !el.closest('[hidden],[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
@@ -1365,6 +1341,45 @@
                         box-shadow: var(--ctx-card-shadow);
                         color: var(--ctx-fg);
                         font-size: 12px;
+                        opacity: 0;
+                        transform: translate3d(0, 4px, 0) scale(0.97);
+                        transform-origin: bottom right;
+                        transition:
+                            opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+                            transform 150ms cubic-bezier(0.4, 0, 1, 1);
+                    }
+                    .card::after {
+                        content: "";
+                        position: absolute;
+                        left: 0;
+                        right: 0;
+                        bottom: -12px;
+                        height: 12px;
+                        background: transparent;
+                    }
+                    .card[data-side="below"] {
+                        transform-origin: top right;
+                        transform: translate3d(0, -4px, 0) scale(0.97);
+                    }
+                    .card[data-side="below"]::after {
+                        bottom: auto;
+                        top: -12px;
+                    }
+                    .card[data-anchor="speed"] {
+                        transform-origin: bottom left;
+                    }
+                    .card[data-anchor="speed"][data-side="below"] {
+                        transform-origin: top left;
+                    }
+                    .card[data-open="true"] {
+                        opacity: 1;
+                        transform: translate3d(0, 0, 0) scale(1);
+                        transition:
+                            opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+                            transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+                    }
+                    .card[data-open="false"] {
+                        pointer-events: none;
                     }
                     .card[hidden] { display: none; }
                     .card-head {
@@ -1380,6 +1395,31 @@
                         gap: 5px;
                         min-width: 0;
                     }
+                    .card-head-right {
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 4px;
+                        flex: none;
+                    }
+                    .card-close {
+                        appearance: none;
+                        border: 0;
+                        margin: 0;
+                        width: 19px;
+                        height: 19px;
+                        padding: 0;
+                        border-radius: 5px;
+                        background: transparent;
+                        color: var(--ctx-muted);
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        cursor: pointer;
+                        transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
+                    }
+                    .card-close:hover { background: var(--ctx-pill-hover); color: var(--ctx-fg); }
+                    .card-close:active { transform: scale(0.92); }
+                    .card-close[hidden] { display: none; }
                     .card-title {
                         font-size: 12px;
                         font-weight: 600;
@@ -1400,13 +1440,14 @@
                         font: inherit;
                         font-size: 10px;
                         cursor: pointer;
-                        transition: background-color 140ms ease, color 140ms ease;
+                        transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
                     }
                     .bd-toggle:hover,
                     .bd-toggle[aria-expanded="true"] {
                         background: var(--ctx-pill-hover);
                         color: var(--ctx-fg);
                     }
+                    .bd-toggle:active { transform: scale(0.95); }
                     .bd-toggle:focus-visible {
                         outline: 1.5px solid var(--ctx-accent);
                         outline-offset: 1px;
@@ -1416,10 +1457,29 @@
                         height: 11px;
                         display: block;
                         flex: none;
-                        transition: transform 160ms ease;
+                        transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
                     }
                     .bd-toggle[aria-expanded="true"] .bd-chevron {
                         transform: rotate(180deg);
+                    }
+                    .breakdown-wrap {
+                        display: grid;
+                        grid-template-rows: 0fr;
+                        opacity: 0;
+                        transition:
+                            grid-template-rows 170ms cubic-bezier(0.4, 0, 1, 1),
+                            opacity 130ms cubic-bezier(0.4, 0, 1, 1);
+                    }
+                    .breakdown-wrap.open {
+                        grid-template-rows: 1fr;
+                        opacity: 1;
+                        transition:
+                            grid-template-rows 230ms cubic-bezier(0.22, 1, 0.36, 1),
+                            opacity 190ms cubic-bezier(0.22, 1, 0.36, 1);
+                    }
+                    .breakdown-inner {
+                        min-height: 0;
+                        overflow: hidden;
                     }
                     .breakdown {
                         max-height: 236px;
@@ -1432,7 +1492,6 @@
                         gap: 5px;
                         scrollbar-width: thin;
                     }
-                    .breakdown[hidden] { display: none; }
                     .bd-bar {
                         display: flex;
                         align-items: stretch;
@@ -1450,7 +1509,7 @@
                         height: 100%;
                         flex: 0 1 auto;
                         min-width: 2px;
-                        transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+                        transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
                     }
                     .bd-seg[data-free="true"] {
                         flex: 1 1 auto;
@@ -1603,17 +1662,31 @@
                         white-space: nowrap;
                         max-width: 196px;
                     }
+                    @media (prefers-reduced-motion: reduce) {
+                        *, *::before, *::after {
+                            animation-duration: 0.01ms !important;
+                            transition-duration: 0.01ms !important;
+                        }
+                    }
                 `;
 
                 const card = h(
                     'section',
-                    { class: 'card', id: 'ctx-card', role: 'dialog', 'aria-label': '上下文窗口详情', hidden: '' },
+                    { class: 'card', id: 'ctx-card', role: 'dialog', 'aria-label': '上下文窗口详情', hidden: '', 'data-open': 'false' },
                     h(
                         'div',
-                        { class: 'breakdown', id: 'card-breakdown', hidden: '' },
-                        h('div', { class: 'bd-bar', id: 'bd-bar', hidden: '' }),
-                        h('div', { class: 'bd-list', id: 'bd-categories' }),
-                        h('div', { class: 'bd-empty', id: 'bd-note', hidden: '' }, '')
+                        { class: 'breakdown-wrap', id: 'card-breakdown-wrap' },
+                        h(
+                            'div',
+                            { class: 'breakdown-inner' },
+                            h(
+                                'div',
+                                { class: 'breakdown', id: 'card-breakdown' },
+                                h('div', { class: 'bd-bar', id: 'bd-bar', hidden: '' }),
+                                h('div', { class: 'bd-list', id: 'bd-categories' }),
+                                h('div', { class: 'bd-empty', id: 'bd-note', hidden: '' }, '')
+                            )
+                        )
                     ),
                     h(
                         'div',
@@ -1630,7 +1703,7 @@
                                     id: 'card-breakdown-toggle',
                                     'aria-expanded': 'false',
                                     'aria-label': '展开上下文分类构成',
-                                    title: '向上展开上下文分类构成',
+                                    title: '展开上下文分类构成',
                                 },
                                 svgEl(
                                     'svg',
@@ -1647,7 +1720,33 @@
                                 h('span', { id: 'bd-toggle-text' }, '构成')
                             )
                         ),
-                        h('span', { class: 'state-badge', id: 'card-badge' }, '待采样')
+                        h(
+                            'div',
+                            { class: 'card-head-right' },
+                            h('span', { class: 'state-badge', id: 'card-badge' }, '等待对话'),
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    class: 'card-close',
+                                    id: 'card-close-btn',
+                                    'aria-label': '关闭详情卡片',
+                                    title: '已固定 · 点击关闭 (Esc)',
+                                    hidden: '',
+                                },
+                                svgEl(
+                                    'svg',
+                                    { width: '11', height: '11', viewBox: '0 0 12 12', 'aria-hidden': 'true' },
+                                    svgEl('path', {
+                                        d: 'M3 3l6 6M9 3l-6 6',
+                                        fill: 'none',
+                                        stroke: 'currentColor',
+                                        'stroke-width': '1.6',
+                                        'stroke-linecap': 'round',
+                                    })
+                                )
+                            )
+                        )
                     ),
                     h(
                         'div',
@@ -1694,7 +1793,7 @@
                     h(
                         'div',
                         { class: 'card-foot' },
-                        h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '采样模型'), h('span', { class: 'stat-value', id: 'card-model', title: '' }, '—')),
+                        h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '当前模型'), h('span', { class: 'stat-value', id: 'card-model', title: '' }, '—')),
                         h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '生成速率'), h('span', { class: 'stat-value', id: 'card-tps', title: '' }, '—')),
                         h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '本次缓存'), h('span', { class: 'stat-value', id: 'card-cache-last', title: '' }, '—')),
                         h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '累计缓存'), h('span', { class: 'stat-value', id: 'card-cache-total', title: '' }, '—'))
@@ -1710,6 +1809,10 @@
                     breakdownOpen = !breakdownOpen;
                     pinnedOpen = true;
                     updateCardVisibility();
+                });
+                cardRoot.getElementById('card-close-btn').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    closeCard();
                 });
 
                 card.addEventListener('pointerenter', () => {
@@ -1755,14 +1858,14 @@
                     line-height: 1;
                     cursor: pointer;
                     user-select: none;
-                    transition: background-color 140ms ease, color 140ms ease;
+                    transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
                 }
                 .trigger:hover,
                 .trigger[aria-expanded="true"] {
                     background: var(--ctx-pill-hover);
                     color: var(--ctx-fg);
                 }
-                .trigger:active { background: var(--ctx-pill-active); }
+                .trigger:active { background: var(--ctx-pill-active); transform: scale(0.96); }
                 .trigger:focus-visible {
                     outline: 2px solid var(--ctx-accent);
                     outline-offset: 1px;
@@ -1804,6 +1907,9 @@
                     color: var(--ctx-fg);
                 }
                 :host([data-level="idle"]) .pct-text { color: var(--ctx-muted); }
+                @media (prefers-reduced-motion: reduce) {
+                    .trigger, .mini-arc, .mini-core { transition: none !important; }
+                }
             `;
 
             const trigger = h(
@@ -1869,7 +1975,8 @@
                     --sp-dot-run: #0284c7;
                     --sp-run-ink: #0369a1;
                 }
-                :host([data-compact="hidden"]) { display: none; }
+                :host([data-compact="hidden"]),
+                :host([data-empty="true"]) { display: none; }
                 :host([data-compact="brief"]) .speed-sep,
                 :host([data-compact="brief"]) .speed-sub { display: none; }
                 .ctx-speed-wrap { display: inline-flex; align-items: center; }
@@ -1892,13 +1999,14 @@
                     line-height: 1;
                     font-variant-numeric: tabular-nums;
                     white-space: nowrap;
-                    transition: background-color 140ms ease, color 140ms ease;
+                    transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
                 }
                 .speed-pill:hover,
                 .speed-pill[aria-expanded="true"] {
                     background: var(--sp-hover);
                     color: var(--sp-ink);
                 }
+                .speed-pill:active { transform: scale(0.96); }
                 .speed-pill:focus-visible {
                     outline: 1.5px solid var(--sp-dot-run);
                     outline-offset: 1px;
@@ -1910,17 +2018,20 @@
                     border-radius: 50%;
                     flex: none;
                     background: var(--sp-dot-idle);
-                    transition: background-color 180ms ease;
+                    transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1);
                 }
                 :host([data-has-speed="true"]) .speed-dot { background: var(--sp-dot-ok); }
                 :host([data-running="true"]) .speed-dot {
                     background: var(--sp-dot-run);
-                    animation: agCtxPulse 1.3s ease-in-out infinite;
+                    animation: agCtxPulse 1.8s ease-in-out infinite;
                 }
                 .speed-sep { opacity: 0.55; }
                 @keyframes agCtxPulse {
                     0%, 100% { opacity: 1; transform: scale(1); }
-                    50% { opacity: 0.4; transform: scale(0.82); }
+                    50% { opacity: 0.42; transform: scale(0.84); }
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    .speed-pill, .speed-dot { transition-duration: 0.01ms !important; animation: none !important; }
                 }
             `;
 
@@ -2055,7 +2166,7 @@
             closeTimer = setTimeout(() => {
                 hoverOpen = false;
                 updateCardVisibility();
-            }, 160);
+            }, 220);
         }
 
         function getActiveAnchorTrigger() {
@@ -2064,7 +2175,8 @@
                 activeAnchor === 'speed' &&
                 activeInst.speedHost &&
                 activeInst.speedHost.isConnected &&
-                activeInst.speedHost.getAttribute('data-compact') !== 'hidden'
+                activeInst.speedHost.getAttribute('data-compact') !== 'hidden' &&
+                activeInst.speedHost.getAttribute('data-empty') !== 'true'
             );
             return {
                 mode: useSpeed ? 'speed' : 'ring',
@@ -2093,10 +2205,31 @@
                 inst.speedRoot.getElementById('speed-trigger').setAttribute('aria-expanded', String(isThisInst && anchor.mode === 'speed'));
             }
 
-            card.hidden = !open;
+            const closeBtn = cardRoot.getElementById('card-close-btn');
+            if (closeBtn) closeBtn.hidden = !pinnedOpen;
+            card.setAttribute('data-anchor', anchor.mode);
+
+            clearTimeout(cardHideTimer);
             if (open) {
+                card.hidden = false;
                 renderPortalCard(activeInst);
                 positionCard();
+                if (typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(() => {
+                        if (pinnedOpen || hoverOpen) card.setAttribute('data-open', 'true');
+                    });
+                } else {
+                    card.setAttribute('data-open', 'true');
+                }
+            } else {
+                card.setAttribute('data-open', 'false');
+                if (prefersReducedMotion()) {
+                    card.hidden = true;
+                } else {
+                    cardHideTimer = setTimeout(() => {
+                        if (!pinnedOpen && !hoverOpen) card.hidden = true;
+                    }, 165);
+                }
             }
         }
 
@@ -2106,6 +2239,7 @@
             if (!card || card.hidden) return;
             const anchor = getActiveAnchorTrigger();
             if (!anchor.el || !anchor.el.isConnected) {
+                card.setAttribute('data-open', 'false');
                 card.hidden = true;
                 return;
             }
@@ -2114,12 +2248,21 @@
             const ch = card.offsetHeight || 205;
             const idealLeft = anchor.mode === 'ring' ? (tr.right - cw) : tr.left;
             const left = Math.min(Math.max(8, idealLeft), Math.max(8, window.innerWidth - cw - 8));
-            let top = tr.top - ch - 8;
-            if (top < 8) {
-                top = Math.min(Math.max(8, window.innerHeight - ch - 8), tr.bottom + 8);
-            }
             card.style.left = `${Math.round(left)}px`;
-            card.style.top = `${Math.round(top)}px`;
+
+            // 默认使用 bottom 锚定在触发器上方 8px，展开「构成」时卡片底边稳如磐石、丝滑向上生长，绝不抽搐！
+            const spaceAbove = tr.top - 8;
+            if (spaceAbove >= Math.min(ch, 210) || tr.bottom + 210 > window.innerHeight) {
+                const bottomPx = Math.max(8, window.innerHeight - tr.top + 8);
+                card.style.top = 'auto';
+                card.style.bottom = `${Math.round(bottomPx)}px`;
+                card.setAttribute('data-side', 'above');
+            } else {
+                const topPx = Math.min(Math.max(8, window.innerHeight - ch - 8), tr.bottom + 8);
+                card.style.bottom = 'auto';
+                card.style.top = `${Math.round(topPx)}px`;
+                card.setAttribute('data-side', 'below');
+            }
         }
 
         function observeToolbar(inst, comp) {
@@ -2203,7 +2346,7 @@
             const clampedRatio = Math.min(1, ratio);
 
             let level = 'idle';
-            let badgeText = '待采样';
+            let badgeText = payload && payload.status === 'new' ? '新对话' : '等待对话';
             if (payload && payload.status === 'offline') {
                 badgeText = '等待服务';
             } else if (ctx && !hasRatio) {
@@ -2228,15 +2371,57 @@
             for (const n of nodes) parent.appendChild(n);
         }
 
+        function animateCardPct(el, targetRatio, hasRatio) {
+            if (!el) return;
+            if (cardPctRaf) {
+                cancelAnimationFrame(cardPctRaf);
+                cardPctRaf = 0;
+            }
+            if (!hasRatio) {
+                cardPctDisplay = null;
+                el.textContent = '--';
+                return;
+            }
+            const targetPct = targetRatio * 100;
+            if (
+                cardPctDisplay === null ||
+                prefersReducedMotion() ||
+                Math.abs(targetPct - cardPctDisplay) < 0.08 ||
+                typeof requestAnimationFrame !== 'function'
+            ) {
+                cardPctDisplay = targetPct;
+                el.textContent = `${targetPct.toFixed(1)}%`;
+                return;
+            }
+            const startVal = cardPctDisplay;
+            const delta = targetPct - startVal;
+            const startAt = performance.now();
+            const duration = 280;
+            const step = (now) => {
+                const t = Math.min(1, (now - startAt) / duration);
+                const eased = 1 - Math.pow(1 - t, 3);
+                cardPctDisplay = startVal + delta * eased;
+                el.textContent = `${cardPctDisplay.toFixed(1)}%`;
+                if (t < 1 && !destroyed) {
+                    cardPctRaf = requestAnimationFrame(step);
+                } else {
+                    cardPctDisplay = targetPct;
+                    el.textContent = `${targetPct.toFixed(1)}%`;
+                    cardPctRaf = 0;
+                }
+            };
+            cardPctRaf = requestAnimationFrame(step);
+        }
+
         function renderBreakdownSection(inst) {
             if (!cardRoot) return;
-            const breakdownEl = cardRoot.getElementById('card-breakdown');
+            const breakdownWrap = cardRoot.getElementById('card-breakdown-wrap');
             const toggleBtn = cardRoot.getElementById('card-breakdown-toggle');
             const toggleText = cardRoot.getElementById('bd-toggle-text');
             const barEl = cardRoot.getElementById('bd-bar');
             const catListEl = cardRoot.getElementById('bd-categories');
             const noteEl = cardRoot.getElementById('bd-note');
-            if (!breakdownEl || !toggleBtn) return;
+            if (!breakdownWrap || !toggleBtn) return;
 
             const bd = inst && inst.latestPayload ? inst.latestPayload.breakdown : null;
             toggleBtn.setAttribute('aria-expanded', String(breakdownOpen));
@@ -2244,47 +2429,114 @@
                 toggleText.textContent = '构成';
             }
 
-            breakdownEl.hidden = !breakdownOpen;
+            breakdownWrap.classList.toggle('open', Boolean(breakdownOpen));
             if (!breakdownOpen) return;
 
             const denom = bd && typeof bd.denomTokens === 'number' ? bd.denomTokens : 0;
-            const segs = [];
-            const catRows = [];
             const categories = bd && Array.isArray(bd.categories) ? bd.categories : [];
-            for (const cat of categories) {
-                const tokStr = formatCompactTokens(cat.tokens);
-                const pctStr = cat.fraction === null || cat.fraction === undefined ? '—' : formatPct(cat.fraction);
-                const title = `${cat.label}: ${formatExactTokens(cat.tokens)}${pctStr !== '—' ? ` · ${pctStr}` : ''}`;
-                const frac = typeof cat.fraction === 'number'
-                    ? cat.fraction
-                    : (denom > 0 && typeof cat.tokens === 'number' ? cat.tokens / denom : 0);
-                if (denom > 0 && typeof cat.tokens === 'number' && cat.tokens > 0 && frac > 0) {
-                    const pct = Math.min(100, Math.max(0, frac * 100));
-                    segs.push(
-                        h('span', {
-                            class: 'bd-seg',
-                            title,
-                            'data-free': cat.isFree ? 'true' : undefined,
-                            style: `width:${pct.toFixed(2)}%;${cat.isFree ? '' : `background:${cat.color || '#64748b'};`}`,
-                        })
-                    );
-                }
-                catRows.push(
-                    h(
-                        'div',
-                        { class: 'bd-row', title, 'data-free': cat.isFree ? 'true' : undefined },
-                        h('span', { class: 'bd-dot', style: `background:${cat.color || '#64748b'}` }),
-                        h('span', { class: 'bd-name' }, cat.label || cat.key),
-                        h('span', { class: 'bd-tokens' }, tokStr),
-                        h('span', { class: 'bd-pct' }, pctStr)
-                    )
-                );
-            }
+
+            // 按 cat.key 复用现有分段与列表 DOM 节点，让 CSS width 320ms 过渡真实丝滑生效、零 GC 抖动！
             if (barEl) {
-                replaceChildrenSafe(barEl, segs);
-                barEl.hidden = segs.length === 0;
+                const existingSegs = new Map();
+                for (const ch of Array.from(barEl.children)) {
+                    const k = ch.getAttribute && ch.getAttribute('data-key');
+                    if (k) existingSegs.set(k, ch);
+                }
+                const nextKeys = new Set();
+                let segCount = 0;
+                for (const cat of categories) {
+                    const key = String(cat.key || cat.label || '');
+                    const frac = typeof cat.fraction === 'number'
+                        ? cat.fraction
+                        : (denom > 0 && typeof cat.tokens === 'number' ? cat.tokens / denom : 0);
+                    if (!(denom > 0 && typeof cat.tokens === 'number' && cat.tokens > 0 && frac > 0)) continue;
+                    const pct = Math.min(100, Math.max(0, frac * 100));
+                    const pctWidth = `${pct.toFixed(2)}%`;
+                    const pctStr = cat.fraction === null || cat.fraction === undefined ? '—' : formatPct(cat.fraction);
+                    const title = `${cat.label}: ${formatExactTokens(cat.tokens)}${pctStr !== '—' ? ` · ${pctStr}` : ''}`;
+                    let seg = existingSegs.get(key);
+                    if (!seg) {
+                        seg = h('span', { class: 'bd-seg', 'data-key': key });
+                    }
+                    if (seg.title !== title) seg.title = title;
+                    if (cat.isFree) {
+                        if (seg.getAttribute('data-free') !== 'true') seg.setAttribute('data-free', 'true');
+                        if (seg.style.background) seg.style.background = '';
+                    } else {
+                        if (seg.hasAttribute('data-free')) seg.removeAttribute('data-free');
+                        const bg = cat.color || '#64748b';
+                        if (seg.dataset.bg !== bg) {
+                            seg.dataset.bg = bg;
+                            seg.style.background = bg;
+                        }
+                    }
+                    if (seg.dataset.pctW !== pctWidth) {
+                        seg.dataset.pctW = pctWidth;
+                        seg.style.width = pctWidth;
+                    }
+                    nextKeys.add(key);
+                    const targetBefore = barEl.children[segCount] || null;
+                    if (targetBefore !== seg) {
+                        barEl.insertBefore(seg, targetBefore);
+                    }
+                    segCount++;
+                }
+                for (const [k, node] of existingSegs.entries()) {
+                    if (!nextKeys.has(k)) node.remove();
+                }
+                barEl.hidden = segCount === 0;
             }
-            replaceChildrenSafe(catListEl, catRows);
+
+            if (catListEl) {
+                const existingRows = new Map();
+                for (const ch of Array.from(catListEl.children)) {
+                    const k = ch.getAttribute && ch.getAttribute('data-key');
+                    if (k) existingRows.set(k, ch);
+                }
+                const nextRowKeys = new Set();
+                let rowCount = 0;
+                for (const cat of categories) {
+                    const key = String(cat.key || cat.label || '');
+                    const tokStr = formatCompactTokens(cat.tokens);
+                    const pctStr = cat.fraction === null || cat.fraction === undefined ? '—' : formatPct(cat.fraction);
+                    const title = `${cat.label}: ${formatExactTokens(cat.tokens)}${pctStr !== '—' ? ` · ${pctStr}` : ''}`;
+                    let row = existingRows.get(key);
+                    if (!row) {
+                        row = h(
+                            'div',
+                            { class: 'bd-row', 'data-key': key },
+                            h('span', { class: 'bd-dot' }),
+                            h('span', { class: 'bd-name' }),
+                            h('span', { class: 'bd-tokens' }),
+                            h('span', { class: 'bd-pct' })
+                        );
+                    }
+                    if (row.title !== title) row.title = title;
+                    if (cat.isFree) {
+                        if (row.getAttribute('data-free') !== 'true') row.setAttribute('data-free', 'true');
+                    } else if (row.hasAttribute('data-free')) {
+                        row.removeAttribute('data-free');
+                    }
+                    const dotColor = cat.color || '#64748b';
+                    if (row.children[0].dataset.bg !== dotColor) {
+                        row.children[0].dataset.bg = dotColor;
+                        row.children[0].style.background = dotColor;
+                    }
+                    const labelText = cat.label || cat.key;
+                    if (row.children[1].textContent !== labelText) row.children[1].textContent = labelText;
+                    if (row.children[2].textContent !== tokStr) row.children[2].textContent = tokStr;
+                    if (row.children[3].textContent !== pctStr) row.children[3].textContent = pctStr;
+                    nextRowKeys.add(key);
+                    const targetRowBefore = catListEl.children[rowCount] || null;
+                    if (targetRowBefore !== row) {
+                        catListEl.insertBefore(row, targetRowBefore);
+                    }
+                    rowCount++;
+                }
+                for (const [k, node] of existingRows.entries()) {
+                    if (!nextRowKeys.has(k)) node.remove();
+                }
+            }
 
             if (noteEl) {
                 if (!bd) {
@@ -2310,9 +2562,8 @@
             cardPortal.setAttribute('data-theme', dark ? 'dark' : 'light');
             cardPortal.setAttribute('data-level', level);
 
-            const pctDetail = hasRatio ? `${(ratio * 100).toFixed(1)}%` : '--';
             cardRoot.getElementById('big-arc').setAttribute('stroke-dasharray', `${(BIG_ARC * clampedRatio).toFixed(2)} ${BIG_C.toFixed(2)}`);
-            cardRoot.getElementById('card-pct').textContent = pctDetail;
+            animateCardPct(cardRoot.getElementById('card-pct'), ratio, hasRatio);
             cardRoot.getElementById('card-badge').textContent = badgeText;
 
             const usedEl = cardRoot.getElementById('card-used');
@@ -2381,9 +2632,11 @@
             );
 
             const speedView = formatSpeedView(payload && payload.speed, isRunning);
+            const isBlankNew = Boolean(!isRunning && !speedView.hasMetrics && (!payload || payload.status === 'new'));
             speedHost.setAttribute('data-theme', dark ? 'dark' : 'light');
             speedHost.setAttribute('data-running', String(isRunning));
             speedHost.setAttribute('data-has-speed', String(speedView.hasMetrics));
+            speedHost.setAttribute('data-empty', String(isBlankNew));
             const speedMainEl = speedRoot.getElementById('speed-main');
             const speedSepEl = speedRoot.getElementById('speed-sep');
             const speedSubEl = speedRoot.getElementById('speed-sub');
@@ -2417,23 +2670,25 @@
                 }
                 return;
             }
+            if (destroyed) return;
             inst.isFetching = true;
             inst.lastFetchAt = Date.now();
             try {
                 const res = await window.__agCtxBridge.getMetrics(convId, force);
-                if (myEpoch !== inst.fetchEpoch || convId !== inst.conversationId) return;
+                if (destroyed || myEpoch !== inst.fetchEpoch || convId !== inst.conversationId || !instances.has(inst.box)) return;
                 inst.latestPayload = res || { status: 'error', running: false, conversationId: convId, context: null, cache: null, speed: null, breakdown: null };
                 renderInstance(inst);
             } catch {
                 // 保持已有显示，待下一轮自动重连
             } finally {
-                if (myEpoch === inst.fetchEpoch) {
+                if (!destroyed && myEpoch === inst.fetchEpoch) {
                     inst.isFetching = false;
                 }
             }
         }
 
         function sync() {
+            if (destroyed || !document.documentElement) return;
             const comps = findAllComposers();
             const seen = new Set(comps.map((c) => c.box));
 
@@ -2476,11 +2731,16 @@
             }
         }
 
+        let layoutRafId = 0;
+        let rootWaitTimer = null;
+
         function scheduleSync() {
-            if (layoutScheduled) return;
+            if (destroyed || layoutScheduled) return;
             layoutScheduled = true;
-            requestAnimationFrame(() => {
+            layoutRafId = requestAnimationFrame(() => {
+                layoutRafId = 0;
                 layoutScheduled = false;
+                if (destroyed) return;
                 sync();
             });
         }
@@ -2495,32 +2755,56 @@
         }
 
         const domObserver = new MutationObserver((records) => {
+            if (destroyed) return;
             if (records.some((r) => !isOwnUiTarget(r.target))) {
                 scheduleSync();
             }
         });
-        domObserver.observe(document.documentElement, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['class', 'style', 'hidden', 'inert', 'data-cascade-id', 'data-testid'],
-        });
 
-        document.addEventListener('pointerdown', () => {
+        let observerStarted = false;
+        function attachDomObserverWhenReady() {
+            if (destroyed || observerStarted) return;
+            if (document.documentElement) {
+                observerStarted = true;
+                domObserver.observe(document.documentElement, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['class', 'style', 'hidden', 'inert', 'data-cascade-id', 'data-testid'],
+                });
+                return;
+            }
+            rootWaitTimer = setTimeout(attachDomObserverWhenReady, 25);
+        }
+        attachDomObserverWhenReady();
+
+        const onDocPointerDown = () => {
             if (pinnedOpen || hoverOpen) closeCard();
-        });
-        document.addEventListener('keydown', (e) => {
+        };
+        const onDocKeydown = (e) => {
             if (e.key === 'Escape' && (pinnedOpen || hoverOpen)) closeCard();
-        });
-        document.addEventListener('focusin', scheduleSync);
-        window.addEventListener('resize', () => {
+        };
+        const onWinResize = () => {
+            if (destroyed) return;
             for (const inst of instances.values()) {
                 fitInstanceLayout(inst);
             }
             positionCard();
-        });
+        };
+        const onDomReady = () => {
+            if (destroyed) return;
+            attachDomObserverWhenReady();
+            sync();
+        };
 
-        setInterval(() => {
+        document.addEventListener('pointerdown', onDocPointerDown);
+        document.addEventListener('keydown', onDocKeydown);
+        document.addEventListener('focusin', scheduleSync);
+        window.addEventListener('resize', onWinResize);
+
+        const pollTimer = setInterval(() => {
+            if (destroyed) return;
+            attachDomObserverWhenReady();
             sync();
             const now = Date.now();
             for (const inst of instances.values()) {
@@ -2531,14 +2815,121 @@
             }
         }, 1000);
 
+        // 支持零刷新热卸载：彻底取消排队 rAF、DOMContentLoaded 监听与在途异步请求，防止残留回挂
+        window.__agCtxMonitorDestroy = () => {
+            if (destroyed) return;
+            destroyed = true;
+            clearInterval(pollTimer);
+            clearTimeout(hoverTimer);
+            clearTimeout(closeTimer);
+            clearTimeout(cardHideTimer);
+            if (rootWaitTimer) {
+                clearTimeout(rootWaitTimer);
+                rootWaitTimer = null;
+            }
+            if (layoutRafId) {
+                cancelAnimationFrame(layoutRafId);
+                layoutRafId = 0;
+            }
+            layoutScheduled = false;
+            if (cardPctRaf) {
+                cancelAnimationFrame(cardPctRaf);
+                cardPctRaf = 0;
+            }
+            try { domObserver.disconnect(); } catch {}
+            document.removeEventListener('DOMContentLoaded', onDomReady);
+            document.removeEventListener('pointerdown', onDocPointerDown);
+            document.removeEventListener('keydown', onDocKeydown);
+            document.removeEventListener('focusin', scheduleSync);
+            window.removeEventListener('resize', onWinResize);
+            for (const inst of instances.values()) {
+                inst.fetchEpoch++;
+                try { if (inst.resizeObserver) inst.resizeObserver.disconnect(); } catch {}
+                try { inst.host.remove(); } catch {}
+                try { inst.speedHost.remove(); } catch {}
+            }
+            instances.clear();
+            activeInst = null;
+            if (cardPortal) {
+                try { cardPortal.remove(); } catch {}
+                cardPortal = null;
+                cardRoot = null;
+            }
+            window.__agCtxMonitorInstalled = false;
+            delete window.__agCtxMonitorDestroy;
+        };
+
         if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', sync, { once: true });
+            document.addEventListener('DOMContentLoaded', onDomReady, { once: true });
         } else {
             sync();
         }
+        } catch (err) {
+            window.__agCtxMonitorInstalled = false;
+            throw err;
+        }
     }
 
-    const RENDERER_INJECT_SOURCE = `'use strict';(${rendererBootstrap.toString()})();`;
+const RENDERER_INJECT_SOURCE = `'use strict';(${rendererBootstrap.toString()})();`;
+
+(function initAntigravityContextMonitor() {
+    if (typeof process === 'undefined' || process.type !== 'browser') return;
+    if (global.__agContextMonitorInstalled) return;
+    global.__agContextMonitorInstalled = true;
+
+    const { app, ipcMain, BrowserWindow, webContents } = require('electron');
+    const languageServer = require('./languageServer');
+    let hubUtils = null;
+    try {
+        hubUtils = require('./utils');
+    } catch {}
+
+    const LOCAL_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i;
+
+    function getElectronLsEndpoint() {
+        let port = typeof languageServer.getLsPort === 'function' ? Number(languageServer.getLsPort()) : 0;
+        let csrf = typeof languageServer.getLsCsrfToken === 'function' ? String(languageServer.getLsCsrfToken() || '').trim() : '';
+
+        if ((!Number.isInteger(port) || port <= 0 || !csrf)) {
+            try {
+                const authBootstrap = require('./authBootstrap');
+                if ((!Number.isInteger(port) || port <= 0) && typeof authBootstrap.getActiveLsPort === 'function') {
+                    port = Number(authBootstrap.getActiveLsPort());
+                }
+                if (!csrf && typeof authBootstrap.getActiveLsCsrfToken === 'function') {
+                    csrf = String(authBootstrap.getActiveLsCsrfToken() || '').trim();
+                }
+            } catch {}
+        }
+
+        if (!csrf) {
+            const proc = typeof languageServer.getLsProcess === 'function' ? languageServer.getLsProcess() : null;
+            const args = Array.isArray(proc && proc.spawnargs) ? proc.spawnargs : [];
+            for (let i = 0; i < args.length; i++) {
+                const arg = String(args[i] || '');
+                if (arg === '--csrf_token' && i + 1 < args.length) {
+                    csrf = String(args[i + 1] || '');
+                    break;
+                }
+                if (arg.startsWith('--csrf_token=')) {
+                    csrf = arg.slice('--csrf_token='.length);
+                    break;
+                }
+            }
+        }
+        if (!Number.isInteger(port) || port <= 0 || port > 65535 || !csrf) return null;
+        return { host: '127.0.0.1', port, csrf, key: `${port}:${csrf}` };
+    }
+
+    const service = createContextMonitorService(getElectronLsEndpoint);
+
+    ipcMain.handle('ag-ctx:metrics', async (event, rawId, force) => {
+        const senderUrl = event && event.senderFrame ? event.senderFrame.url : '';
+        if (!LOCAL_ORIGIN_RE.test(senderUrl)) {
+            return { status: 'offline', running: false, conversationId: null, context: null, cache: null, speed: null, breakdown: null };
+        }
+        return service.getMetrics(rawId, force);
+    });
 
     function isTargetHubWebContents(wc) {
         if (!wc || wc.isDestroyed()) return false;
@@ -2582,3 +2973,10 @@
         }
     } catch {}
 })();
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        createContextMonitorService,
+        RENDERER_INJECT_SOURCE,
+    };
+}

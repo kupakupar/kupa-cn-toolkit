@@ -5,7 +5,7 @@
  * - Runs background English sidebar title detection & one-click batch history title translation.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import net from 'node:net';
 import { createRequire } from 'node:module';
@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
+import { createCdpInjector } from '../../lib/cdp-injector.mjs';
 import { callLocalLsRpc, parseLsEndpoint } from '../../lib/ls-rpc.mjs';
 import {
   applyTranslatedTitles,
@@ -28,6 +29,7 @@ const PLUGIN_ROOT = resolve(__dirname, '..', '..');
 const require = createRequire(import.meta.url);
 const RUNNING_STATUS_RE = /RUNNING|BUSY|IN_PROGRESS/i;
 const DESKTOP_STATUS_TTL_MS = 30_000;
+const SHORTCUTS_STATUS_TTL_MS = 30_000;
 const AUTO_TITLE_INIT_DELAY_MS = 10_000;
 const AUTO_TITLE_POLL_MS = 45_000;
 const AUTO_TITLE_RECENT_WINDOW_MS = 60 * 60 * 1000;
@@ -69,8 +71,66 @@ try {
   cnCore = null;
 }
 
+let cdpLauncher = null;
+try {
+  cdpLauncher = require('../../lib/cdp-launcher.cjs');
+} catch {
+  cdpLauncher = null;
+}
+
+let mainHost = null;
+try {
+  mainHost = require('../../desktop/main-host.cjs');
+} catch {
+  mainHost = null;
+}
+
+let ctxMonitorMod = null;
+try {
+  ctxMonitorMod = require('../../vendor/antigravity-desktop-cn/context_monitor.js');
+} catch {
+  ctxMonitorMod = null;
+}
+
 let desktopStatusCache = { at: 0, value: null };
 let cnStatusCache = { at: 0, value: null };
+let shortcutsStatusCache = { at: 0, value: null };
+
+function resolveSidecarLsEndpoint() {
+  const rawAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  if (!rawAddr || !csrf) return null;
+  try {
+    const ep = parseLsEndpoint(rawAddr);
+    if (!ep || !Number.isInteger(ep.port) || ep.port <= 0) return null;
+    const host = ep.host || '127.0.0.1';
+    return { host, port: ep.port, csrf, key: `${host}:${ep.port}:${csrf}` };
+  } catch {
+    return null;
+  }
+}
+
+const contextMonitorService =
+  ctxMonitorMod && typeof ctxMonitorMod.createContextMonitorService === 'function'
+    ? ctxMonitorMod.createContextMonitorService(resolveSidecarLsEndpoint)
+    : null;
+
+function getCachedShortcutsStatus({ force = false } = {}) {
+  if (!cdpLauncher || typeof cdpLauncher.inspectShortcuts !== 'function') {
+    return { supported: false, anyConfigured: false, shortcuts: [], error: '快捷方式管理模块未就绪' };
+  }
+  const now = Date.now();
+  if (!force && shortcutsStatusCache.value && now - shortcutsStatusCache.at < SHORTCUTS_STATUS_TTL_MS) {
+    return shortcutsStatusCache.value;
+  }
+  try {
+    const val = cdpLauncher.inspectShortcuts();
+    shortcutsStatusCache = { at: now, value: val };
+    return val;
+  } catch (err) {
+    return { supported: false, anyConfigured: false, shortcuts: [], error: err?.message || '快捷方式检测失败' };
+  }
+}
 
 function getDataDir() {
   const override = process.env.PROMPT_INJECTOR_DATA_DIR?.trim();
@@ -82,17 +142,36 @@ function bridgeFilePath() {
   return join(getDataDir(), 'runtime-bridge.json');
 }
 
-function atomicWriteJson(filePath, data) {
+function atomicWriteJson(filePath, data, { privateMode = false } = {}) {
   const payload = JSON.stringify(data, null, 2) + '\n';
   const rand = randomBytes(4).toString('hex');
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${rand}.tmp`;
-  mkdirSync(dirname(filePath), { recursive: true });
+  const dir = dirname(filePath);
+  mkdirSync(dir, privateMode ? { recursive: true, mode: 0o700 } : { recursive: true });
+  if (privateMode) {
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // Ignore chmod error on Windows.
+    }
+  }
+  const writeOpts = privateMode ? { encoding: 'utf-8', mode: 0o600 } : 'utf-8';
   try {
-    writeFileSync(tmpPath, payload, 'utf-8');
+    writeFileSync(tmpPath, payload, writeOpts);
+    if (privateMode) {
+      try {
+        chmodSync(tmpPath, 0o600);
+      } catch {}
+    }
     try {
       renameSync(tmpPath, filePath);
     } catch {
-      writeFileSync(filePath, payload, 'utf-8');
+      writeFileSync(filePath, payload, writeOpts);
+    }
+    if (privateMode) {
+      try {
+        chmodSync(filePath, 0o600);
+      } catch {}
     }
   } finally {
     try {
@@ -104,12 +183,16 @@ function atomicWriteJson(filePath, data) {
 }
 
 function writeBridgeInfo(info) {
-  atomicWriteJson(bridgeFilePath(), {
-    pid: process.pid,
-    port: Number(info.port),
-    secret: String(info.secret),
-    updatedAt: new Date().toISOString(),
-  });
+  atomicWriteJson(
+    bridgeFilePath(),
+    {
+      pid: process.pid,
+      port: Number(info.port),
+      secret: String(info.secret),
+      updatedAt: new Date().toISOString(),
+    },
+    { privateMode: true }
+  );
 }
 
 function readBridgeInfo() {
@@ -146,7 +229,7 @@ function readPluginVersion() {
   } catch {
     // Ignore manifest read error.
   }
-  return '1.0.1';
+  return '2.0.0';
 }
 
 function getCachedDesktopStatus({ force = false } = {}) {
@@ -555,12 +638,28 @@ function actionError(status, message, code = 'bad_request') {
   return Object.assign(new Error(message), { httpStatus: status, code });
 }
 
+let cdpInjector = null;
+
 async function buildStateResponse(clientEtag = '', { force = false } = {}) {
   if (!trajectoryMetaCache.fullFetched && trajectoryMetaCache.fullAttemptedAt === 0 && !trajectoryMetaCache.pending) {
     void refreshTrajectoryMeta();
   }
   const core = {
     pluginVersion: readPluginVersion(),
+    runtimeMode: 'cdp',
+    cdp: cdpInjector
+      ? cdpInjector.getStatus()
+      : {
+          mode: 'cdp',
+          connected: false,
+          connecting: false,
+          port: 0,
+          attachedCount: 0,
+          attachedTargets: [],
+          injectedFeatures: {},
+          lastError: '',
+        },
+    shortcuts: getCachedShortcutsStatus({ force }),
     desktop: getCachedDesktopStatus({ force }),
     cnToolkit: getCachedCnStatus({ force }),
     cnTitleStats: {
@@ -587,12 +686,125 @@ try {
   // Ignore startup rule sync error.
 }
 
+const CDP_BUNDLE_SETTING_KEYS = [
+  'enableCn',
+  'enableContextMonitor',
+  'enableFileReveal',
+  'enableTopbarWidget',
+  'brandTitle',
+];
+
 async function handlePanelAction(action, data = {}) {
   switch (action) {
     case 'state': {
       const etag = typeof data?.etag === 'string' ? data.etag : '';
       const force = data?.force === true || data?.force === '1' || data?.force === 'true';
       return await buildStateResponse(etag, { force });
+    }
+    case 'panel.assets': {
+      if (!mainHost || typeof mainHost.readPanelAssets !== 'function') {
+        throw actionError(500, '面板资源读取模块未就绪', 'assets_unavailable');
+      }
+      return mainHost.readPanelAssets();
+    }
+    case 'ctx.metrics': {
+      if (!contextMonitorService) {
+        return {
+          status: 'offline',
+          running: false,
+          conversationId: null,
+          context: null,
+          cache: null,
+          speed: null,
+          breakdown: null,
+        };
+      }
+      return await contextMonitorService.getMetrics(data?.conversationId, Boolean(data?.force));
+    }
+    case 'thought.translate': {
+      if (!mainHost || typeof mainHost.translateBatchToZhCN !== 'function') {
+        throw actionError(500, '思考翻译模块未就绪', 'thought_translate_unavailable');
+      }
+      return await mainHost.translateBatchToZhCN(data?.texts);
+    }
+    case 'thought.translateModel': {
+      if (!mainHost || typeof mainHost.translateBatchViaModel !== 'function') {
+        throw actionError(500, '模型翻译模块未就绪', 'thought_model_unavailable');
+      }
+      const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+      const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+      if (!addr) {
+        throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
+      }
+      return await mainHost.translateBatchViaModel(data?.texts, {
+        lsRpcFn: (method, body) =>
+          callLocalLsRpc(addr, csrf, method, body, {
+            timeoutMs: 25_000,
+            connectHeader: true,
+          }),
+        modelStrategy: data?.modelStrategy || 'fast',
+        modelId: data?.modelId || 'auto',
+        currentModel: data?.currentModel || '',
+      });
+    }
+    case 'thought.listModels': {
+      return await listCnTranslationModels();
+    }
+    case 'file.reveal': {
+      if (!cdpLauncher || typeof cdpLauncher.revealFileInExplorer !== 'function') {
+        throw actionError(500, '文件定位模块未就绪', 'file_reveal_unavailable');
+      }
+      return cdpLauncher.revealFileInExplorer(data?.fileUri);
+    }
+    case 'cdp.status': {
+      return {
+        cdp: cdpInjector ? cdpInjector.getStatus() : { mode: 'cdp', connected: false, attachedCount: 0 },
+        shortcuts: getCachedShortcutsStatus({ force: true }),
+      };
+    }
+    case 'cdp.configureShortcuts': {
+      if (!cdpLauncher || typeof cdpLauncher.configureShortcuts !== 'function') {
+        throw actionError(500, '快捷方式配置模块未就绪', 'cdp_launcher_unavailable');
+      }
+      const shortcutResult = cdpLauncher.configureShortcuts({
+        installDir: data?.installDir,
+        createDedicated: data?.createDedicated !== false,
+      });
+      shortcutsStatusCache = { at: 0, value: null };
+      return { ...(await buildStateResponse('', { force: true })), shortcutResult };
+    }
+    case 'cdp.restoreShortcuts': {
+      if (!cdpLauncher || typeof cdpLauncher.restoreShortcuts !== 'function') {
+        throw actionError(500, '快捷方式还原模块未就绪', 'cdp_launcher_unavailable');
+      }
+      const shortcutResult = cdpLauncher.restoreShortcuts({
+        installDir: data?.installDir,
+      });
+      shortcutsStatusCache = { at: 0, value: null };
+      return { ...(await buildStateResponse('', { force: true })), shortcutResult };
+    }
+    case 'cdp.restart': {
+      if (!cdpLauncher || typeof cdpLauncher.restartInCdpMode !== 'function') {
+        throw actionError(500, 'CDP 重启模块未就绪', 'cdp_launcher_unavailable');
+      }
+      const autoConfigure = data?.configureShortcuts !== false && process.platform !== 'darwin';
+      const restartResult = cdpLauncher.restartInCdpMode({
+        installDir: data?.installDir,
+        configureShortcuts: autoConfigure,
+        delayMs: data?.delayMs,
+        dryRun: Boolean(data?.dryRun),
+      });
+      shortcutsStatusCache = { at: 0, value: null };
+      return restartResult;
+    }
+    case 'cdp.reinject': {
+      if (!cdpInjector) {
+        throw actionError(500, 'CDP 动态注入引擎未就绪', 'cdp_unavailable');
+      }
+      const reinjectResult = await cdpInjector.reinjectAll({
+        reloadPages: Boolean(data?.reloadPages),
+      });
+      return { ...(await buildStateResponse('', { force: true })), reinjectResult };
     }
     case 'desktop.status': {
       return getCachedDesktopStatus({ force: true });
@@ -623,9 +835,26 @@ async function handlePanelAction(action, data = {}) {
         throw actionError(500, '中文增强模块未就绪', 'cn_unavailable');
       }
       try {
+        const prevState = cnCore.readState();
         const cnStatus = cnCore.updateSettings(data || {});
         cnStatusCache = { at: Date.now(), value: cnStatus };
-        return { ...(await buildStateResponse('')), cnStatus };
+
+        const bundleKeyChanged = CDP_BUNDLE_SETTING_KEYS.some(
+          (k) => Object.prototype.hasOwnProperty.call(data || {}, k) && cnStatus?.state?.[k] !== prevState?.[k]
+        );
+        let needsReload = false;
+        if (bundleKeyChanged && cdpInjector) {
+          // 仅关闭界面汉化或变更品牌标题需要刷新页面还原原文；其余 3 项模块支持无刷新即时热切换
+          const cnTurnedOff = prevState?.enableCn !== false && cnStatus?.state?.enableCn === false;
+          const brandChanged = prevState?.brandTitle !== cnStatus?.state?.brandTitle;
+          needsReload = Boolean((cnTurnedOff || brandChanged) && !data?.reloadPages && cdpInjector.getStatus().connected);
+          if (cdpInjector.getStatus().connected) {
+            await cdpInjector.reinjectAll({ reloadPages: Boolean(data?.reloadPages) }).catch(() => null);
+          } else {
+            cdpInjector.invalidateBundleCache();
+          }
+        }
+        return { ...(await buildStateResponse('')), cnStatus, needsReload };
       } catch (err) {
         throw actionError(400, err?.message || '更新中文增强设置失败', 'cn_settings_failed');
       }
@@ -643,6 +872,17 @@ async function handlePanelAction(action, data = {}) {
         throw actionError(400, err?.message || '调度中文增强操作失败', 'cn_action_failed');
       }
     }
+    case 'cn.scanHistoryTitles': {
+      await refreshTrajectoryMeta();
+      return {
+        ...(await buildStateResponse('', { force: true })),
+        scanResult: {
+          ok: true,
+          pendingEnglishCount: trajectoryMetaCache.pendingEnglishCount,
+          metaReady: trajectoryMetaCache.ok,
+        },
+      };
+    }
     case 'cn.translateHistoryTitles': {
       const historyTitleResult = await translateHistoryEnglishTitles();
       return { ...(await buildStateResponse('')), historyTitleResult };
@@ -651,6 +891,49 @@ async function handlePanelAction(action, data = {}) {
       throw actionError(400, `未知操作: ${action}`, 'unknown_action');
   }
 }
+
+let shortcutAutoHealAttempted = false;
+function autoHealShortcutsOnCdpConnect() {
+  if (shortcutAutoHealAttempted || !cdpLauncher || process.platform === 'darwin') return;
+  shortcutAutoHealAttempted = true;
+  try {
+    const st = getCachedShortcutsStatus({ force: true });
+    if (st && st.supported && st.exeExists && (!st.officialConfigured || !st.dedicatedConfigured)) {
+      // 官方更新可能重置桌面快捷方式：既然当前已在增强模式运行，静默自愈快捷方式
+      cdpLauncher.configureShortcuts({ createDedicated: true });
+      shortcutsStatusCache = { at: 0, value: null };
+    }
+  } catch {
+    // 静默兜底，绝不干扰主循环
+  }
+}
+
+cdpInjector = createCdpInjector({
+  pluginRoot: PLUGIN_ROOT,
+  getState: () => cnCore?.readState?.() || {},
+  onConnected: () => {
+    setTimeout(autoHealShortcutsOnCdpConnect, 1500).unref?.();
+  },
+  onBridgeCall: async (action, payload, ctx) => {
+    if (!ctx || ctx.trustedHub !== true) {
+      return {
+        ok: false,
+        error: '拒绝来自非可信宿主页面的桥接调用',
+        code: 'cdp_untrusted_caller',
+      };
+    }
+    try {
+      const data = await handlePanelAction(action, payload || {});
+      return { ok: true, data };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err?.message || '操作失败',
+        code: err?.code || 'cdp_bridge_error',
+      };
+    }
+  },
+});
 
 // ---------------------------------------------------------------------------
 // Loopback-only internal bridge server for desktop main host
@@ -802,6 +1085,13 @@ function shutdown() {
     clearInterval(lsWatchdogTimer);
     lsWatchdogTimer = null;
   }
+  if (cdpInjector) {
+    try {
+      cdpInjector.stop();
+    } catch {
+      // Ignore CDP shutdown errors.
+    }
+  }
   removeBridgeInfo(process.pid);
   try {
     bridgeServer.close();
@@ -876,11 +1166,17 @@ app.api('/app.js', () => new Response(readFileSync(join(__dirname, 'app.js'), 'u
 }), 'GET');
 
 registerApiAction('/api/state', 'state', 'GET');
+registerApiAction('/api/cdp/status', 'cdp.status', 'GET');
+registerApiAction('/api/cdp/configure-shortcuts', 'cdp.configureShortcuts', 'POST');
+registerApiAction('/api/cdp/restore-shortcuts', 'cdp.restoreShortcuts', 'POST');
+registerApiAction('/api/cdp/restart', 'cdp.restart', 'POST');
+registerApiAction('/api/cdp/reinject', 'cdp.reinject', 'POST');
 registerApiAction('/api/desktop/status', 'desktop.status', 'GET');
 registerApiAction('/api/cn/status', 'cn.status', 'GET');
 registerApiAction('/api/cn/models', 'cn.models', 'GET');
 registerApiAction('/api/cn/settings', 'cn.settings', 'POST');
 registerApiAction('/api/cn/action', 'cn.action', 'POST');
+registerApiAction('/api/cn/scan-history-titles', 'cn.scanHistoryTitles', 'POST');
 registerApiAction('/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST');
 
 app.api('/api/desktop/action', async (data) => {
@@ -895,6 +1191,10 @@ app.api('/api/desktop/action', async (data) => {
     return jsonError(err?.httpStatus || 400, err?.message || '操作失败', err?.code || 'bad_request');
   }
 }, 'POST');
+
+if (cdpInjector) {
+  cdpInjector.start();
+}
 
 autoTitleInitTimer = setTimeout(() => {
   autoTitleInitTimer = null;

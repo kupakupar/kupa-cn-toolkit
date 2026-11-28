@@ -4,7 +4,7 @@ set -euo pipefail
 BASE_URL="${KUPA_CN_BASE_URL:-https://raw.githubusercontent.com/kupakupar/kupa-cn-toolkit/main}"
 BASE_URL="${BASE_URL%/}"
 TARGET_DIR="${KUPA_CN_TARGET_DIR:-$HOME/.gemini/config/plugins/prompt-injector}"
-SKIP_PATCH="${KUPA_CN_SKIP_PATCH:-0}"
+SKIP_SHORTCUT="${KUPA_CN_SKIP_SHORTCUT:-${KUPA_CN_SKIP_PATCH:-0}}"
 
 TMP_ROOT="$(mktemp -d)"
 cleanup() {
@@ -93,9 +93,12 @@ if ! cp -R "$EXTRACT_DIR"/. "$TARGET_DIR"/; then
   exit 1
 fi
 
-echo "Kupa CN Toolkit v${VERSION} 已安装到: $TARGET_DIR"
-if [ "$SKIP_PATCH" != "1" ] && command -v node >/dev/null 2>&1 && [ -f "$TARGET_DIR/lib/cn-runner.cjs" ]; then
-  echo "[4/4] 正在部署中文汉化、右键菜单与顶部悬浮控制窗并重启 Antigravity..."
-  node "$TARGET_DIR/lib/cn-runner.cjs" --action install-all --auto-restart || echo "自动挂载失败，请打开 Antigravity 点击右上角 Kupa CN Toolkit 图标并点一键安装"
+echo "Kupa CN Toolkit v${VERSION} 已安装到: $TARGET_DIR（全程不修改 app.asar）"
+if [ "$SKIP_SHORTCUT" != "1" ] && [ "$(uname -s)" = "Linux" ] && command -v node >/dev/null 2>&1 && [ -f "$TARGET_DIR/lib/cdp-launcher.cjs" ]; then
+  echo "[4/4] 正在创建 Linux 桌面免改原包启动项..."
+  node "$TARGET_DIR/lib/cdp-launcher.cjs" configure-shortcuts >/dev/null 2>&1 || true
+elif [ "$(uname -s)" = "Darwin" ]; then
+  echo "[4/4] macOS 可执行以下命令开启实时增强，或打开 Antigravity 输入 /cn 一键启用："
+  echo "      open -a Antigravity --args --remote-debugging-port=0"
 fi
-echo "安装完成！"
+echo "安装完成！打开 Antigravity 输入 /cn 即可打开官方侧边面板。"

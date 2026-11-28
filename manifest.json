@@ -1,12 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "1.0.1",
-  "tag": "v1.0.1",
-  "publishedAt": "2026-11-26T17:20:43.936Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v1.0.1/kupa-cn-toolkit-v1.0.1.zip",
-  "sha256": "98c30763fc801b65f961d76f047b915bb7167a1df78f359f0429d4410de63af3",
-  "size": 419016,
+  "version": "2.0.0",
+  "tag": "v2.0.0",
+  "publishedAt": "2026-11-28T08:46:59.386Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.0.0/kupa-cn-toolkit-v2.0.0.zip",
+  "sha256": "9310b2f18d5a6be185158e0cb7744d1885c1942b6d7aab2525ab0c1eefa77167",
+  "size": 461495,
   "requiresAsarReinstall": false,
-  "changelog": "Kupa CN Toolkit v1.0.1：将 Sidecar 后台自动标题轮询从 8 秒全量翻页大幅降压为 45 秒单接口轻量检测，减少 90%+ Language Server RPC 压力；新增父进程与语言服务端口失活自毁守护彻底杜绝僵尸 Sidecar 堆积；补齐全局简体中文与 PowerShell 7 静态规则 YAML frontmatter，消除 Invalid rule trigger 报错。"
+  "zeroAsarPatch": true,
+  "changelog": "Kupa CN Toolkit v2.0.0：全新零修改 app.asar 的桌面实时增强架构（官方 CDP 通道 + 官方侧边面板永久入口），彻底告别客户端更新覆盖；全面重构极简自然中文交互与苹果级统一动效体系，支持模块无刷新即时热开关、防误触安全确认条、GPU 零延迟拖拽与 FLIP 磁吸停靠，并修复思考块单向切换与构成条动画等核心体验问题。"
 }

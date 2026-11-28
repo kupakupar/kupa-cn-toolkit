@@ -13,14 +13,14 @@
 <body>
   <div id="loading" class="loading" aria-live="polite" aria-busy="true">
     <div class="skel-header">
-      <span class="skel skel-line" style="width: 48%; height: 14px"></span>
-      <span class="skel skel-line" style="width: 68%"></span>
+      <span class="skel skel-line" style="width: 44%; height: 14px"></span>
+      <span class="skel skel-line" style="width: 64%"></span>
     </div>
     <div class="skel-rows" aria-hidden="true">
-      <div class="skel-card"></div>
-      <div class="skel-card" style="height: 140px"></div>
+      <div class="skel-card" style="height: 54px"></div>
+      <div class="skel-card" style="height: 186px"></div>
     </div>
-    <p class="loading-caption">正在检测本地环境…</p>
+    <p class="loading-caption">正在检查桌面环境…</p>
   </div>
 
   <div id="app" class="app hidden">
@@ -30,96 +30,228 @@
         <div class="title-wrap">
           <span id="status-dot" class="status-dot" aria-hidden="true"></span>
           <h1 class="app-title">Kupa CN Toolkit</h1>
-          <span id="status-pill" class="status-pill">检测中</span>
+          <span id="status-pill" class="status-pill">检查中</span>
         </div>
         <div class="header-tools">
-          <button type="button" id="refresh-status-btn" class="icon-btn sm" title="刷新客户端状态与可用模型" aria-label="刷新状态">
-            <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+          <button type="button" id="refresh-status-btn" class="icon-btn sm hidden" title="重新检查状态与可用模型" aria-label="刷新状态">
+            <svg class="icon refresh-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M13 7.5A5 5 0 1 0 11.8 11.2"/>
               <path d="M13 3.5v4h-4"/>
             </svg>
           </button>
         </div>
       </div>
-      <div id="client-meta" class="meta">正在连接 Antigravity 本地服务…</div>
+      <div id="client-meta" class="meta">正在检查桌面环境…</div>
     </header>
 
     <main class="main stack">
-      <!-- 卡片 1：Antigravity 客户端补丁与恢复 -->
+      <!-- 卡片 1：桌面实时增强（正常态自动收敛为单行状态条，把首屏让给高频开关） -->
       <section id="card-desktop-mount" class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">客户端增强补丁</h2>
-            <p id="desktop-mount-sub" class="card-sub">一体管理中文汉化、上下文监控、右键打开位置与顶部悬浮窗</p>
+        <div class="card-head status-head">
+          <div class="status-head-main">
+            <div class="status-title-line">
+              <h2 class="card-title">桌面实时增强</h2>
+              <span id="desktop-mount-badge" class="inline-badge">检查中</span>
+            </div>
+            <p id="desktop-mount-sub" class="card-sub">开启后可直接使用中文界面、上下文监控与思考译中，且不改动软件原文件</p>
           </div>
-          <span id="desktop-mount-badge" class="inline-badge">检测中</span>
+          <button
+            type="button"
+            id="cdp-maint-toggle"
+            class="disclosure-pill"
+            aria-expanded="false"
+            aria-controls="cdp-maint-wrap"
+          >
+            <span id="cdp-maint-toggle-text">模块与维护</span>
+            <svg class="icon chevron-icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 6l4 4 4-4"/>
+            </svg>
+          </button>
         </div>
 
-        <div id="cn-status-grid" class="status-grid" aria-label="客户端增强状态"></div>
+        <!-- 仅在未开启或需关注时平滑展开的引导与主操作区 -->
+        <div id="cdp-setup-wrap" class="collapse-wrap" aria-hidden="true">
+          <div class="collapse-inner">
+            <div class="setup-body">
+              <p id="desktop-mount-hint" class="field-hint"></p>
 
-        <p id="desktop-mount-hint" class="field-hint hidden"></p>
+              <div id="cdp-mac-cmd-row" class="cmd-copy-box hidden">
+                <code class="cmd-copy-code mono">open -a Antigravity --args --remote-debugging-port=0</code>
+                <button type="button" id="cdp-copy-mac-btn" class="secondary-btn sm">复制命令</button>
+              </div>
 
-        <div class="btn-row primary-action-row">
-          <button type="button" id="cn-install-all-btn" class="primary-btn">一键全套安装 / 升级恢复</button>
-          <button type="button" id="cn-confirm-all-btn" class="primary-btn hidden">确认全套恢复并重启</button>
-          <button type="button" id="cn-cancel-all-btn" class="secondary-btn hidden">取消</button>
-        </div>
+              <div class="btn-row primary-action-row">
+                <button type="button" id="cdp-primary-btn" class="primary-btn">重启并开启增强</button>
+              </div>
 
-        <details class="sub-disclosure">
-          <summary class="sub-disclosure-summary">
-            <span>单项维护与还原</span>
-            <span class="sub-disclosure-hint">单独管理顶部入口或还原官方英文</span>
-          </summary>
-          <div class="sub-disclosure-body">
-            <div class="btn-row">
-              <button type="button" id="desktop-install-btn" class="secondary-btn sm">重装顶部入口</button>
-              <button type="button" id="desktop-confirm-install-btn" class="primary-btn sm hidden">确认并重启客户端</button>
-              <button type="button" id="desktop-cancel-install-btn" class="ghost-btn sm hidden">取消</button>
-              <span class="spacer"></span>
-              <button type="button" id="desktop-uninstall-btn" class="secondary-btn sm hidden">移除顶部入口</button>
-              <button type="button" id="desktop-confirm-uninstall-btn" class="danger-btn sm hidden">确认移除并重启</button>
-              <button type="button" id="desktop-cancel-uninstall-btn" class="ghost-btn sm hidden">取消</button>
-            </div>
-            <div class="btn-row">
-              <button type="button" id="cn-restore-official-btn" class="secondary-btn sm">还原官方英文</button>
-              <button type="button" id="cn-confirm-restore-btn" class="danger-btn sm hidden">确认还原并重启</button>
-              <button type="button" id="cn-cancel-restore-btn" class="ghost-btn sm hidden">取消</button>
+              <!-- 非原地覆盖的安全确认条（就在主按钮下方展开，杜绝连点误杀） -->
+              <div id="cdp-restart-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                <div class="collapse-inner">
+                  <div class="confirm-sheet warn-sheet" role="alertdialog" aria-label="确认重启客户端">
+                    <p class="confirm-text">将短暂关闭 Antigravity 并以增强模式重新打开，请先确认手头任务已保存。</p>
+                    <div class="confirm-actions">
+                      <button type="button" id="cdp-cancel-restart-btn" class="ghost-btn sm">取消</button>
+                      <button type="button" id="cdp-confirm-restart-btn" class="warn-btn sm">确认重启</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        </details>
+        </div>
+
+        <!-- 平滑可打断的「模块开关与高级选项」折叠区 -->
+        <div id="cdp-maint-wrap" class="collapse-wrap" aria-hidden="true">
+          <div class="collapse-inner">
+            <div class="maint-body">
+              <p id="cdp-preset-hint" class="field-hint hidden">重启开启实时增强后，将按以下开关自动生效。</p>
+
+              <div id="cdp-module-list" class="option-list plain">
+                <label class="option-row">
+                  <div class="option-info">
+                    <div class="option-title">界面中文汉化</div>
+                    <div class="option-desc">实时汉化菜单、设置与界面文案，不改动客户端原文件</div>
+                  </div>
+                  <span class="switch">
+                    <input type="checkbox" id="cdp-enable-cn" checked>
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+
+                <!-- 仅当运行中关闭汉化时就地出现的 1-click 刷新条 -->
+                <div id="cdp-cn-reload-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="inline-action-bar">
+                      <span class="inline-action-text">关闭汉化需刷新窗口后还原为英文</span>
+                      <button type="button" id="cdp-cn-reload-btn" class="secondary-btn sm">立即刷新窗口</button>
+                    </div>
+                  </div>
+                </div>
+
+                <label class="option-row">
+                  <div class="option-info">
+                    <div class="option-title">上下文占用与生成速率</div>
+                    <div class="option-desc">在输入栏展示上下文占比圆环、缓存命中率与输出速率</div>
+                  </div>
+                  <span class="switch">
+                    <input type="checkbox" id="cdp-enable-ctx" checked>
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+
+                <label class="option-row">
+                  <div class="option-info">
+                    <div class="option-title">文件右键定位与复制</div>
+                    <div class="option-desc">在对话文件链接与文件胶囊上右键直接打开存放位置或复制路径</div>
+                  </div>
+                  <span class="switch">
+                    <input type="checkbox" id="cdp-enable-reveal" checked>
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+
+                <label class="option-row">
+                  <div class="option-info">
+                    <div class="option-title">标题栏快捷入口</div>
+                    <div class="option-desc">在标题栏右上角显示纯 Logo 快捷悬浮窗入口，关闭后仍可用官方侧边面板</div>
+                  </div>
+                  <span class="switch">
+                    <input type="checkbox" id="cdp-enable-topbar" checked>
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+              </div>
+
+              <div class="maint-actions">
+                <div class="btn-row">
+                  <button type="button" id="cdp-sync-btn" class="secondary-btn sm hidden">重新同步模块</button>
+                  <button type="button" id="cdp-reload-pages-btn" class="secondary-btn sm hidden">刷新界面窗口</button>
+                  <button type="button" id="cdp-restart-only-btn" class="secondary-btn sm">重启客户端</button>
+                  <span class="spacer"></span>
+                  <button type="button" id="cdp-restore-shortcuts-btn" class="ghost-btn sm hidden">恢复默认快捷方式</button>
+                </div>
+
+                <!-- 折叠区底部重启的就近确认条（绝不跳到卡片顶部视口外！） -->
+                <div id="cdp-adv-restart-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="confirm-sheet warn-sheet" role="alertdialog" aria-label="确认重启客户端">
+                      <p class="confirm-text">将关闭并重新打开 Antigravity，请先确认手头工作已保存。</p>
+                      <div class="confirm-actions">
+                        <button type="button" id="cdp-adv-cancel-restart-btn" class="ghost-btn sm">取消</button>
+                        <button type="button" id="cdp-adv-confirm-restart-btn" class="warn-btn sm">确认重启</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="legacy-asar-row" class="btn-row hidden">
+                  <button type="button" id="cn-restore-official-btn" class="secondary-btn sm">清理旧版补丁残留</button>
+                </div>
+
+                <div id="cn-restore-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="confirm-sheet danger-sheet" role="alertdialog" aria-label="确认清理旧版补丁">
+                      <p class="confirm-text">将还原官方纯净客户端原包并自动重启一次 Antigravity。</p>
+                      <div class="confirm-actions">
+                        <button type="button" id="cn-cancel-restore-btn" class="ghost-btn sm">取消</button>
+                        <button type="button" id="cn-confirm-restore-btn" class="danger-btn sm">确认清理并重启</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="cdp-diag-line" class="diag-line mono"></div>
+            </div>
+          </div>
+        </div>
       </section>
 
-      <!-- 卡片 2：译中与开发效率增强 -->
+      <!-- 卡片 2：翻译与辅助规则（日常最高频区） -->
       <section id="card-cn-features" class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">译中与效率增强</h2>
-            <p class="card-sub">即改即生效，无需重启客户端</p>
+            <h2 class="card-title">翻译与辅助规则</h2>
+            <p class="card-sub">即时生效，无需重启客户端</p>
           </div>
         </div>
 
         <div class="option-list plain">
-          <label class="option-row">
-            <div class="option-info">
-              <div class="option-title">侧边栏标题自动译中</div>
-              <div class="option-desc">新对话或运行中对话生成英文标题时自动译为中文写回；手动改回英文后不再覆盖</div>
+          <div class="option-group">
+            <div class="option-row">
+              <div class="option-info">
+                <label class="option-title option-title-label" for="cn-auto-title">对话标题自动转中文</label>
+                <div class="option-desc">
+                  <label class="option-desc-label" for="cn-auto-title">新对话生成英文标题时自动译为中文，不覆盖你手动改过的标题</label>
+                  <span id="cn-title-quiet-meta" class="quiet-meta hidden">
+                    · <span id="cn-title-quiet-text">历史标题均已为中文</span>
+                    <button type="button" id="cn-rescan-titles-link" class="inline-link-btn">重新检查</button>
+                  </span>
+                </div>
+              </div>
+              <label class="switch" for="cn-auto-title">
+                <input type="checkbox" id="cn-auto-title" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
             </div>
-            <span class="switch">
-              <input type="checkbox" id="cn-auto-title" checked>
-              <span class="switch-track" aria-hidden="true"></span>
-            </span>
-          </label>
-          <div id="cn-title-history-box" class="sub-option-box">
-            <div class="sub-option-row">
-              <span id="cn-title-history-info" class="sub-option-label">正在检查历史英文标题...</span>
-              <button type="button" id="cn-translate-history-btn" class="secondary-btn sm">一键翻历史标题</button>
+
+            <!-- 仅在存在待译历史英文标题、翻译中或刚完成时平滑展开 -->
+            <div id="cn-title-history-wrap" class="collapse-wrap" aria-hidden="true">
+              <div class="collapse-inner">
+                <div id="cn-title-history-box" class="sub-option-box accent-box">
+                  <div class="sub-option-row">
+                    <span id="cn-title-history-info" class="sub-option-label tabular-nums">正在检查历史英文标题…</span>
+                    <button type="button" id="cn-translate-history-btn" class="primary-btn sm">全部译为中文</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
           <label class="option-row">
             <div class="option-info">
-              <div class="option-title">全局简体中文回复与工具摘要</div>
-              <div class="option-desc">约束最终回复与工具摘要为简体中文，不限制模型原生思考语言</div>
+              <div class="option-title">强制简体中文回复</div>
+              <div class="option-desc">让 AI 回答和工具提示保持简体中文，不影响模型自身推理</div>
             </div>
             <span class="switch">
               <input type="checkbox" id="cn-lang-rule" checked>
@@ -127,10 +259,10 @@
             </span>
           </label>
 
-          <label class="option-row">
+          <label class="option-row" id="cn-pwsh-guard-row">
             <div class="option-info">
-              <div class="option-title">Windows 命令行避坑与超时防卡死</div>
-              <div class="option-desc">向主/子智能体注入 PowerShell 7 避坑规则，拦截必崩转义并自动补齐后台超时提醒（绝不篡改命令）</div>
+              <div class="option-title">Windows 终端安全防卡死</div>
+              <div class="option-desc">自动拦截易出错的 PowerShell 引号写法，并为运行命令补充超时提醒</div>
             </div>
             <span class="switch">
               <input type="checkbox" id="cn-pwsh-guard" checked>
@@ -138,41 +270,59 @@
             </span>
           </label>
 
-          <label class="option-row">
-            <div class="option-info">
-              <div class="option-title">思考内容展开自动译中</div>
-              <div class="option-desc">只要思考内容处于展开状态（含自动展开）即立刻译中，折叠状态不翻译、零消耗</div>
-            </div>
-            <span class="switch">
-              <input type="checkbox" id="cn-auto-translate-thinking" checked>
-              <span class="switch-track" aria-hidden="true"></span>
-            </span>
-          </label>
-          <div id="cn-thought-opts" class="sub-option-box">
-            <div class="sub-option-row">
-              <span class="sub-option-label">翻译引擎</span>
-              <div class="segmented" id="cn-thought-engine-seg" role="group" aria-label="思考翻译引擎">
-                <button type="button" data-thought-engine="model" class="seg-btn on" aria-pressed="true" title="高质量，展开按需消耗额度">内置模型</button>
-                <button type="button" data-thought-engine="google" class="seg-btn" aria-pressed="false" title="0 模型额度消耗">免费网页</button>
+          <div class="option-group">
+            <label class="option-row">
+              <div class="option-info">
+                <div class="option-title">思考过程展开自动译中</div>
+                <div class="option-desc">展开思考区时自动译为中文，收起时立即停止后续翻译</div>
               </div>
-            </div>
-            <div id="cn-thought-model-row" class="sub-option-row sub-option-row-model">
-              <div class="sub-option-head">
-                <span class="sub-option-label">翻译模型</span>
-                <button
-                  type="button"
-                  id="cn-thought-model-trigger"
-                  class="model-select-trigger"
-                  aria-expanded="false"
-                  aria-controls="cn-thought-model-panel"
-                >
-                  <span id="cn-thought-model-label" class="model-select-label">自动极速 (Gemini 2.5 Flash)</span>
-                  <svg class="icon combo-chevron" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M4 6l4 4 4-4"/>
-                  </svg>
-                </button>
+              <span class="switch">
+                <input type="checkbox" id="cn-auto-translate-thinking" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+
+            <div id="cn-thought-opts-wrap" class="collapse-wrap open" aria-hidden="false">
+              <div class="collapse-inner">
+                <div id="cn-thought-opts" class="sub-option-box">
+                  <div class="sub-option-row">
+                    <span class="sub-option-label">翻译方式</span>
+                    <div class="segmented" id="cn-thought-engine-seg" data-active="model" role="group" aria-label="思考翻译方式">
+                      <span class="seg-thumb" aria-hidden="true"></span>
+                      <button type="button" data-thought-engine="model" class="seg-btn on" aria-pressed="true" title="译文更自然，展开时按需调用模型">AI 模型</button>
+                      <button type="button" data-thought-engine="google" class="seg-btn" aria-pressed="false" title="不消耗模型额度">免费在线翻译</button>
+                    </div>
+                  </div>
+
+                  <div id="cn-thought-model-wrap" class="collapse-wrap open" aria-hidden="false">
+                    <div class="collapse-inner">
+                      <div id="cn-thought-model-row" class="sub-option-row sub-option-row-model">
+                        <div class="sub-option-head">
+                          <span class="sub-option-label">翻译模型</span>
+                          <button
+                            type="button"
+                            id="cn-thought-model-trigger"
+                            class="model-select-trigger"
+                            aria-expanded="false"
+                            aria-controls="cn-thought-model-panel"
+                            aria-haspopup="listbox"
+                          >
+                            <span id="cn-thought-model-label" class="model-select-label">自动优先极速 (2.5 Flash)</span>
+                            <svg class="icon combo-chevron" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                              <path d="M4 6l4 4 4-4"/>
+                            </svg>
+                          </button>
+                        </div>
+                        <div id="cn-thought-model-panel-wrap" class="collapse-wrap" aria-hidden="true">
+                          <div class="collapse-inner">
+                            <div id="cn-thought-model-panel" class="model-select-panel" role="listbox" aria-label="选择思考翻译模型"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div id="cn-thought-model-panel" class="model-select-panel hidden" role="listbox" aria-label="选择思考翻译模型"></div>
             </div>
           </div>
         </div>
@@ -180,7 +330,7 @@
     </main>
   </div>
 
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-hidden="true"></div>
 
   <script src="/app.js"></script>
 </body>
