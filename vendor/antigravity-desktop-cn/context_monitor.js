@@ -1881,15 +1881,18 @@ function rendererBootstrap() {
                     border: 0;
                     border-radius: 9999px;
                     background: transparent;
-                    color: var(--ctx-fg-2);
+                    color: rgba(236, 238, 244, 0.92);
                     font: inherit;
                     font-size: 12px;
                     font-weight: 450;
                     line-height: 1;
                     cursor: pointer;
                     user-select: none;
-                    letter-spacing: -0.01em;
+                    letter-spacing: -0.005em;
                     transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
+                }
+                :host([data-theme="light"]) .trigger {
+                    color: #1f232c;
                 }
                 .trigger:hover,
                 .trigger[aria-expanded="true"] {
@@ -1908,22 +1911,32 @@ function rendererBootstrap() {
                 }
                 :host([data-compact="icon"]) .pct-text { display: none; }
                 .mini-gauge {
-                    width: 15px;
-                    height: 15px;
+                    width: 14px;
+                    height: 14px;
                     flex: none;
                     display: block;
                 }
                 .mini-track {
                     fill: none;
-                    stroke: var(--ctx-track);
-                    stroke-width: 1.75;
+                    stroke: rgba(255, 255, 255, 0.18);
+                    stroke-width: 1.6;
+                }
+                :host([data-theme="light"]) .mini-track {
+                    stroke: rgba(15, 23, 42, 0.14);
                 }
                 .mini-arc {
                     fill: none;
-                    stroke: var(--ctx-tone);
-                    stroke-width: 1.75;
+                    stroke: rgba(220, 222, 230, 0.84);
+                    stroke-width: 1.6;
                     stroke-linecap: round;
                     transition: stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1), stroke 180ms ease;
+                }
+                :host([data-theme="light"]) .mini-arc {
+                    stroke: rgba(45, 50, 62, 0.78);
+                }
+                .trigger:hover .mini-arc,
+                .trigger[aria-expanded="true"] .mini-arc {
+                    stroke: var(--ctx-fg);
                 }
                 .pct-text {
                     font-variant-numeric: tabular-nums;
@@ -1931,8 +1944,6 @@ function rendererBootstrap() {
                     color: inherit;
                     transition: color 160ms ease;
                 }
-                :host([data-level="warn"]) .pct-text { color: var(--ctx-warn); }
-                :host([data-level="danger"]) .pct-text { color: var(--ctx-danger); }
                 :host([data-level="idle"]) .pct-text { color: var(--ctx-muted); }
                 @media (prefers-reduced-motion: reduce) {
                     .trigger, .mini-arc, .pct-text { transition: none !important; }
