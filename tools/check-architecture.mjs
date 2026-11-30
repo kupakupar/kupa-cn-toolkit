@@ -149,6 +149,26 @@ export function runArchitectureGuard() {
     const mCtrl = appJs.match(/const\s+PANEL_CTRL_VERSION\s*=\s*'([^']+)'/);
     assert.ok(mCtrl, 'app.js 缺少 PANEL_CTRL_VERSION');
     assert.equal(mCtrl[1], ver, `app.js PANEL_CTRL_VERSION (${mCtrl[1]}) 与 plugin.json (${ver}) 不一致`);
+
+    const sidecarPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/package.json'), 'utf8'));
+    assert.equal(sidecarPkg.version, ver, `sidecars/prompt_panel/package.json (${sidecarPkg.version}) 与 plugin.json (${ver}) 不一致`);
+
+    assert.ok(!appJs.includes("'2.3.0'"), 'app.js 存在过期硬编码版本号 2.3.0');
+    const indexHtml = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/index.html'), 'utf8');
+    assert.ok(!indexHtml.includes('v2.3.0'), 'index.html 存在过期占位版本号 v2.3.0');
+  });
+
+  // 4b. Architectural boundary & anti-regression guards
+  check('architecture-boundaries-batch1', () => {
+    const launcherSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-launcher.cjs'), 'utf8');
+    assert.ok(!launcherSrc.includes('vendor/antigravity-file-reveal-plugin'), 'lib/cdp-launcher.cjs 禁止反向依赖遗留 vendor/antigravity-file-reveal-plugin');
+
+    const mainSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/main.mjs'), 'utf8');
+    assert.ok(!mainSrc.includes('localhost:5387'), 'sidecars/prompt_panel/main.mjs 禁止硬编码脏默认地址 localhost:5387');
+    assert.ok(!mainSrc.includes('process.env.ANTIGRAVITY_LS_ADDRESS'), 'sidecars/prompt_panel/main.mjs 必须通过 getLsConfigFromEnv() 统一读取 LS 配置');
+
+    const cnCoreSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cn-core.cjs'), 'utf8');
+    assert.ok(!cnCoreSrc.includes("stateFile + '.tmp'"), 'lib/cn-core.cjs 禁止使用无随机后缀的固定 state.json.tmp');
   });
   
   // 5. Panel HTML ID <-> app.js $() contract & API routes contract

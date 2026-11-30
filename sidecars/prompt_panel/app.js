@@ -489,7 +489,7 @@
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
       const dictVer = cn.bundledCnVersion || '2.36.0';
-      const toolVer = d.pluginVersion || '2.3.7';
+      const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
       const showMeta = Boolean(!cdp.connected || hasInjectError);
@@ -725,7 +725,7 @@
 
       if (banner) banner.classList.toggle('ready', pendingRestart);
       if (pendingRestart) {
-        const nextVer = rel.installedVersion || rel.latestVersion || d.pluginVersion || '2.3.0';
+        const nextVer = rel.installedVersion || rel.latestVersion || d.pluginVersion || PANEL_CTRL_VERSION;
         if (badge) {
           badge.className = 'inline-badge ok';
           badge.textContent = '已更新';
@@ -880,7 +880,7 @@
       const rel = d.release || null;
       const diagParts = [
         cliVer ? `Antigravity v${cliVer}` : 'Antigravity',
-        `工具箱 v${d.pluginVersion || '2.3.7'}`,
+        `工具箱 v${d.pluginVersion || PANEL_CTRL_VERSION}`,
         `词库 v${cn.bundledCnVersion || '2.36.0'}`,
       ];
       if (cdpConnected && cdp.port) diagParts.push(`端口 :${cdp.port}`);
@@ -1207,7 +1207,7 @@
           ui.dismissedReleaseVersion = '';
           toast(`发现新版本 v${rel.latestVersion}，可点击顶部「一键更新」`, 'info');
         } else {
-          toast(`当前已是最新版本 v${rel?.installedVersion || ui.data?.pluginVersion || '2.3.0'}`, 'success');
+          toast(`当前已是最新版本 v${rel?.installedVersion || ui.data?.pluginVersion || PANEL_CTRL_VERSION}`, 'success');
         }
       } catch (err) {
         toast(`检查更新失败：${err.message}`, 'error');
@@ -1244,7 +1244,7 @@
         ui.dismissedReleaseVersion = '';
         const ar = res?.applyResult || {};
         if (ar.alreadyLatest) {
-          toast(`当前已是最新版本 v${ar.version || ui.data?.pluginVersion || '2.3.0'}`, 'success');
+          toast(`当前已是最新版本 v${ar.version || ui.data?.pluginVersion || PANEL_CTRL_VERSION}`, 'success');
         } else {
           const ver = ar.version || ui.data?.release?.installedVersion || rel.latestVersion || '';
           toast(`已更新至 v${ver}，重启客户端即可生效`, 'success');

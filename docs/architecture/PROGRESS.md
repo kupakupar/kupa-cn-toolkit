@@ -9,8 +9,8 @@
 | 批次 | 主题 | 状态 | Commit | 验证结果 | 独立复审 |
 |---|---|---|---|---|---|
 | Batch 0 | 架构文档、仓内 17 套回归基线、架构守卫与白名单发布脚本 | ✅ 已完成 | 见 git log | Guard 7/7 + Release Dry 53 文件 + 17/17 全量通过 | 基线建仓 |
-| Batch 1 | SSOT 底座（`atomic-fs`、`runtime-config`、`rule-templates`、版本归一、解除 `vendor` 反向依赖） | 进行中 | - | - | - |
-| Batch 2 | 统一 LS RPC 流式客户端、JSON 投影器、`llm-translation` 斩断 `main-host` 反向依赖、Hook 预算加固 | 待执行 | - | - | - |
+| Batch 1 | SSOT 底座（`atomic-fs`、`runtime-config`、`rule-templates`、版本归一、解除 `vendor` 反向依赖） | ✅ 已完成 | 见 git log | Guard 8/8 + 12/12 单测通过 + Release Dry 56 文件 | 独立审查发现 1 高优/3 中优，已全部修复复验 |
+| Batch 2 | 统一 LS RPC 流式客户端、JSON 投影器、`llm-translation` 斩断 `main-host` 反向依赖、Hook 预算加固 | 进行中 | - | - | - |
 | Batch 3 | 清理死代码、`win-process` 消除 PS Here-String 注入、安全/可靠边界全量加固与 `GetUserStatus` 缓存汇聚 | 待执行 | - | - | - |
 | Batch 4 | `localization_engine` 减重 500KB + `attachShadow` 防误观测、`cdp-runtime-core.js` 共享基座与热卸载对称 | 待执行 | - | - | - |
 | Batch 5 | 拆解 4085 行 `renderer-widget.js`（3 模块 + `Destroy`）、修复 `app.js` 竞态/双轮询与设计系统收敛 | 待执行 | - | - | - |

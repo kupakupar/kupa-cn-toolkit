@@ -126,6 +126,25 @@ try {
     assert.equal(summary.today.totalTokens, 20100);
     assert.equal(summary.today.cacheHitRate, 40);
     assert.equal(summary.heatmap.length, 84);
+
+    // 3b. Small (<= 4 MiB) transcript with real PLANNER_RESPONSE must backfill directly without LS fallback
+    const convId2 = '22222222-2222-2222-2222-222222222222';
+    const logsDir2 = join(brainDir, convId2, '.system_generated', 'logs');
+    mkdirSync(logsDir2, { recursive: true });
+    writeFileSync(
+      join(logsDir2, 'transcript.jsonl'),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        created_at: nowIso,
+        input_tokens: 1000,
+        cache_read_tokens: 9000,
+        output_tokens: 500,
+      }) + '\n',
+      'utf8'
+    );
+    const summary2 = await svc.getUsageStats({ force: true });
+    assert.equal(lsFallbackCalls, 1, '本地 <=4MiB transcript 应直接读取回填，不应回退 LS');
+    assert.equal(summary2.today.totalTokens, 20100 + 10500);
   });
 
   await run('4. Brain Cleaner blocks cross-session junctions, protects fresh scratch files & locks scanToken', () => {

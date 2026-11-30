@@ -5,11 +5,10 @@
  * - Runs background English sidebar title detection & one-click batch history title translation.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import net from 'node:net';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
@@ -31,6 +30,14 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(__dirname, '..', '..');
 const require = createRequire(import.meta.url);
+const { atomicWriteJsonSync } = require('../../lib/atomic-fs.cjs');
+const {
+  getPluginVersion,
+  getPluginDataDir: getDataDir,
+  getLsConfigFromEnv,
+  CDP_BUNDLE_SETTING_KEYS,
+} = require('../../lib/runtime-config.cjs');
+const { syncAllStaticRules } = require('../../lib/rule-templates.cjs');
 const RUNNING_STATUS_RE = /RUNNING|BUSY|IN_PROGRESS/i;
 const DESKTOP_STATUS_TTL_MS = 30_000;
 const SHORTCUTS_STATUS_TTL_MS = 30_000;
@@ -105,8 +112,7 @@ let cnStatusCache = { at: 0, value: null };
 let shortcutsStatusCache = { at: 0, value: null };
 
 function resolveSidecarLsEndpoint() {
-  const rawAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  const { addr: rawAddr, csrf } = getLsConfigFromEnv();
   if (!rawAddr || !csrf) return null;
   try {
     const ep = parseLsEndpoint(rawAddr);
@@ -124,10 +130,7 @@ const contextMonitorService =
     : null;
 
 const quotaUsageService = createQuotaUsageService({
-  getLsConfigFn: () => ({
-    addr: String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim(),
-    csrf: String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim(),
-  }),
+  getLsConfigFn: () => getLsConfigFromEnv(),
   getDataDirFn: () => getDataDir(),
 });
 
@@ -148,58 +151,12 @@ function getCachedShortcutsStatus({ force = false } = {}) {
   }
 }
 
-function getDataDir() {
-  const override = process.env.PROMPT_INJECTOR_DATA_DIR?.trim();
-  if (override) return resolve(override);
-  return join(homedir(), '.gemini', 'config', 'plugin-data', 'prompt-injector');
-}
-
 function bridgeFilePath() {
   return join(getDataDir(), 'runtime-bridge.json');
 }
 
-function atomicWriteJson(filePath, data, { privateMode = false } = {}) {
-  const payload = JSON.stringify(data, null, 2) + '\n';
-  const rand = randomBytes(4).toString('hex');
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${rand}.tmp`;
-  const dir = dirname(filePath);
-  mkdirSync(dir, privateMode ? { recursive: true, mode: 0o700 } : { recursive: true });
-  if (privateMode) {
-    try {
-      chmodSync(dir, 0o700);
-    } catch {
-      // Ignore chmod error on Windows.
-    }
-  }
-  const writeOpts = privateMode ? { encoding: 'utf-8', mode: 0o600 } : 'utf-8';
-  try {
-    writeFileSync(tmpPath, payload, writeOpts);
-    if (privateMode) {
-      try {
-        chmodSync(tmpPath, 0o600);
-      } catch {}
-    }
-    try {
-      renameSync(tmpPath, filePath);
-    } catch {
-      writeFileSync(filePath, payload, writeOpts);
-    }
-    if (privateMode) {
-      try {
-        chmodSync(filePath, 0o600);
-      } catch {}
-    }
-  } finally {
-    try {
-      if (existsSync(tmpPath)) unlinkSync(tmpPath);
-    } catch {
-      // Ignore temp cleanup error.
-    }
-  }
-}
-
 function writeBridgeInfo(info) {
-  atomicWriteJson(
+  atomicWriteJsonSync(
     bridgeFilePath(),
     {
       pid: process.pid,
@@ -236,18 +193,6 @@ function removeBridgeInfo(expectedPid = process.pid) {
   }
 }
 
-function readPluginVersion() {
-  try {
-    const manifest = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'plugin.json'), 'utf-8'));
-    if (typeof manifest?.version === 'string' && manifest.version.trim()) {
-      return manifest.version.trim();
-    }
-  } catch {
-    // Ignore manifest read error.
-  }
-  return '2.0.0';
-}
-
 function getCachedDesktopStatus({ force = false } = {}) {
   if (!desktopInstaller) {
     return { supported: false, detectError: '桌面挂载模块未就绪', installed: false };
@@ -273,8 +218,7 @@ const THOUGHT_MODELS_TTL_MS = 300_000;
 let lsModelsCache = { addr: '', fetchedAt: 0, accountModels: [], pending: null };
 
 async function listCnTranslationModels() {
-  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  const { addr, csrf } = getLsConfigFromEnv();
   let accountModels = lsModelsCache.accountModels;
   const fresh =
     lsModelsCache.addr === addr &&
@@ -471,8 +415,7 @@ async function fetchFreshSummaries(addr, csrf, timeoutMs = 3000, { includeConver
 
 async function autoTranslateRecentTitles() {
   if (shutdownCompleted || autoTitleRunning || historyTitleTranslating) return;
-  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387').trim();
-  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  const { addr, csrf } = getLsConfigFromEnv();
   if (!addr) return;
 
   const cnState = getCachedCnStatus()?.state || cnCore?.readState?.() || null;
@@ -539,8 +482,7 @@ async function translateHistoryEnglishTitles() {
       message: '历史标题翻译正在进行中',
     };
   }
-  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387').trim();
-  const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+  const { addr, csrf } = getLsConfigFromEnv();
   if (!addr) {
     throw actionError(400, '尚未连接到 Antigravity 语言服务，请稍后重试', 'ls_unavailable');
   }
@@ -624,8 +566,8 @@ async function translateHistoryEnglishTitles() {
 function refreshTrajectoryMeta() {
   if (trajectoryMetaCache.pending) return trajectoryMetaCache.pending;
   trajectoryMetaCache.fullAttemptedAt = Date.now();
-  const addr = process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387';
-  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  const { addr, csrf } = getLsConfigFromEnv();
+  if (!addr) return Promise.resolve();
   const pending = (async () => {
     try {
       await fetchFreshSummaries(addr, csrf, 2500, { includeConversationList: true });
@@ -661,7 +603,7 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
     void refreshTrajectoryMeta();
   }
   const core = {
-    pluginVersion: readPluginVersion(),
+    pluginVersion: getPluginVersion(PLUGIN_ROOT),
     runtimeMode: 'cdp',
     cdp: cdpInjector
       ? cdpInjector.getStatus()
@@ -694,20 +636,12 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
 
 function syncStaticRuleFilesFromState() {
   if (!cnCore) return;
-  const initState = cnCore.readState();
-  cnCore.syncCnLanguageRuleFile(initState.cnLanguageRule);
-  if (typeof cnCore.syncCleanReplyRuleFile === 'function') {
-    cnCore.syncCleanReplyRuleFile(initState.cleanReplyRule);
-  }
-  cnCore.syncPwshGuardRuleFile(initState.pwshCommandGuard);
-  if (typeof cnCore.syncFastMcpRuleFile === 'function') {
-    cnCore.syncFastMcpRuleFile(initState.fastMcpRule);
-  }
+  syncAllStaticRules(cnCore.readState());
 }
 
 const selfUpdater = createSelfUpdater({
   pluginRoot: PLUGIN_ROOT,
-  runningVersion: readPluginVersion(),
+  runningVersion: getPluginVersion(PLUGIN_ROOT),
   syncRulesFn: syncStaticRuleFilesFromState,
 });
 
@@ -717,18 +651,6 @@ try {
 } catch {
   // Ignore startup rule sync error.
 }
-
-const CDP_BUNDLE_SETTING_KEYS = [
-  'enableCn',
-  'enableContextMonitor',
-  'enableQuotaBadge',
-  'enableProcessFold',
-  'enableFileReveal',
-  'enableTopbarWidget',
-  'enablePromptPredict',
-  'enableTaskNotify',
-  'brandTitle',
-];
 
 async function handlePanelAction(action, data = {}) {
   switch (action) {
@@ -767,8 +689,7 @@ async function handlePanelAction(action, data = {}) {
       if (!mainHost || typeof mainHost.translateBatchViaModel !== 'function') {
         throw actionError(500, '模型翻译模块未就绪', 'thought_model_unavailable');
       }
-      const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-      const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+      const { addr, csrf } = getLsConfigFromEnv();
       if (!addr) {
         throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
       }
@@ -794,8 +715,7 @@ async function handlePanelAction(action, data = {}) {
       if (!isPromptPredictEnabled()) {
         return { suggestion: '', disabled: true };
       }
-      const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-      const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+      const { addr, csrf } = getLsConfigFromEnv();
       if (!addr) {
         throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
       }
@@ -991,8 +911,7 @@ async function handlePanelAction(action, data = {}) {
     }
     case 'brain.clean': {
       // 执行清理前实时刷新一次运行中会话，防止刚刚启动的活跃会话被旧缓存漏保护
-      const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-      const csrf = String(process.env.ANTIGRAVITY_CSRF_TOKEN || '').trim();
+      const { addr, csrf } = getLsConfigFromEnv();
       if (addr) {
         await fetchFreshSummaries(addr, csrf, 2000, { includeConversationList: false }).catch(() => null);
       }
@@ -1179,7 +1098,7 @@ function probeTcpEndpoint(host, port, timeoutMs = 1500) {
 
 function startParentLsWatchdog() {
   if (lsWatchdogTimer || shutdownCompleted) return;
-  const rawAddr = String(process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  const { addr: rawAddr } = getLsConfigFromEnv();
   if (!rawAddr) return;
 
   let endpoint = null;

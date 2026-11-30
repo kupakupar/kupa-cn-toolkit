@@ -28,15 +28,19 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+
+const require = createRequire(import.meta.url);
+const { getPluginVersion } = require('../lib/runtime-config.cjs');
 
 const execFileAsync = promisify(execFile);
 
 const SERVER_INFO = {
   name: 'kupa-fast-tools',
-  version: '2.2.0',
+  version: getPluginVersion(),
 };
 const PROTOCOL_VERSION = '2024-11-05';
 
