@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.9",
-  "tag": "v2.2.9",
-  "publishedAt": "2026-11-30T07:58:45.312Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.9/kupa-cn-toolkit-v2.2.9.zip",
-  "sha256": "a4d07b9d3881012c318a3bf841dbc23659061ebfceb645b33b8b4a77338fffef",
-  "size": 566208,
+  "version": "2.2.10",
+  "tag": "v2.2.10",
+  "publishedAt": "2026-11-30T09:54:03.754Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.10/kupa-cn-toolkit-v2.2.10.zip",
+  "sha256": "5576e43d45bfefe0f3668bc83390ee9b0c214452d6df1f730745605d7b4bdf2d",
+  "size": 566243,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.9：精简模型选择器中编排器词条译文，将「编排器 (Orchestrator)」改为简洁的「编排器」（保留带具体规划模型名的「编排器 (Neon)」等形式）。"
+  "changelog": "Kupa CN Toolkit v2.2.10：将底栏三项状态指标（🕒 5h 配额、📅 周配额、◯ 上下文圆环）整体移至「极速」权限选择器左侧，并统一收紧图标与数字及彼此间距，使底栏排布更紧凑协调。"
 }

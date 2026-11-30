@@ -1160,10 +1160,12 @@ function rendererBootstrap() {
                     const rightGroup = footer.lastElementChild;
                     const leftGroup = footer.firstElementChild;
                     if (rightGroup && isVisible(rightGroup)) {
+                        const permEl = rightGroup.querySelector('[data-testid="permissions-selector-trigger"]');
                         const sendEl = rightGroup.querySelector('[data-testid="send-button"], .agy-send-button, [data-testid="input-cancel-button"]');
+                        const anchorEl = permEl || sendEl;
                         let beforeNode = null;
-                        if (sendEl) {
-                            beforeNode = sendEl;
+                        if (anchorEl) {
+                            beforeNode = anchorEl;
                             while (beforeNode && beforeNode.parentElement !== rightGroup) {
                                 beforeNode = beforeNode.parentElement;
                             }
@@ -1865,7 +1867,7 @@ function rendererBootstrap() {
             host.className = RING_HOST_CLASS;
             host.setAttribute('data-ag-ctx-role', 'ring');
             host.setAttribute('data-ag-localization-skip', 'true');
-            host.style.cssText = 'display:inline-flex;align-items:center;flex:0 0 auto;min-width:0;position:relative;';
+            host.style.cssText = 'display:inline-flex;align-items:center;flex:0 0 auto;min-width:0;position:relative;margin-right:2px;';
 
             const root = host.attachShadow({ mode: 'open' });
             const styleEl = document.createElement('style');
@@ -1875,9 +1877,9 @@ function rendererBootstrap() {
                 .trigger {
                     display: inline-flex;
                     align-items: center;
-                    gap: 4px;
+                    gap: 3px;
                     height: 28px;
-                    padding: 0 7px 0 6px;
+                    padding: 0 5px 0 3px;
                     border: 0;
                     border-radius: 9999px;
                     background: transparent;
