@@ -3413,6 +3413,117 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (actTrans) return "是否允许" + actTrans + "？";
         }
 
+        if (!node || !isContentBodyContainer(node)) {
+            match = normalized.match(/^Load\\s+older\\s+messages,\\s*showing\\s+(\\d+)\\s+of\\s+(\\d+)$/i);
+            if (match) return "加载较早消息，当前显示 " + match[1] + " / " + match[2];
+
+            match = normalized.match(/^No\\s+messages\\s+in\\s+last\\s+(\\d+)\\s+steps\\s*[—·-]\\s*load\\s+(older|more)$/i);
+            if (match) return "最近 " + match[1] + " 步暂无消息 · " + (/^older$/i.test(match[2]) ? "加载较早消息" : "加载更多");
+
+            match = normalized.match(/^No\\s+messages\\s+in\\s+last\\s+(\\d+)\\s+steps,\\s*load\\s+older$/i);
+            if (match) return "最近 " + match[1] + " 步暂无消息，加载较早消息";
+
+            match = normalized.match(/^Waiting\\s+for\\s+(\\d+)\\s+timers?$/i);
+            if (match) return "正在等待 " + match[1] + " 个计时器";
+
+            match = normalized.match(/^Waiting\\s+for\\s+(\\d+)\\s+(subagents?|background\\s+tasks?)$/i);
+            if (match) return "正在等待 " + match[1] + " 个" + (/subagent/i.test(match[2]) ? "子智能体" : "后台任务");
+
+            match = normalized.match(/^Waiting\\s+for\\s+approval\\s+to\\s+([a-z][a-z ]{1,30}?)(?::\\s*(.+))?$/i);
+            if (match) {
+                const verbMap = {
+                    read: "读取",
+                    write: "写入",
+                    edit: "编辑",
+                    run: "运行",
+                    execute: "执行",
+                    access: "访问",
+                    delete: "删除",
+                    open: "打开",
+                    connect: "连接",
+                    use: "使用",
+                    install: "安装",
+                    modify: "修改"
+                };
+                const verbKey = match[1].trim().toLowerCase();
+                const verbZh = verbMap[verbKey];
+                if (verbZh) {
+                    return "等待批准" + verbZh + (match[2] ? "：" + match[2] : "");
+                }
+            }
+
+            match = normalized.match(/^Waiting\\s+for\\s+your\\s+input\\s*\\(([^()]{1,60})\\)$/i);
+            if (match) return "正在等待您的输入 (" + match[1] + ")";
+
+            match = normalized.match(/^Plan,\\s*(\\d+)\\s+of\\s+(\\d+)\\s+steps?\\s+done$/i);
+            if (match) return "计划：已完成 " + match[1] + " / " + match[2] + " 步";
+
+            match = normalized.match(/^(\\d+\\/\\d+)\\s+(?:steps|个步骤)(?:\\s*[·•]\\s*(\\d+)\\s+(?:failed|个失败))?(?:\\s*[·•]\\s*(\\d+)\\s+(?:skipped|个已跳过))?\\.\\s*(Show|Hide)\\s+plan$/i);
+            if (match) {
+                let res = match[1] + " 个步骤";
+                if (match[2]) res += " · " + match[2] + " 个失败";
+                if (match[3]) res += " · " + match[3] + " 个已跳过";
+                return res + "。" + (/^hide$/i.test(match[4]) ? "收起计划" : "展开计划");
+            }
+
+            match = normalized.match(/^Turn\\s+(\\d+)\\s+of\\s+(\\d+)$/i);
+            if (match) return "第 " + match[1] + " / " + match[2] + " 轮";
+
+            match = normalized.match(/^More\\s+options\\s+for\\s+(.+)$/i);
+            if (match && match[1].length <= 100) return match[1] + " 的更多选项";
+
+            match = normalized.match(/^Agent\\s+permissions\\s+preset\\s+selector,\\s*current:\\s*(.+)$/i);
+            if (match && match[1].length <= 60) {
+                const presetMap = {
+                    'default': "默认",
+                    'request review': "请求审查",
+                    'auto': "自动",
+                    'turbo': "极速",
+                    'full machine': "全机访问",
+                    'custom': "自定义",
+                    'inherit global': "继承全局"
+                };
+                const rawPreset = norm(match[1]);
+                const pZh = presetMap[rawPreset.toLowerCase()] || map.get(rawPreset) || lowerMap.get(rawPreset.toLowerCase()) || rawPreset;
+                return "智能体权限预设选择器，当前：" + pZh;
+            }
+
+            match = normalized.match(/^Agent\\s+permissions\\s+preset:\\s*([^,]{1,40}),\\s*(.+)$/i);
+            if (match) {
+                const presetMap = {
+                    'default': "默认",
+                    'request review': "请求审查",
+                    'auto': "自动",
+                    'turbo': "极速",
+                    'full machine': "全机访问",
+                    'custom': "自定义",
+                    'inherit global': "继承全局"
+                };
+                const rawPreset = norm(match[1]);
+                const pZh = presetMap[rawPreset.toLowerCase()] || map.get(rawPreset) || lowerMap.get(rawPreset.toLowerCase()) || rawPreset;
+                const rawDesc = norm(match[2]);
+                const dZh = map.get(rawDesc) || lowerMap.get(rawDesc.toLowerCase()) || rawDesc;
+                return "智能体权限预设：" + pZh + "，" + dZh;
+            }
+
+            match = normalized.match(/^Showing\\s+first\\s+(\\d+)\\s+references$/i);
+            if (match) return "当前显示前 " + match[1] + " 条引用";
+
+            match = normalized.match(/^Showing\\s+latest\\s+(\\d+)\\s+browser\\s+steps$/i);
+            if (match) return "当前显示最近 " + match[1] + " 步浏览器操作";
+
+            match = normalized.match(/^Open\\s+Subagent:\\s*(.+)$/i);
+            if (match && match[1].length <= 120) return "打开子智能体：" + match[1];
+
+            if (node && node.nodeType === Node.ELEMENT_NODE) {
+                match = normalized.match(/^Project:\\s*(.+)$/i);
+                if (match && match[1].length <= 100) return "项目：" + match[1];
+
+                const modelAttrTrans = getModelSelectorUiTranslation(node, normalized);
+                if (modelAttrTrans) return modelAttrTrans;
+            }
+        }
+
         return null;
     }
 
@@ -4536,8 +4647,20 @@ function getDynamicProductUiTranslation(value, node = null) {
         return false;
     }
 
+    function formatEnglishMonthDay(mon, day, year) {
+        const monthMap = {
+            jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+            apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+            aug: 8, august: 8, sep: 9, sept: 9, september: 9,
+            oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12
+        };
+        const mNum = monthMap[String(mon || '').replace(/\\.$/, '').toLowerCase()];
+        if (!mNum) return null;
+        return (year ? year + " 年 " : "") + mNum + " 月 " + Number(day) + " 日";
+    }
+
     function getModelSelectorUiTranslation(node, valNorm) {
-        if (!valNorm || valNorm.length > 140) return null;
+        if (!valNorm || valNorm.length > 220) return null;
         const effortMap = {
             'minimal': "极低",
             'low': "低",
@@ -4563,6 +4686,10 @@ function getDynamicProductUiTranslation(value, node = null) {
         if (tipMatch && !isContentBodyContainer(node)) {
             return "使用 " + tipMatch[1] + " 选择模型";
         }
+        const curModelMatch = valNorm.match(/^Select\\s+model,\\s*current:\\s*(.+)$/i);
+        if (curModelMatch && !isContentBodyContainer(node)) {
+            return "选择模型，当前：" + replaceTrailingEffort(curModelMatch[1]);
+        }
         const orchMatch = valNorm.match(/^Orchestrator\\s*\\(([^)]+)\\)$/i);
         if (orchMatch && !isContentBodyContainer(node)) {
             return "编排器 (" + replaceTrailingEffort(orchMatch[1]) + ")";
@@ -4571,15 +4698,48 @@ function getDynamicProductUiTranslation(value, node = null) {
         if (offloadMatch && !isContentBodyContainer(node)) {
             return "以 " + offloadMatch[1] + " 为主，可能会将常规步骤交由 " + offloadMatch[2] + " 处理. 质量与 " + offloadMatch[1] + " 相当，Token 消耗更少.";
         }
+        if (!isContentBodyContainer(node)) {
+            const monRe = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\\\.?";
+            let m = valNorm.match(new RegExp("^The\\\\s+original\\\\s+(.+?)\\\\s+model\\\\s+for\\\\s+advanced\\\\s+workflows\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            if (m) {
+                const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
+                if (dateZh) return "适用于进阶工作流的初代 " + m[1] + " 模型，将于 " + dateZh + "下线.";
+            }
+            m = valNorm.match(new RegExp("^Use\\\\s+(.+?)\\\\s+for\\\\s+better\\\\s+quality\\\\s+with\\\\s+lower\\\\s+quota\\\\s+usage\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            if (m) {
+                const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
+                if (dateZh) return "建议改用 " + m[1] + "，效果更佳且配额消耗更低，将于 " + dateZh + "下线.";
+            }
+            m = valNorm.match(new RegExp("^(.+?)\\\\s+will\\\\s+be\\\\s+removed\\\\s+from\\\\s+Antigravity\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            if (m) {
+                const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
+                if (dateZh) return m[1] + " 将于 " + dateZh + "从 Antigravity 下线移除.";
+            }
+            m = valNorm.match(new RegExp("^(.+?)\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            if (m) {
+                const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
+                if (dateZh) {
+                    const pRaw = norm(m[1]);
+                    const pTrans = map.get(pRaw) || map.get(pRaw + ".") || lowerMap.get(pRaw.toLowerCase()) || lowerMap.get((pRaw + ".").toLowerCase()) || pRaw;
+                    return pTrans.replace(/[.。]+$/, '') + "，将于 " + dateZh + "下线.";
+                }
+            }
+            m = valNorm.match(new RegExp("^Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            if (m) {
+                const dateZh = formatEnglishMonthDay(m[1], m[2], m[3]);
+                if (dateZh) return "将于 " + dateZh + "下线.";
+            }
+        }
         const labelMap = Object.assign({
             'new': "新",
             'fast': "快速",
-            'usage': "配额用量"
+            'usage': "配额用量",
+            'leaving soon': "即将下线"
         }, effortMap);
-        const tagMatch = valNorm.match(/^(Extra\\s+High|Very\\s+High|XHigh|Minimal|New|Fast|Usage|Low|Medium|High|Extra|Max)(?:\\s*[·•]\\s*(.+))?$/i);
+        const tagMatch = valNorm.match(/^(Extra\\s+High|Very\\s+High|XHigh|Minimal|Leaving\\s+Soon|New|Fast|Usage|Low|Medium|High|Extra|Max)(?:\\s*[·•]\\s*(.+))?$/i);
         if (tagMatch) {
             const key = tagMatch[1].toLowerCase().replace(/\\s+/g, ' ');
-            if (tagMatch[2] && (key === 'new' || key === 'fast' || key === 'usage')) return null;
+            if (tagMatch[2] && (key === 'new' || key === 'fast' || key === 'usage' || key === 'leaving soon')) return null;
             if (!isInModelSelectorContext(node, key)) return null;
             const baseTrans = labelMap[key];
             if (!baseTrans) return null;
@@ -6825,8 +6985,10 @@ function getDynamicProductUiTranslation(value, node = null) {
 
                 const isFoldButtonContainer = tag === 'BUTTON' || node.getAttribute?.('role') === 'button';
                 if (blockedState === 0 || isFoldButtonContainer) {
-                    if (translateSpecialContainers(node) === 'skip_children') return;
-                    translateCombinedTextChildren(node);
+                    const specialRes = translateSpecialContainers(node);
+                    if (specialRes !== 'skip_children') {
+                        translateCombinedTextChildren(node);
+                    }
                     for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
                         const v = node.getAttribute(attr);
                         if (v) {
@@ -6846,6 +7008,7 @@ function getDynamicProductUiTranslation(value, node = null) {
                             }
                         }
                     }
+                    if (specialRes === 'skip_children') return;
                 } else {
                     for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
                         const v = node.getAttribute(attr);
@@ -7546,11 +7709,28 @@ function getDynamicProductUiTranslation(value, node = null) {
 
     globalThis.__agTranslateContextMenuItems = translateContextMenuItems;
 
+    if (typeof globalThis.__agCnLocalizationDestroy === 'function') {
+        try { globalThis.__agCnLocalizationDestroy(); } catch (e) {}
+    }
+
     const origAttachShadow = Element.prototype.attachShadow;
-    Element.prototype.attachShadow = function() {
+    const patchedAttachShadow = function() {
         const sr = origAttachShadow.apply(this, arguments);
         try { observer.observe(sr, obsOpts); } catch(e) {}
         return sr;
+    };
+    Element.prototype.attachShadow = patchedAttachShadow;
+
+    globalThis.__agCnLocalizationDestroy = () => {
+        try { observer.disconnect(); } catch (e) {}
+        try { document.removeEventListener('DOMContentLoaded', startEngine); } catch (e) {}
+        try { window.removeEventListener('load', startEngine); } catch (e) {}
+        try {
+            if (Element.prototype.attachShadow === patchedAttachShadow) {
+                Element.prototype.attachShadow = origAttachShadow;
+            }
+        } catch (e) {}
+        engineStarted = false;
     };
 
     if (document.readyState === 'loading') {

@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.7",
-  "tag": "v2.2.7",
-  "publishedAt": "2026-11-30T07:15:45.226Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.7/kupa-cn-toolkit-v2.2.7.zip",
-  "sha256": "01d3be29b3581f7831d4c6dc16902e4ea0e05e7149e4b537920211e01dc2d439",
-  "size": 561537,
+  "version": "2.2.8",
+  "tag": "v2.2.8",
+  "publishedAt": "2026-11-30T07:47:03.826Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.8/kupa-cn-toolkit-v2.2.8.zip",
+  "sha256": "3513fd9741bd191f1daeb4d8619c8bbd3b8a0b8d79f5cd5b012c33a3230490ff",
+  "size": 566212,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.7：微调两处 1px 级光学细节——将底栏上下文细圆环半径与描边收齐至 r=5.6 / 1.4px（外径 11.0px 与时钟/日历图标完全一致）并将图标与数字间距统一为 4px；同时将顶部「执行过程」折叠行字重与可变轴对齐至原生「工作了」按钮（350 / wdth 92）。"
+  "changelog": "Kupa CN Toolkit v2.2.8：全面升级内置汉化词库至 Antigravity v2.36.0，新增 124 条 2.36 网页界面漏翻词条（含模型菜单 Leaving Soon 即将下线标签与全部模型下线悬浮提示、加载较早消息、等待子智能体/后台任务、步骤计划未开始、蜂群标签页等）与动态下线日期/状态模板；修复单文本容器 skip_children 跳过自身 aria-label 翻译的引擎缺陷，并新增无泄漏 __agCnLocalizationDestroy 签名热更新钩子。"
 }
