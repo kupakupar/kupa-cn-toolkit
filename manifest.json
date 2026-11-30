@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.10",
-  "tag": "v2.2.10",
-  "publishedAt": "2026-11-30T09:54:03.754Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.10/kupa-cn-toolkit-v2.2.10.zip",
-  "sha256": "5576e43d45bfefe0f3668bc83390ee9b0c214452d6df1f730745605d7b4bdf2d",
-  "size": 566243,
+  "version": "2.3.0",
+  "tag": "v2.3.0",
+  "publishedAt": "2026-11-30T10:16:09.276Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.0/kupa-cn-toolkit-v2.3.0.zip",
+  "sha256": "235ed643bbad30bc42141b058723025bcf532ce505db3a129489060dac742df7",
+  "size": 577242,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.10：将底栏三项状态指标（🕒 5h 配额、📅 周配额、◯ 上下文圆环）整体移至「极速」权限选择器左侧，并统一收紧图标与数字及彼此间距，使底栏排布更紧凑协调。"
+  "changelog": "Kupa CN Toolkit v2.3.0：新增内置 GitHub Releases 自动更新检测与一键升级能力（零私有云、HTTPS 白名单逐跳校验、SHA-256 + 体积校验、纯 Node 安全解压与失败自动回滚）；支持顶栏 Logo 轻量提示圆点、面板顶部平滑展开「发现新版本 / 一键更新」横幅及「模块与维护」手动检查更新。"
 }

@@ -17,6 +17,7 @@ import { createCdpInjector } from '../../lib/cdp-injector.mjs';
 import { callLocalLsRpc, parseLsEndpoint } from '../../lib/ls-rpc.mjs';
 import { invalidatePromptPredictions, predictNextPrompt } from '../../lib/prompt-predictor.mjs';
 import { createQuotaUsageService } from '../../lib/quota-usage.mjs';
+import { createSelfUpdater } from '../../lib/self-updater.mjs';
 import { cleanBrainCache, exportConversationToFile, scanBrainCache } from '../../lib/workspace-tools.mjs';
 import {
   applyTranslatedTitles,
@@ -36,6 +37,8 @@ const SHORTCUTS_STATUS_TTL_MS = 30_000;
 const AUTO_TITLE_INIT_DELAY_MS = 10_000;
 const AUTO_TITLE_POLL_MS = 45_000;
 const AUTO_TITLE_RECENT_WINDOW_MS = 60 * 60 * 1000;
+const RELEASE_CHECK_INIT_DELAY_MS = 20_000;
+const RELEASE_CHECK_POLL_MS = 6 * 60 * 60 * 1000;
 const LS_WATCHDOG_MS = 30_000;
 const LS_WATCHDOG_MAX_FAILS = 2;
 
@@ -53,6 +56,8 @@ const trajectoryMetaCache = {
 
 let autoTitleInitTimer = null;
 let autoTitleTimer = null;
+let releaseCheckInitTimer = null;
+let releaseCheckTimer = null;
 let lsWatchdogTimer = null;
 let lsConnectFailStreak = 0;
 let autoTitleRunning = false;
@@ -678,6 +683,7 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
       translating: historyTitleTranslating,
       metaReady: trajectoryMetaCache.ok,
     },
+    release: selfUpdater.getSnapshot(),
   };
   const etag = computeEtag(core);
   if (clientEtag && clientEtag === etag) {
@@ -686,19 +692,28 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
   return { ...core, etag };
 }
 
+function syncStaticRuleFilesFromState() {
+  if (!cnCore) return;
+  const initState = cnCore.readState();
+  cnCore.syncCnLanguageRuleFile(initState.cnLanguageRule);
+  if (typeof cnCore.syncCleanReplyRuleFile === 'function') {
+    cnCore.syncCleanReplyRuleFile(initState.cleanReplyRule);
+  }
+  cnCore.syncPwshGuardRuleFile(initState.pwshCommandGuard);
+  if (typeof cnCore.syncFastMcpRuleFile === 'function') {
+    cnCore.syncFastMcpRuleFile(initState.fastMcpRule);
+  }
+}
+
+const selfUpdater = createSelfUpdater({
+  pluginRoot: PLUGIN_ROOT,
+  runningVersion: readPluginVersion(),
+  syncRulesFn: syncStaticRuleFilesFromState,
+});
+
 // 启动时同步静态中文规范、简洁排版规范、PowerShell 避坑规范与 MCP 提速路由规范文件
 try {
-  if (cnCore) {
-    const initState = cnCore.readState();
-    cnCore.syncCnLanguageRuleFile(initState.cnLanguageRule);
-    if (typeof cnCore.syncCleanReplyRuleFile === 'function') {
-      cnCore.syncCleanReplyRuleFile(initState.cleanReplyRule);
-    }
-    cnCore.syncPwshGuardRuleFile(initState.pwshCommandGuard);
-    if (typeof cnCore.syncFastMcpRuleFile === 'function') {
-      cnCore.syncFastMcpRuleFile(initState.fastMcpRule);
-    }
-  }
+  syncStaticRuleFilesFromState();
 } catch {
   // Ignore startup rule sync error.
 }
@@ -1007,6 +1022,25 @@ async function handlePanelAction(action, data = {}) {
         throw actionError(400, err?.message || '导出 Markdown 失败', 'conversation_export_failed');
       }
     }
+    case 'release.check': {
+      const release = await selfUpdater.checkForUpdate({
+        force: data?.force === true || data?.force === '1' || data?.force === 'true',
+      });
+      return { ...(await buildStateResponse('')), release };
+    }
+    case 'release.apply': {
+      try {
+        const applyResult = await selfUpdater.applyUpdate();
+        if (cdpInjector && typeof cdpInjector.invalidateBundleCache === 'function') {
+          cdpInjector.invalidateBundleCache();
+        }
+        cnStatusCache = { at: 0, value: null };
+        desktopStatusCache = { at: 0, value: null };
+        return { ...(await buildStateResponse('', { force: true })), applyResult };
+      } catch (err) {
+        throw actionError(400, err?.message || '自动升级失败', 'release_apply_failed');
+      }
+    }
     default:
       throw actionError(400, `未知操作: ${action}`, 'unknown_action');
   }
@@ -1201,6 +1235,14 @@ function shutdown() {
     clearInterval(autoTitleTimer);
     autoTitleTimer = null;
   }
+  if (releaseCheckInitTimer) {
+    clearTimeout(releaseCheckInitTimer);
+    releaseCheckInitTimer = null;
+  }
+  if (releaseCheckTimer) {
+    clearInterval(releaseCheckTimer);
+    releaseCheckTimer = null;
+  }
   if (lsWatchdogTimer) {
     clearInterval(lsWatchdogTimer);
     lsWatchdogTimer = null;
@@ -1304,6 +1346,8 @@ registerApiAction('/api/brain/scan', 'brain.scan', 'GET');
 registerApiAction('/api/brain/clean', 'brain.clean', 'POST');
 registerApiAction('/api/export/markdown', 'export.markdown', 'POST');
 registerApiAction('/api/file/reveal', 'file.reveal', 'POST');
+registerApiAction('/api/release/check', 'release.check', 'POST');
+registerApiAction('/api/release/apply', 'release.apply', 'POST');
 
 app.api('/api/desktop/action', async (data) => {
   const op = String(data?.action || '').trim();
@@ -1331,6 +1375,17 @@ autoTitleTimer = setInterval(() => {
   void autoTranslateRecentTitles();
 }, AUTO_TITLE_POLL_MS);
 if (typeof autoTitleTimer.unref === 'function') autoTitleTimer.unref();
+
+releaseCheckInitTimer = setTimeout(() => {
+  releaseCheckInitTimer = null;
+  void selfUpdater.checkForUpdate({ force: false });
+}, RELEASE_CHECK_INIT_DELAY_MS);
+if (typeof releaseCheckInitTimer.unref === 'function') releaseCheckInitTimer.unref();
+releaseCheckTimer = setInterval(() => {
+  void selfUpdater.checkForUpdate({ force: false });
+}, RELEASE_CHECK_POLL_MS);
+if (typeof releaseCheckTimer.unref === 'function') releaseCheckTimer.unref();
+
 startParentLsWatchdog();
 
 app.run();

@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.2.10';
+  const PANEL_CTRL_VERSION = '2.3.0';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -41,11 +41,15 @@
       cnNeedsReload: false,
       confirmMainRestart: false,
       confirmAdvRestart: false,
+      confirmReleaseRestart: false,
       confirmRestoreOfficial: false,
       confirmCleanBrain: false,
       confirmBrainToken: '',
       confirmArmTimer: null,
       confirmArmed: true,
+      checkingRelease: false,
+      applyingRelease: false,
+      dismissedReleaseVersion: '',
       usageData: null,
       usageLoadedAt: 0,
       brainData: null,
@@ -236,6 +240,8 @@
       '/api/brain/clean': 'brain.clean',
       '/api/export/markdown': 'export.markdown',
       '/api/file/reveal': 'file.reveal',
+      '/api/release/check': 'release.check',
+      '/api/release/apply': 'release.apply',
     };
 
     async function apiGet(path) {
@@ -483,7 +489,7 @@
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
       const dictVer = cn.bundledCnVersion || '2.36.0';
-      const toolVer = d.pluginVersion || '2.2.10';
+      const toolVer = d.pluginVersion || '2.3.0';
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
       const showMeta = Boolean(!cdp.connected || hasInjectError);
@@ -675,7 +681,95 @@
       return groups;
     }
 
+    function formatChangelogSummary(raw) {
+      const text = String(raw || '').trim();
+      if (!text) return '';
+      return text
+        .split(/\r?\n+/)
+        .map((line) => line.replace(/^\s*(?:[-*•]+|\d+[.)])\s*/, '').trim())
+        .filter(Boolean)
+        .join(' · ');
+    }
+
+    function renderReleaseBanner() {
+      const d = ui.data;
+      const rel = d?.release || null;
+      const wrap = $('release-banner-wrap');
+      const banner = $('release-banner');
+      const badge = $('release-badge');
+      const verText = $('release-ver-text');
+      const actionBtn = $('release-action-btn');
+      const dismissBtn = $('release-dismiss-btn');
+      const changelogEl = $('release-changelog');
+      const restartConfirmWrap = $('release-restart-confirm-wrap');
+      const confirmRestartBtn = $('release-confirm-restart-btn');
+      const checkBtn = $('release-check-btn');
+
+      const checking = Boolean(ui.checkingRelease || rel?.checking);
+      const applying = Boolean(ui.applyingRelease || rel?.applying);
+      if (checkBtn) {
+        checkBtn.disabled = Boolean(checking || applying || ui.busyAction);
+        checkBtn.innerHTML = checking ? `${SPINNER_HTML}<span>检查中…</span>` : '检查更新';
+      }
+
+      const pendingRestart = Boolean(rel?.pendingRestart);
+      const hasUpdate = Boolean(rel?.hasUpdate && !pendingRestart);
+      const dismissed = Boolean(hasUpdate && ui.dismissedReleaseVersion && ui.dismissedReleaseVersion === rel?.latestVersion);
+      const showBanner = Boolean(pendingRestart || (hasUpdate && !dismissed));
+
+      if (wrap) setCollapse(wrap, showBanner);
+      if (!showBanner) {
+        if (restartConfirmWrap) setCollapse(restartConfirmWrap, false);
+        return;
+      }
+
+      if (banner) banner.classList.toggle('ready', pendingRestart);
+      if (pendingRestart) {
+        const nextVer = rel.installedVersion || rel.latestVersion || d.pluginVersion || '2.3.0';
+        if (badge) {
+          badge.className = 'inline-badge ok';
+          badge.textContent = '已更新';
+        }
+        if (verText) {
+          verText.textContent = `v${nextVer} · 重启客户端生效`;
+          verText.title = `新版本 v${nextVer} 已安装，重启 Antigravity 即可完整加载`;
+        }
+        if (actionBtn) {
+          const busyRestart = ui.busyAction === 'restart';
+          actionBtn.disabled = Boolean(ui.busyAction);
+          actionBtn.innerHTML = busyRestart ? `${SPINNER_HTML}<span>重启中…</span>` : '立即重启生效';
+        }
+        if (dismissBtn) dismissBtn.classList.add('hidden');
+        if (changelogEl) changelogEl.classList.add('hidden');
+        if (restartConfirmWrap) setCollapse(restartConfirmWrap, Boolean(ui.confirmReleaseRestart), actionBtn);
+        if (confirmRestartBtn) confirmRestartBtn.disabled = Boolean(ui.busyAction || !ui.confirmArmed);
+      } else {
+        const nextVer = rel.latestVersion || '';
+        if (badge) {
+          badge.className = 'inline-badge accent';
+          badge.textContent = '发现新版本';
+        }
+        if (verText) {
+          verText.textContent = nextVer ? `v${nextVer}` : '有可用更新';
+          verText.title = rel.size > 0 ? `v${nextVer}（约 ${formatBytesCompact(rel.size)}）` : `v${nextVer}`;
+        }
+        if (actionBtn) {
+          actionBtn.disabled = Boolean(applying || ui.busyAction);
+          actionBtn.innerHTML = applying ? `${SPINNER_HTML}<span>更新中…</span>` : '一键更新';
+        }
+        if (dismissBtn) dismissBtn.classList.toggle('hidden', applying);
+        const summary = formatChangelogSummary(rel.changelog);
+        if (changelogEl) {
+          changelogEl.classList.toggle('hidden', !summary);
+          changelogEl.textContent = summary;
+          changelogEl.title = rel.changelog || summary;
+        }
+        if (restartConfirmWrap) setCollapse(restartConfirmWrap, false);
+      }
+    }
+
     function renderClientView() {
+      renderReleaseBanner();
       const d = ui.data;
       const cdp = d.cdp || {};
       const shortcuts = d.shortcuts || {};
@@ -783,13 +877,17 @@
       setCollapse($('cn-restore-confirm-wrap'), ui.maintOpen && showLegacyRow && ui.confirmRestoreOfficial, $('cn-restore-official-btn'));
       $('cn-confirm-restore-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
+      const rel = d.release || null;
       const diagParts = [
         cliVer ? `Antigravity v${cliVer}` : 'Antigravity',
-        `工具箱 v${d.pluginVersion || '2.2.10'}`,
+        `工具箱 v${d.pluginVersion || '2.3.0'}`,
         `词库 v${cn.bundledCnVersion || '2.36.0'}`,
       ];
       if (cdpConnected && cdp.port) diagParts.push(`端口 :${cdp.port}`);
       if (scConfigured) diagParts.push('快捷方式已护航');
+      if (rel?.pendingRestart) diagParts.push(`已更新 v${rel.installedVersion}（待重启）`);
+      else if (rel?.hasUpdate) diagParts.push(`可升级 v${rel.latestVersion}`);
+      else if (rel?.checkedAt > 0 && !rel?.lastError) diagParts.push('已是最新');
       $('cdp-diag-line').textContent = diagParts.join(' · ');
 
       // 卡片 2：日常功能开关
@@ -1077,6 +1175,7 @@
     function resetConfirms(keepKey = '') {
       ui.confirmMainRestart = keepKey === 'mainRestart';
       ui.confirmAdvRestart = keepKey === 'advRestart';
+      ui.confirmReleaseRestart = keepKey === 'releaseRestart';
       ui.confirmRestoreOfficial = keepKey === 'restore';
       ui.confirmCleanBrain = keepKey === 'cleanBrain';
       if (keepKey !== 'cleanBrain') {
@@ -1089,6 +1188,83 @@
         ui.confirmArmed = true;
       }
     }
+
+    // ---------- 版本更新横幅事件 ----------
+    $('release-check-btn').addEventListener('click', async () => {
+      if (ui.checkingRelease || ui.applyingRelease || ui.busyAction) return;
+      ui.checkingRelease = true;
+      renderClientView();
+      try {
+        const res = await apiPost('/api/release/check', { force: true });
+        if (res?.etag) ui.etag = res.etag;
+        if (res && typeof res === 'object' && 'cdp' in res) ui.data = res;
+        const rel = res?.release || ui.data?.release || null;
+        if (rel?.lastError) {
+          toast(`检查更新失败：${rel.lastError}`, 'error');
+        } else if (rel?.pendingRestart) {
+          toast(`已更新至 v${rel.installedVersion || rel.latestVersion}，重启客户端即可生效`, 'success');
+        } else if (rel?.hasUpdate) {
+          ui.dismissedReleaseVersion = '';
+          toast(`发现新版本 v${rel.latestVersion}，可点击顶部「一键更新」`, 'info');
+        } else {
+          toast(`当前已是最新版本 v${rel?.installedVersion || ui.data?.pluginVersion || '2.3.0'}`, 'success');
+        }
+      } catch (err) {
+        toast(`检查更新失败：${err.message}`, 'error');
+      } finally {
+        ui.checkingRelease = false;
+        if (ui.data) renderAll();
+      }
+    });
+
+    $('release-dismiss-btn').addEventListener('click', () => {
+      const latest = ui.data?.release?.latestVersion || '';
+      if (latest) ui.dismissedReleaseVersion = latest;
+      if (ui.confirmReleaseRestart) resetConfirms();
+      renderClientView();
+    });
+
+    $('release-action-btn').addEventListener('click', async () => {
+      const rel = ui.data?.release || null;
+      if (!rel) return;
+      if (rel.pendingRestart) {
+        if (ui.confirmReleaseRestart) resetConfirms();
+        else resetConfirms('releaseRestart');
+        renderClientView();
+        return;
+      }
+      if (ui.applyingRelease || ui.busyAction) return;
+      ui.applyingRelease = true;
+      ui.busyAction = 'releaseApply';
+      renderClientView();
+      try {
+        const res = await apiPost('/api/release/apply', {});
+        if (res?.etag) ui.etag = res.etag;
+        if (res && typeof res === 'object' && 'cdp' in res) ui.data = res;
+        ui.dismissedReleaseVersion = '';
+        const ar = res?.applyResult || {};
+        if (ar.alreadyLatest) {
+          toast(`当前已是最新版本 v${ar.version || ui.data?.pluginVersion || '2.3.0'}`, 'success');
+        } else {
+          const ver = ar.version || ui.data?.release?.installedVersion || rel.latestVersion || '';
+          toast(`已更新至 v${ver}，重启客户端即可生效`, 'success');
+        }
+      } catch (err) {
+        toast(`自动更新失败：${err.message}`, 'error');
+      } finally {
+        ui.applyingRelease = false;
+        ui.busyAction = '';
+        if (ui.data) renderAll();
+      }
+    });
+
+    $('release-cancel-restart-btn').addEventListener('click', () => {
+      resetConfirms();
+      renderClientView();
+      $('release-action-btn')?.focus();
+    });
+
+    $('release-confirm-restart-btn').addEventListener('click', () => void executeCdpRestart('releaseRestart'));
 
     // ---------- 卡片 1 事件 ----------
     $('cdp-maint-toggle').addEventListener('click', () => {
@@ -1126,7 +1302,8 @@
     async function executeCdpRestart(expectedKind) {
       const isArmedOpen =
         (expectedKind === 'mainRestart' && ui.confirmMainRestart) ||
-        (expectedKind === 'advRestart' && ui.maintOpen && ui.confirmAdvRestart);
+        (expectedKind === 'advRestart' && ui.maintOpen && ui.confirmAdvRestart) ||
+        (expectedKind === 'releaseRestart' && ui.confirmReleaseRestart);
       if (ui.busyAction || !ui.confirmArmed || !isArmedOpen) return;
       ui.busyAction = 'restart';
       renderClientView();

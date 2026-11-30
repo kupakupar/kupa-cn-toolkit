@@ -270,6 +270,10 @@ button { cursor: pointer; }
   color: var(--pi-warning);
   background: color-mix(in srgb, var(--pi-warning) 14%, transparent);
 }
+.inline-badge.accent {
+  color: var(--pi-primary);
+  background: color-mix(in srgb, var(--pi-primary) 14%, transparent);
+}
 .inline-badge.err {
   color: var(--pi-error);
   background: color-mix(in srgb, var(--pi-error) 14%, transparent);
@@ -513,7 +517,64 @@ button { cursor: pointer; }
 /* Main & Cards */
 .main { padding: 12px var(--inline) 24px; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
+.settings-top-stack { display: flex; flex-direction: column; gap: 0; }
 .btn-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+/* Release Update Banner (折叠态占 0px，展开态贴合苹果/Antigravity 毛玻璃卡片) */
+.release-banner {
+  margin-bottom: 10px;
+  gap: 6px;
+  background: color-mix(in srgb, var(--pi-primary) 7%, var(--pi-card));
+  border-color: color-mix(in srgb, var(--pi-primary) 30%, var(--pi-card-border));
+}
+.release-banner.ready {
+  background: color-mix(in srgb, var(--pi-success) 7%, var(--pi-card));
+  border-color: color-mix(in srgb, var(--pi-success) 30%, var(--pi-card-border));
+}
+.release-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.release-banner-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.release-ver-text {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--pi-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.release-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.release-dismiss-btn {
+  width: 22px;
+  height: 22px;
+  color: var(--pi-fg-muted);
+}
+.release-changelog {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--pi-fg-2);
+  line-height: 16.5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
 
 .card {
   background: var(--pi-card);
@@ -1037,6 +1098,7 @@ button { cursor: pointer; }
 .kd-embedded .shell-header { padding: 7px var(--inline) 8px; }
 .kd-embedded .main { padding: 8px var(--inline) 10px; }
 .kd-embedded .stack { gap: 8px; }
+.kd-embedded .release-banner { margin-bottom: 8px; }
 .kd-embedded .card-compact { padding: 8px 12px; }
 .kd-embedded .option-list.divided > .option-row,
 .kd-embedded .option-list.divided > .option-group { padding: 6px 0; }

@@ -52,8 +52,43 @@
     <main class="main">
       <!-- 分页 1：设置（健康态首屏一眼看全，零滑动） -->
       <div id="pane-settings" class="tab-pane active stack" role="tabpanel" aria-labelledby="tab-btn-settings">
-        <!-- 卡片 1：桌面实时增强（正常态收敛为单行状态条） -->
-        <section id="card-desktop-mount" class="card card-compact">
+        <div class="settings-top-stack">
+          <!-- 版本更新横幅（默认折叠为 0px，仅在发现新版本或更新待重启生效时平滑展开） -->
+          <div id="release-banner-wrap" class="collapse-wrap" aria-hidden="true">
+            <div class="collapse-inner">
+              <section id="release-banner" class="card card-compact release-banner" aria-live="polite">
+                <div class="release-banner-head">
+                  <div class="release-banner-title-line">
+                    <span id="release-badge" class="inline-badge accent">发现新版本</span>
+                    <span id="release-ver-text" class="release-ver-text tabular-nums">v2.3.0</span>
+                  </div>
+                  <div class="release-banner-actions">
+                    <button type="button" id="release-action-btn" class="primary-btn sm">一键更新</button>
+                    <button type="button" id="release-dismiss-btn" class="icon-btn sm release-dismiss-btn" title="本次忽略此版本提醒" aria-label="暂时忽略更新提示">
+                      <svg class="icon" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <p id="release-changelog" class="release-changelog hidden"></p>
+                <div id="release-restart-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="confirm-sheet warn-sheet" role="alertdialog" aria-label="确认重启客户端以应用新版本">
+                      <p class="confirm-text">新版本文件已安装就绪，将短暂重启 Antigravity 使更新完整生效，请先确认手头任务已保存。</p>
+                      <div class="confirm-actions">
+                        <button type="button" id="release-cancel-restart-btn" class="ghost-btn sm">稍后手动重启</button>
+                        <button type="button" id="release-confirm-restart-btn" class="warn-btn sm">确认重启</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <!-- 卡片 1：桌面实时增强（正常态收敛为单行状态条） -->
+          <section id="card-desktop-mount" class="card card-compact">
           <div class="card-head status-head">
             <div class="status-head-main">
               <div class="status-title-line">
@@ -191,6 +226,7 @@
 
                 <div class="maint-actions">
                   <div class="btn-row">
+                    <button type="button" id="release-check-btn" class="secondary-btn sm">检查更新</button>
                     <button type="button" id="cdp-sync-btn" class="secondary-btn sm hidden">重新同步模块</button>
                     <button type="button" id="cdp-reload-pages-btn" class="secondary-btn sm hidden">刷新界面窗口</button>
                     <button type="button" id="cdp-restart-only-btn" class="secondary-btn sm">重启客户端</button>
@@ -232,6 +268,7 @@
             </div>
           </div>
         </section>
+        </div>
 
         <!-- 卡片 2：日常功能开关（极简细分隔线分组，一屏装下无需下滑） -->
         <section id="card-cn-features" class="card card-list">

@@ -20,6 +20,8 @@ const ALLOWED_BRIDGE_ACTIONS = new Set([
   'brain.clean',
   'export.markdown',
   'file.reveal',
+  'release.check',
+  'release.apply',
 ]);
 
 const THOUGHT_CACHE_MAX = 600;
@@ -796,7 +798,7 @@ function callSidecarBridge(action, data) {
           'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
           'X-Hook-Secret': bridge.secret,
         },
-        timeout: 8000,
+        timeout: action === 'release.apply' ? 65000 : action === 'release.check' ? 20000 : 8000,
       },
       (res) => {
         const chunks = [];
