@@ -107,10 +107,7 @@ function loadDictionary(brandTitleMode = BRAND_TITLE_MODE) {
 
 function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     const fullDict = loadDictionary(brandTitleMode);
-    const longEntries = Object.entries(fullDict).filter(([k]) => k.length > 20).sort((a, b) => b[0].length - a[0].length);
-
-    const dictJson = JSON.stringify(fullDict, null, 4);
-    const entriesJson = JSON.stringify(longEntries);
+    const dictJson = JSON.stringify(fullDict);
 
     const jsSource = `${SIGNATURE_START}
 (() => {
@@ -135,7 +132,11 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     const lowerMap = new Map();
     for (const [k, v] of map.entries()) lowerMap.set(k.toLowerCase(), v);
 
-    const longEntries = REPLACEMENT_ENTRIES_PLACEHOLDER;
+    const longEntries = [];
+    for (const entry of map.entries()) {
+        if (entry[0].length > 20) longEntries.push(entry);
+    }
+    longEntries.sort((a, b) => b[0].length - a[0].length);
     const translatedValues = new WeakMap();
     const longScannedValues = new WeakMap();
     const unmatchedLongStrings = new Set();
@@ -825,10 +826,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     function isKupaDeskOwnElement(el) {
         if (!el || el.nodeType !== Node.ELEMENT_NODE || !el.getAttribute) return false;
         return (
+            el.getAttribute('data-kupa-own') === '1' ||
             el.getAttribute('data-kd-thought-ctrl') === '1' ||
             el.getAttribute('data-kd-thought-trans') === '1' ||
             el.getAttribute('data-kd-thought-menu') === '1' ||
-            el.getAttribute('data-kupadesk-bar') === '1' ||
             el.getAttribute('data-kupa-pf-bar') === '1'
         );
     }
@@ -7980,8 +7981,6 @@ function getDynamicProductUiTranslation(value, node = null) {
         });
     }
 
-    globalThis.__agTranslateContextMenuItems = translateContextMenuItems;
-
     // 免改 app.asar 将 Antigravity 内置右键菜单切至官方网页 DOM 渲染模式（带图标、子菜单与主题自适应），
     // 使全应用所有右键菜单均可被汉化引擎实时翻译；销毁或关闭汉化时完整还原。
     let patchedFeatureRegistry = null;
@@ -8120,15 +8119,21 @@ function getDynamicProductUiTranslation(value, node = null) {
         try { globalThis.__agCnLocalizationDestroy(); } catch (e) {}
     }
 
+    globalThis.__agTranslateContextMenuItems = translateContextMenuItems;
+
     const origAttachShadow = Element.prototype.attachShadow;
     const patchedAttachShadow = function() {
         const sr = origAttachShadow.apply(this, arguments);
-        try { observer.observe(sr, obsOpts); } catch(e) {}
+        try {
+            if (!this.hasAttribute || (!this.hasAttribute(SKIP_TRANSLATION_ATTR) && !this.hasAttribute('data-kupa-own'))) {
+                observer.observe(sr, obsOpts);
+            }
+        } catch(e) {}
         return sr;
     };
     Element.prototype.attachShadow = patchedAttachShadow;
 
-    globalThis.__agCnLocalizationDestroy = () => {
+    const destroySelf = () => {
         try { restoreNativeContextMenuOverride(); } catch (e) {}
         try { observer.disconnect(); } catch (e) {}
         try { document.removeEventListener('DOMContentLoaded', startEngine); } catch (e) {}
@@ -8138,8 +8143,19 @@ function getDynamicProductUiTranslation(value, node = null) {
                 Element.prototype.attachShadow = origAttachShadow;
             }
         } catch (e) {}
+        try {
+            if (globalThis.__agTranslateContextMenuItems === translateContextMenuItems) {
+                delete globalThis.__agTranslateContextMenuItems;
+            }
+        } catch (e) {}
+        try {
+            if (globalThis.__agCnLocalizationDestroy === destroySelf) {
+                delete globalThis.__agCnLocalizationDestroy;
+            }
+        } catch (e) {}
         engineStarted = false;
     };
+    globalThis.__agCnLocalizationDestroy = destroySelf;
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', startEngine);
@@ -8150,7 +8166,7 @@ function getDynamicProductUiTranslation(value, node = null) {
 })();
 ${SIGNATURE_END}`;
 
-    return jsSource.replace("DICT_PLACEHOLDER", dictJson).replace("REPLACEMENT_ENTRIES_PLACEHOLDER", entriesJson);
+    return jsSource.replace("DICT_PLACEHOLDER", () => dictJson);
 }
 
 function removeMarkedBlocks(content, startMark, endMark) {

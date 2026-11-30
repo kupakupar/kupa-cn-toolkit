@@ -156,18 +156,21 @@ function buildRendererInjectionBundle() {
   if (!fs.existsSync(rendererPath)) return '';
   const rendererSource = fs.readFileSync(rendererPath, 'utf8');
   if (!rendererSource) return '';
+  const runtimeCorePath = path.resolve(__dirname, '..', 'lib', 'cdp-runtime-core.js');
+  const runtimeCoreSource = fs.existsSync(runtimeCorePath) ? fs.readFileSync(runtimeCorePath, 'utf8') : '';
   const logoDataUrl = readLogoDataUrl();
   const logoPrefix = logoDataUrl ? `window.__kupadeskLogoDataUrl = ${JSON.stringify(logoDataUrl)};\n` : '';
+  const corePrefix = runtimeCoreSource ? `${runtimeCoreSource}\n;\n` : '';
   const appPath = path.resolve(__dirname, '..', 'sidecars', 'prompt_panel', 'app.js');
   try {
     if (fs.existsSync(appPath)) {
       const appSource = fs.readFileSync(appPath, 'utf8');
       if (appSource) {
-        return `${logoPrefix}window.__kupadeskPanelEmbedded = true;\n${appSource}\n;\n${rendererSource}`;
+        return `${logoPrefix}${corePrefix}window.__kupadeskPanelEmbedded = true;\n${appSource}\n;\n${rendererSource}`;
       }
     }
   } catch (_e) {}
-  return `${logoPrefix}${rendererSource}`;
+  return `${logoPrefix}${corePrefix}${rendererSource}`;
 }
 
 function initKupaDeskDesktop({ electron, hubUtils, languageServer } = {}) {

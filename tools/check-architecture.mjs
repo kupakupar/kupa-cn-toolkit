@@ -199,6 +199,19 @@ export function runArchitectureGuard() {
       assert.ok(psSrc.includes('win-process.cjs'), `${psRel} 必须统一复用 lib/win-process.cjs`);
     }
     assert.ok(mainSrc.includes('timingSafeEqual'), 'sidecars/prompt_panel/main.mjs 必须对 x-hook-secret 使用常量时间比较');
+
+    // Batch 4 browser runtime core & payload hygiene invariants
+    const locSrc = fs.readFileSync(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'), 'utf8');
+    assert.ok(!locSrc.includes('JSON.stringify(fullDict, null, 4)'), 'localization_engine.js 禁止输出缩进版词典 JSON');
+    assert.ok(!locSrc.includes('REPLACEMENT_ENTRIES_PLACEHOLDER'), 'localization_engine.js 禁止双份序列化 longEntries');
+    assert.ok(!locSrc.includes('data-kupadesk-bar'), 'localization_engine.js 禁止保留已废弃选择器 data-kupadesk-bar');
+    const ctxSrc = fs.readFileSync(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'), 'utf8');
+    assert.ok(!ctxSrc.includes('2147483647'), 'context_monitor.js 禁止使用极值 z-index 2147483647 遮挡 Toast 与右键菜单');
+    assert.ok(cdpInjSrc.includes('cdp-runtime-core.js'), 'lib/cdp-injector.mjs 必须注入 lib/cdp-runtime-core.js');
+    const mainHostSrc = fs.readFileSync(path.join(REPO_ROOT, 'desktop/main-host.cjs'), 'utf8');
+    assert.ok(mainHostSrc.includes('cdp-runtime-core.js'), 'desktop/main-host.cjs 必须注入 lib/cdp-runtime-core.js');
+    const ppSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-prompt-predict.js'), 'utf8');
+    assert.ok(!ppSrc.includes('data-kupadesk-float'), 'lib/cdp-prompt-predict.js 禁止保留废弃选择器 data-kupadesk-float');
   });
   
   // 5. Panel HTML ID <-> app.js $() contract & API routes contract

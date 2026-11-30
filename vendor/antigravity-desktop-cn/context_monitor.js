@@ -1186,6 +1186,9 @@ function rendererBootstrap() {
         }
 
         function detectDarkTheme(targetBox) {
+            if (window.__kupaRuntime?.theme && typeof window.__kupaRuntime.theme.get === 'function') {
+                return window.__kupaRuntime.theme.get() === 'dark';
+            }
             const html = document.documentElement;
             const body = document.body;
             const explicit = String(
@@ -1410,10 +1413,12 @@ function rendererBootstrap() {
 
         function ensureCardPortal() {
             if (!cardPortal) {
+                const portalZ = window.__kupaRuntime?.Z_INDEX?.POPOVER || 2147482960;
                 cardPortal = document.createElement('div');
                 cardPortal.id = CARD_PORTAL_ID;
+                cardPortal.setAttribute('data-kupa-own', '1');
                 cardPortal.setAttribute('data-ag-localization-skip', 'true');
-                cardPortal.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;overflow:visible;z-index:2147483647;pointer-events:none;';
+                cardPortal.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;overflow:visible;z-index:' + portalZ + ';pointer-events:none;';
                 cardRoot = cardPortal.attachShadow({ mode: 'open' });
 
                 const styleEl = document.createElement('style');
@@ -1422,7 +1427,7 @@ function rendererBootstrap() {
                     .card {
                         pointer-events: auto;
                         position: fixed;
-                        z-index: 2147483647;
+                        z-index: ${portalZ};
                         width: 300px;
                         max-width: calc(100vw - 16px);
                         max-height: calc(100vh - 24px);
@@ -2132,6 +2137,7 @@ function rendererBootstrap() {
         function createInstance(comp) {
             const host = document.createElement('div');
             host.className = RING_HOST_CLASS;
+            host.setAttribute('data-kupa-own', '1');
             host.setAttribute('data-ag-ctx-role', 'ring');
             host.setAttribute('data-ag-localization-skip', 'true');
             host.style.cssText = 'display:inline-flex;align-items:center;flex:0 0 auto;min-width:0;position:relative;margin-right:2px;';
@@ -2247,6 +2253,7 @@ function rendererBootstrap() {
 
             const speedHost = document.createElement('div');
             speedHost.className = SPEED_HOST_CLASS;
+            speedHost.setAttribute('data-kupa-own', '1');
             speedHost.setAttribute('data-ag-ctx-role', 'speed');
             speedHost.setAttribute('data-ag-localization-skip', 'true');
             speedHost.setAttribute('data-theme', detectDarkTheme(comp.box) ? 'dark' : 'light');
