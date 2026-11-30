@@ -65,8 +65,8 @@
 ## ADR-006：拆解后端超长模块并消除核心盲区测试（Batch 6）
 
 - **决策**：
-  1. `sidecars/prompt_panel/main.mjs` 拆出 `action-router.mjs`、`bridge-server.mjs`、`ls-watchdog.mjs`，提供可导入 `createSidecarController()` 工厂 + 主入口守卫。
-  2. `lib/quota-usage.mjs` 拆出 `lib/quota-parser.mjs`、`lib/usage-aggregator.mjs`、`lib/usage-ledger.mjs`（原文件作稳定门面）。
-  3. `lib/workspace-tools.mjs` 拆出 `lib/brain-cleaner.mjs`、`lib/conversation-exporter.mjs`（原文件作稳定门面）。
-  4. `mcp/fast-tools-server.mjs` 拆出 `mcp/stdio-transport.mjs`、`mcp/workspace-sandbox.mjs`、`mcp/tools.mjs`（原文件作轻量 stdio CLI 入口，加固 `-32700` 错误帧与 ReDoS 防护）。
-  5. 为所有新拆分的模块补齐纯 Node 单元测试与架构边界断言。
+  1. `sidecars/prompt_panel/main.mjs`（1307 行 → 309 行）拆出 `controller.mjs`（纯控制器，零 `sidecar_sdk` 依赖，直接单测全量 28 动作）、`title-coordinator.mjs`（轨迹摘要缓存与标题译中队列）、`bridge-server.mjs`（`timingSafeEqual` + 413 + 启停竞态守卫 + 超时控制）、`ls-watchdog.mjs`（一次性孤儿退出看门狗）。
+  2. `lib/quota-usage.mjs`（1342 行 → 497 行）拆出 `lib/quota-parser.mjs`（纯配额池/摘要解析）与 `lib/usage-aggregator.mjs`（用量聚合、掉命检测与 12 周热力图），原文件保留编排层与 100% 导出门面，并修复合并落盘后 120 天裁剪被旧盘复活 Bug。
+  3. `lib/workspace-tools.mjs`（863 行 → 15 行）拆出 `lib/brain-cleaner.mjs`（TOCTOU 会话级复检与 `minAgeHours` 安全解析）与 `lib/conversation-exporter.mjs`，原文件作为薄兼容门面。
+  4. `mcp/fast-tools-server.mjs`（1081 行 → 14 行纯启动入口，兼容 `mcp_config.json` `node -e "import(...)"`）拆出 `mcp/server.mjs`（优雅 EOF 等待在途请求）、`mcp/stdio-transport.mjs`（逐消息帧格式透传、分片多头、LF/CRLF 混合、超限体丢弃与 `-32700`）、`mcp/workspace-sandbox.mjs`（最近存在祖先 realpath 溯源）、`mcp/tools.mjs`（分级 ReDoS 静态防护、UTF-8 BOM 保留、空文件读取与复用 `atomic-fs.cjs`）。
+  5. 升级 `tools/check-architecture.mjs` 纳管 `.mjs` 语法检查与 `export ... from` 依赖图环检测，并补齐 `tests/test-sidecar-and-mcp.mjs`。

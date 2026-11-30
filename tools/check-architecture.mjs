@@ -12,6 +12,7 @@
  *  7. Module dependency graph & unauthorized circular dependency check
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -119,12 +120,16 @@ export function runArchitectureGuard() {
     }
   });
   
-  // 3. JS syntax & VM compile check (CJS/browser scripts + generated payloads)
+  // 3. JS/CJS/MJS syntax & VM compile check (incl. generated payloads)
   check('js-syntax-and-generated-payloads', () => {
     for (const f of runtimeFiles) {
-      if (!/\.(?:js|cjs)$/.test(f.relPath)) continue;
-      const src = fs.readFileSync(f.full, 'utf8').replace(/^#!.*\r?\n/, '');
-      new vm.Script(src, { filename: f.relPath });
+      if (/\.(?:js|cjs)$/.test(f.relPath)) {
+        const src = fs.readFileSync(f.full, 'utf8').replace(/^#!.*\r?\n/, '');
+        new vm.Script(src, { filename: f.relPath });
+      } else if (f.relPath.endsWith('.mjs')) {
+        const chk = spawnSync(process.execPath, ['--check', f.full], { encoding: 'utf8' });
+        assert.equal(chk.status, 0, `${f.relPath} 语法校验失败: ${(chk.stderr || chk.stdout || '').trim()}`);
+      }
     }
     const locEngine = require(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'));
     const generatedLoc = locEngine.generateJs({ brandTitle: 'english' });
@@ -198,7 +203,8 @@ export function runArchitectureGuard() {
       assert.ok(!/@['"](?:\\r?\\n|\r?\n)[\s\S]*?\$\{/.test(psSrc), `${psRel} 禁止使用可被注入的 PowerShell Here-String 插值`);
       assert.ok(psSrc.includes('win-process.cjs'), `${psRel} 必须统一复用 lib/win-process.cjs`);
     }
-    assert.ok(mainSrc.includes('timingSafeEqual'), 'sidecars/prompt_panel/main.mjs 必须对 x-hook-secret 使用常量时间比较');
+    const bridgeServerSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/bridge-server.mjs'), 'utf8');
+    assert.ok(bridgeServerSrc.includes('timingSafeEqual'), 'sidecars/prompt_panel/bridge-server.mjs 必须对 x-hook-secret 使用常量时间比较');
 
     // Batch 4 browser runtime core & payload hygiene invariants
     const locSrc = fs.readFileSync(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'), 'utf8');
@@ -224,13 +230,35 @@ export function runArchitectureGuard() {
     assert.ok(!panelCss.includes('.kd-narrow'), 'styles.css 禁止保留重复的 .kd-narrow 断点（统一由 @container 控制）');
     const panelJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
     assert.ok(panelJs.includes('activeConfirm') && !panelJs.includes('confirmMainRestart'), 'app.js 必须使用单一权威 activeConfirm 状态');
+
+    // Batch 6 backend god-module decomposition & safety invariants
+    const lineCount = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').split(/\r?\n/).length;
+    assert.ok(lineCount('lib/quota-usage.mjs') < 550, `lib/quota-usage.mjs 应保持编排层轻量化 (<550 行)`);
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/quota-parser.mjs')), '缺少 lib/quota-parser.mjs');
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/usage-aggregator.mjs')), '缺少 lib/usage-aggregator.mjs');
+
+    assert.ok(lineCount('lib/workspace-tools.mjs') < 60, `lib/workspace-tools.mjs 应保持薄门面 (<60 行)`);
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/brain-cleaner.mjs')), '缺少 lib/brain-cleaner.mjs');
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/conversation-exporter.mjs')), '缺少 lib/conversation-exporter.mjs');
+
+    assert.ok(lineCount('mcp/fast-tools-server.mjs') < 200, `mcp/fast-tools-server.mjs 应保持薄入口 (<200 行)`);
+    const mcpToolsSrc = fs.readFileSync(path.join(REPO_ROOT, 'mcp/tools.mjs'), 'utf8');
+    assert.ok(mcpToolsSrc.includes('validateSafeRegex'), 'mcp/tools.mjs 必须保留 ReDoS 静态正则防护');
+    const mcpTransportSrc = fs.readFileSync(path.join(REPO_ROOT, 'mcp/stdio-transport.mjs'), 'utf8');
+    assert.ok(mcpTransportSrc.includes('-32700'), 'mcp/stdio-transport.mjs 必须在非法 JSON 时返回 JSON-RPC -32700');
+
+    assert.ok(lineCount('sidecars/prompt_panel/main.mjs') < 350, `sidecars/prompt_panel/main.mjs 应保持薄入口 (<350 行)`);
+    const controllerSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/controller.mjs'), 'utf8');
+    assert.ok(!/['"]sidecar_sdk['"]/.test(controllerSrc), 'sidecars/prompt_panel/controller.mjs 禁止直接依赖 sidecar_sdk 以保证单测可独立运行');
+    assert.ok(!controllerSrc.includes('main-host.cjs'), 'sidecars/prompt_panel/controller.mjs 禁止反向依赖 desktop/main-host.cjs');
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/title-coordinator.mjs')), '缺少 title-coordinator.mjs');
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/ls-watchdog.mjs')), '缺少 ls-watchdog.mjs');
   });
   
   // 5. Panel HTML ID <-> app.js $() contract & API routes contract
   check('panel-ui-and-api-contract', () => {
     const html = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/index.html'), 'utf8');
     const appJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
-    const mainMjs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/main.mjs'), 'utf8');
   
     const htmlIds = new Set();
     for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
@@ -295,7 +323,9 @@ export function runArchitectureGuard() {
     for (const f of scanFiles) {
       const src = fs.readFileSync(f.full, 'utf8');
       const deps = new Set();
-      for (const m of src.matchAll(/(?:require\(\s*|import\s+[\s\S]*?\s+from\s+|import\(\s*)['"](\.\.?\/[^'"]+)['"]/g)) {
+      for (const m of src.matchAll(
+        /(?:require\(\s*|import\(\s*|(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?)['"](\.\.?\/[^'"]+)['"]/g
+      )) {
         const target = resolveRel(f.relPath, m[1]);
         if (target && target !== f.relPath) deps.add(target);
       }
@@ -348,6 +378,16 @@ export function runArchitectureGuard() {
   
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+const isEntry = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(fileURLToPath(import.meta.url));
+    const b = fs.realpathSync(path.resolve(process.argv[1]));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
+})();
+if (isEntry) {
   runArchitectureGuard();
 }

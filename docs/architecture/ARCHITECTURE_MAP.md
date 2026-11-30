@@ -35,8 +35,9 @@ flowchart TD
     end
 
     subgraph SIDECAR["Sidecar 控制面"]
-        MAIN["sidecars/prompt_panel/main.mjs (组合根)"]
-        ROUTER["sidecars/prompt_panel/action-router.mjs"]
+        MAIN["sidecars/prompt_panel/main.mjs (薄 HTTP/生命周期入口)"]
+        CTRL["sidecars/prompt_panel/controller.mjs (纯控制器，无 sidecar_sdk 依赖)"]
+        TC["sidecars/prompt_panel/title-coordinator.mjs (摘要缓存与标题译中协调)"]
         BRIDGE["sidecars/prompt_panel/bridge-server.mjs + ls-watchdog.mjs"]
     end
 
@@ -44,8 +45,9 @@ flowchart TD
         INJ["lib/cdp-injector.mjs"]
         LAUNCH["lib/cdp-launcher.cjs"]
         CORE["lib/cn-core.cjs (配置/规则同步)"]
-        QUOTA["lib/quota-usage.mjs -> quota-parser / usage-aggregator / usage-ledger"]
+        QUOTA["lib/quota-usage.mjs -> quota-parser / usage-aggregator"]
         WORK["lib/workspace-tools.mjs -> brain-cleaner / conversation-exporter"]
+        MCP["mcp/fast-tools-server.mjs -> server / tools / workspace-sandbox / stdio-transport"]
         TITLE["lib/title-translator.mjs + lib/conversation-catalog.mjs + lib/title-utils.cjs"]
         PRED["lib/prompt-predictor.mjs"]
         UPD["lib/self-updater.mjs"]
@@ -67,10 +69,11 @@ flowchart TD
         DINST["desktop/install-desktop.cjs"]
     end
 
-    MAIN --> ROUTER & BRIDGE & INJ
-    ROUTER --> LAUNCH & CORE & QUOTA & WORK & TITLE & PRED & UPD & TRANS
+    MAIN --> CTRL & TC & BRIDGE & INJ
+    CTRL --> LAUNCH & CORE & QUOTA & WORK & TC & PRED & UPD & TRANS
+    TC --> TITLE & RPC
     INJ --> CFG & TRANS & RT & CDP_MODS & RW & RLS & RTT & V_UI
-    LAUNCH & CORE & QUOTA & WORK & TITLE & PRED & UPD & TRANS --> INFRA
+    LAUNCH & CORE & QUOTA & WORK & MCP & TITLE & PRED & UPD & TRANS --> INFRA
     DHOST --> TRANS & CFG
     RUNNER --> CORE & DINST
 ```
@@ -83,7 +86,7 @@ flowchart TD
 |---|---|---|---|
 | `<dataDir>/cn-toolkit/state.json` | `lib/cn-core.cjs` | `main.mjs`、`hooks/*.mjs`、`cn-runner.cjs`、`cdp-injector.mjs` | 固定 `.tmp` 名存在 Windows 并发写竞态；迁移路径非原子写 |
 | `<dataDir>/runtime-bridge.json` | `sidecars/prompt_panel/bridge-server.mjs` | `desktop/main-host.cjs` | 失败后降级非原子直写；413 超限竞态 |
-| `<dataDir>/usage-stats.json` | `lib/usage-ledger.mjs`（门面 `lib/quota-usage.mjs`） | `quota-usage.mjs` | 损坏文件读空后被下次写回覆盖销毁；rename 重试缺退避 |
+| `<dataDir>/usage-stats.json` | `lib/quota-usage.mjs` | `quota-usage.mjs`、`usage-aggregator.mjs` | ✅ 已统一至 `atomic-fs.cjs` 原子写 + 损坏备份 + 合并后 120 天窗口裁剪 |
 | `<dataDir>/cn-toolkit/translated-titles.json` | `lib/title-translator.mjs` | `main.mjs`、`hooks/auto-title.mjs` | 失败降级 `copyFileSync` 非原子 |
 | `<KUPA_DATA_DIR \| ~/.gemini/antigravity/kupa-cn-toolkit>/cdp-shortcuts-ledger.json` | `lib/cdp-launcher.cjs` | `cdp-launcher.cjs`、`install.ps1` | 非原子直写；`install.ps1` 修改快捷方式不记账本导致无法还原 |
 | `<PLUGIN_ROOT>/rules/*.md` | `lib/cn-core.cjs` + `lib/rule-templates.cjs` | 宿主规则引擎、`self-updater.mjs` | 与 `cn-core.cjs` 112 行硬编码正文双源维护；CRLF/LF 比较失步；`fastMcpRule` 漏迁移 |

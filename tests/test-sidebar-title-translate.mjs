@@ -295,18 +295,25 @@ try {
   {
     const mainHostSrc = readFileSync(join(PLUGIN_ROOT, 'desktop', 'main-host.cjs'), 'utf8');
     const sidecarMainSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'main.mjs'), 'utf8');
+    const sidecarControllerSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'controller.mjs'), 'utf8');
+    const sidecarTitleSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'title-coordinator.mjs'), 'utf8');
+    const sidecarWatchdogSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'ls-watchdog.mjs'), 'utf8');
+    const sidecarBackendSrc = [sidecarMainSrc, sidecarControllerSrc, sidecarTitleSrc, sidecarWatchdogSrc].join('\n');
     const indexHtmlSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'index.html'), 'utf8');
     const appJsSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'app.js'), 'utf8');
 
     assert.equal(mainHostSrc.includes("'cn.translateHistoryTitles'"), true);
-    assert.equal(sidecarMainSrc.includes("case 'cn.translateHistoryTitles':"), true);
-    assert.equal(sidecarMainSrc.includes("registerApiAction('/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST')"), true);
-    assert.equal(sidecarMainSrc.includes('cnTitleStats:'), true);
+    assert.equal(sidecarControllerSrc.includes("case 'cn.translateHistoryTitles':"), true);
+    assert.equal(
+      sidecarMainSrc.includes("['/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST']"),
+      true
+    );
+    assert.equal(sidecarControllerSrc.includes('cnTitleStats:'), true);
     assert.equal(sidecarMainSrc.includes('clearInterval(autoTitleTimer)'), true);
     assert.equal(sidecarMainSrc.includes('AUTO_TITLE_POLL_MS = 45_000'), true);
-    assert.equal(sidecarMainSrc.includes('includeConversationList: false'), true);
-    assert.equal(sidecarMainSrc.includes('startParentLsWatchdog'), true);
-    assert.equal(sidecarMainSrc.includes('clearInterval(lsWatchdogTimer)'), true);
+    assert.equal(sidecarTitleSrc.includes('includeConversationList: false'), true);
+    assert.equal(sidecarBackendSrc.includes('startParentLsWatchdog'), true);
+    assert.equal(sidecarWatchdogSrc.includes('clearInterval(timer)'), true);
 
     assert.equal(indexHtmlSrc.includes('id="cn-title-history-box"'), true);
     assert.equal(indexHtmlSrc.includes('id="cn-title-history-info"'), true);
@@ -513,10 +520,10 @@ try {
     assert.equal(capturedRequests[1].headers['x-codeium-csrf-token'], 'test-csrf-token');
     assert.equal(capturedRequests[1].headers['x-antigravity-csrf-token'], undefined);
 
-    // 7d. 校验 sidecars/prompt_panel/main.mjs 已接入 listAllConversations 与 mergeConversationSummaries
-    const sidecarMainSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'main.mjs'), 'utf8');
-    assert.equal(sidecarMainSrc.includes('listAllConversations'), true);
-    assert.equal(sidecarMainSrc.includes('mergeConversationSummaries'), true);
+    // 7d. 校验 sidecars/prompt_panel/title-coordinator.mjs 已接入 listAllConversations 与 mergeConversationSummaries
+    const sidecarTitleSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'title-coordinator.mjs'), 'utf8');
+    assert.equal(sidecarTitleSrc.includes('listAllConversations'), true);
+    assert.equal(sidecarTitleSrc.includes('mergeConversationSummaries'), true);
   }
   console.log('Test 7 (UpdateConversation 优先与 404 回退、ls-rpc 路径头契约校验) PASSED');
 

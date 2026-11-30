@@ -1,109 +1,54 @@
 /**
- * Kupa CN Toolkit Sidecar Backend.
- * - Serves the control panel Web UI & local loopback bridge for desktop host.
- * - Manages Chinese localization / file-reveal / desktop loader status and settings.
- * - Runs background English sidebar title detection & one-click batch history title translation.
+ * Kupa CN Toolkit Sidecar Backend Entrypoint (`sidecars/prompt_panel/main.mjs`).
+ *
+ * Thin `sidecar_sdk` HTTP adapter & process lifecycle coordinator wiring:
+ * - `./controller.mjs` (all 28 panel/bridge actions & status caches)
+ * - `./title-coordinator.mjs` (trajectory cache & sidebar title translation)
+ * - `./bridge-server.mjs` (authenticated loopback `/bridge` HTTP server)
+ * - `./ls-watchdog.mjs` (parent process & LS TCP watchdog)
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
-import { createServer } from 'node:http';
-import net from 'node:net';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { createCdpInjector } from '../../lib/cdp-injector.mjs';
-import { callLocalLsRpc, parseLsEndpoint } from '../../lib/ls-rpc.mjs';
-import { invalidatePromptPredictions, predictNextPrompt } from '../../lib/prompt-predictor.mjs';
+import { parseLsEndpoint } from '../../lib/ls-rpc.mjs';
 import { createQuotaUsageService } from '../../lib/quota-usage.mjs';
 import { createSelfUpdater } from '../../lib/self-updater.mjs';
-import { cleanBrainCache, exportConversationToFile, scanBrainCache } from '../../lib/workspace-tools.mjs';
-import { listAllConversations, mergeConversationSummaries } from '../../lib/conversation-catalog.mjs';
-import {
-  applyTranslatedTitles,
-  collectPendingEnglishTitles,
-  readTranslatedTitlesMap,
-  translateTitlesBatch,
-} from '../../lib/title-translator.mjs';
+import { createLoopbackBridgeServer } from './bridge-server.mjs';
+import { createSidecarController } from './controller.mjs';
+import { startParentLsWatchdog } from './ls-watchdog.mjs';
+import { createTitleCoordinator } from './title-coordinator.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = resolve(__dirname, '..', '..');
 const require = createRequire(import.meta.url);
-const { atomicWriteJsonSync } = require('../../lib/atomic-fs.cjs');
 const {
   getPluginVersion,
   getPluginDataDir: getDataDir,
   getLsConfigFromEnv,
-  CDP_BUNDLE_SETTING_KEYS,
 } = require('../../lib/runtime-config.cjs');
 const { syncAllStaticRules } = require('../../lib/rule-templates.cjs');
-const RUNNING_STATUS_RE = /RUNNING|BUSY|IN_PROGRESS/i;
-const DESKTOP_STATUS_TTL_MS = 30_000;
-const SHORTCUTS_STATUS_TTL_MS = 30_000;
+
 const AUTO_TITLE_INIT_DELAY_MS = 10_000;
 const AUTO_TITLE_POLL_MS = 45_000;
-const AUTO_TITLE_RECENT_WINDOW_MS = 60 * 60 * 1000;
 const RELEASE_CHECK_INIT_DELAY_MS = 20_000;
 const RELEASE_CHECK_POLL_MS = 6 * 60 * 60 * 1000;
-const LS_WATCHDOG_MS = 30_000;
-const LS_WATCHDOG_MAX_FAILS = 2;
 
-const trajectoryMetaCache = {
-  titles: new Map(),
-  running: new Set(),
-  summaries: null,
-  pendingEnglishCount: 0,
-  fetchedAt: 0,
-  fullAttemptedAt: 0,
-  fullFetched: false,
-  ok: false,
-  pending: null,
-};
-
-let autoTitleInitTimer = null;
-let autoTitleTimer = null;
-let releaseCheckInitTimer = null;
-let releaseCheckTimer = null;
-let lsWatchdogTimer = null;
-let lsConnectFailStreak = 0;
-let autoTitleRunning = false;
-let historyTitleTranslating = false;
-let titleMutationQueue = Promise.resolve();
-let shutdownCompleted = false;
-
-let desktopInstaller = null;
-try {
-  desktopInstaller = require('../../desktop/install-desktop.cjs');
-} catch {
-  desktopInstaller = null;
+function optionalRequire(spec) {
+  try {
+    return require(spec);
+  } catch {
+    return null;
+  }
 }
 
-let cnCore = null;
-try {
-  cnCore = require('../../lib/cn-core.cjs');
-} catch {
-  cnCore = null;
-}
-
-let cdpLauncher = null;
-try {
-  cdpLauncher = require('../../lib/cdp-launcher.cjs');
-} catch {
-  cdpLauncher = null;
-}
-
-const llmTranslation = require('../../lib/llm-translation.cjs');
-
-let ctxMonitorMod = null;
-try {
-  ctxMonitorMod = require('../../vendor/antigravity-desktop-cn/context_monitor.js');
-} catch {
-  ctxMonitorMod = null;
-}
-
-let desktopStatusCache = { at: 0, value: null };
-let cnStatusCache = { at: 0, value: null };
-let shortcutsStatusCache = { at: 0, value: null };
+const desktopInstaller = optionalRequire('../../desktop/install-desktop.cjs');
+const cnCore = optionalRequire('../../lib/cn-core.cjs');
+const cdpLauncher = optionalRequire('../../lib/cdp-launcher.cjs');
+const ctxMonitorMod = optionalRequire('../../vendor/antigravity-desktop-cn/context_monitor.js');
 
 function resolveSidecarLsEndpoint() {
   const { addr: rawAddr, csrf } = getLsConfigFromEnv();
@@ -128,479 +73,6 @@ const quotaUsageService = createQuotaUsageService({
   getDataDirFn: () => getDataDir(),
 });
 
-function getCachedShortcutsStatus({ force = false } = {}) {
-  if (!cdpLauncher || typeof cdpLauncher.inspectShortcuts !== 'function') {
-    return { supported: false, anyConfigured: false, shortcuts: [], error: '快捷方式管理模块未就绪' };
-  }
-  const now = Date.now();
-  if (!force && shortcutsStatusCache.value && now - shortcutsStatusCache.at < SHORTCUTS_STATUS_TTL_MS) {
-    return shortcutsStatusCache.value;
-  }
-  try {
-    const val = cdpLauncher.inspectShortcuts();
-    shortcutsStatusCache = { at: now, value: val };
-    return val;
-  } catch (err) {
-    return { supported: false, anyConfigured: false, shortcuts: [], error: err?.message || '快捷方式检测失败' };
-  }
-}
-
-function bridgeFilePath() {
-  return join(getDataDir(), 'runtime-bridge.json');
-}
-
-function writeBridgeInfo(info) {
-  atomicWriteJsonSync(
-    bridgeFilePath(),
-    {
-      pid: process.pid,
-      port: Number(info.port),
-      secret: String(info.secret),
-      updatedAt: new Date().toISOString(),
-    },
-    { privateMode: true }
-  );
-}
-
-function readBridgeInfo() {
-  try {
-    const file = bridgeFilePath();
-    if (!existsSync(file)) return null;
-    const data = JSON.parse(readFileSync(file, 'utf-8'));
-    if (!data || !Number.isInteger(data.port) || data.port <= 0 || typeof data.secret !== 'string' || !data.secret) {
-      return null;
-    }
-    return data;
-  } catch {
-    return null;
-  }
-}
-
-function removeBridgeInfo(expectedPid = process.pid) {
-  try {
-    const cur = readBridgeInfo();
-    if (cur && cur.pid === expectedPid && existsSync(bridgeFilePath())) {
-      unlinkSync(bridgeFilePath());
-    }
-  } catch {
-    // Ignore cleanup errors.
-  }
-}
-
-function getCachedDesktopStatus({ force = false } = {}) {
-  if (!desktopInstaller) {
-    return { supported: false, detectError: '桌面挂载模块未就绪', installed: false };
-  }
-  const now = Date.now();
-  if (!force && desktopStatusCache.value && now - desktopStatusCache.at < DESKTOP_STATUS_TTL_MS) {
-    return desktopStatusCache.value;
-  }
-  try {
-    const val = desktopInstaller.inspectDesktopStatus({ skipLog: true });
-    desktopStatusCache = { at: now, value: val };
-    return val;
-  } catch (err) {
-    return { supported: false, detectError: err?.message || '检测失败', installed: false };
-  }
-}
-
-async function listCnTranslationModels() {
-  const { addr, csrf } = getLsConfigFromEnv();
-  if (!addr) {
-    return {
-      models: llmTranslation.BUILTIN_FAST_TRANSLATE_MODELS.map((b) => ({
-        id: b.model,
-        label: b.label,
-        group: 'fast',
-      })),
-    };
-  }
-  return await llmTranslation.listAvailableTranslationModels({
-    endpointKey: `${addr}:${csrf}`,
-    lsRpcFn: (method, body) =>
-      callLocalLsRpc(addr, csrf, method, body, {
-        timeoutMs: 2500,
-        connectHeader: true,
-      }),
-  });
-}
-
-function getCachedCnStatus({ force = false } = {}) {
-  if (!cnCore) {
-    return { detectError: '中文增强模块未就绪', updateCovered: false };
-  }
-  const now = Date.now();
-  if (!force && cnStatusCache.value && now - cnStatusCache.at < DESKTOP_STATUS_TTL_MS) {
-    return cnStatusCache.value;
-  }
-  try {
-    const val = cnCore.inspectEnvironment({ syncInitialState: true, skipLog: true });
-    cnStatusCache = { at: now, value: val };
-    return val;
-  } catch (err) {
-    return { detectError: err?.message || '检测失败', updateCovered: false };
-  }
-}
-
-function syncTrajectoryMetaFromSummaries(summaries, { preservePendingCount = false, markFullFetched = false } = {}) {
-  if (!summaries || typeof summaries !== 'object') return;
-  const nextTitles = new Map(trajectoryMetaCache.titles);
-  const nextRunning = new Set();
-  for (const [id, item] of Object.entries(summaries)) {
-    const key = String(id).toLowerCase();
-    const title = String(item?.annotations?.title || item?.summary || '').trim();
-    if (title) nextTitles.set(key, title);
-    if (RUNNING_STATUS_RE.test(String(item?.status || ''))) {
-      nextRunning.add(key);
-    }
-  }
-  trajectoryMetaCache.titles = nextTitles;
-  trajectoryMetaCache.running = nextRunning;
-  const shouldPreserve = preservePendingCount && trajectoryMetaCache.fullFetched;
-  if (shouldPreserve) {
-    trajectoryMetaCache.summaries = {
-      ...(trajectoryMetaCache.summaries || {}),
-      ...summaries,
-    };
-  } else {
-    trajectoryMetaCache.summaries = summaries;
-    trajectoryMetaCache.pendingEnglishCount = collectPendingEnglishTitles(summaries, {
-      mode: 'history',
-      limit: 0,
-    }).length;
-  }
-  if (markFullFetched) {
-    trajectoryMetaCache.fullFetched = true;
-  }
-  trajectoryMetaCache.ok = true;
-  trajectoryMetaCache.fetchedAt = Date.now();
-}
-
-function syncTranslatedRecordsIntoCache(records) {
-  if (!Array.isArray(records) || !records.length) return;
-  const nextTitles = new Map(trajectoryMetaCache.titles);
-  const nextSummaries =
-    trajectoryMetaCache.summaries && typeof trajectoryMetaCache.summaries === 'object'
-      ? { ...trajectoryMetaCache.summaries }
-      : null;
-  for (const rec of records) {
-    const convId = String(rec?.convId || '').trim();
-    const title = String(rec?.title || '').trim();
-    if (!convId || !title) continue;
-    const key = convId.toLowerCase();
-    nextTitles.set(key, title);
-    if (nextSummaries) {
-      const matchedKey = Object.prototype.hasOwnProperty.call(nextSummaries, convId)
-        ? convId
-        : Object.keys(nextSummaries).find((k) => k.toLowerCase() === key);
-      if (matchedKey && nextSummaries[matchedKey]) {
-        nextSummaries[matchedKey] = {
-          ...nextSummaries[matchedKey],
-          annotations: {
-            ...(nextSummaries[matchedKey].annotations || {}),
-            title,
-          },
-        };
-      }
-    }
-  }
-  trajectoryMetaCache.titles = nextTitles;
-  if (nextSummaries) {
-    trajectoryMetaCache.summaries = nextSummaries;
-    trajectoryMetaCache.pendingEnglishCount = collectPendingEnglishTitles(nextSummaries, {
-      mode: 'history',
-      limit: 0,
-    }).length;
-  }
-}
-
-function enqueueTitleTask(fn) {
-  const run = titleMutationQueue.then(fn, fn);
-  titleMutationQueue = run.catch(() => {});
-  return run;
-}
-
-async function fetchFreshSummaries(addr, csrf, timeoutMs = 3000, { includeConversationList = true } = {}) {
-  const invokeRpc = (method, bodyObj, rpcOpts) => callLocalLsRpc(addr, csrf, method, bodyObj, rpcOpts);
-  let convList = null;
-  let trajMap = null;
-
-  if (!includeConversationList) {
-    const trajRes = await invokeRpc('GetAllCascadeTrajectories', { excludeSubtrajectories: true }, { timeoutMs });
-    trajMap =
-      trajRes?.trajectorySummaries && typeof trajRes.trajectorySummaries === 'object'
-        ? trajRes.trajectorySummaries
-        : null;
-  } else {
-    const [convRes, trajRes] = await Promise.allSettled([
-      listAllConversations(invokeRpc, { pageSize: 100, maxPages: 5, includeArchived: false, timeoutMs }),
-      invokeRpc('GetAllCascadeTrajectories', { excludeSubtrajectories: true }, { timeoutMs }),
-    ]);
-
-    if (convRes.status === 'rejected' && trajRes.status === 'rejected') {
-      throw convRes.reason || trajRes.reason;
-    }
-
-    convList = convRes.status === 'fulfilled' && Array.isArray(convRes.value) ? convRes.value : null;
-    trajMap =
-      trajRes.status === 'fulfilled' &&
-      trajRes.value?.trajectorySummaries &&
-      typeof trajRes.value.trajectorySummaries === 'object'
-        ? trajRes.value.trajectorySummaries
-        : null;
-  }
-
-  if (!convList && !trajMap) {
-    return null;
-  }
-
-  const summaries = mergeConversationSummaries(convList, trajMap);
-  syncTrajectoryMetaFromSummaries(summaries, {
-    preservePendingCount: !includeConversationList,
-    markFullFetched: Boolean(includeConversationList),
-  });
-  return summaries;
-}
-
-async function autoTranslateRecentTitles() {
-  if (shutdownCompleted || autoTitleRunning || historyTitleTranslating) return;
-  const { addr, csrf } = getLsConfigFromEnv();
-  if (!addr) return;
-
-  const cnState = getCachedCnStatus()?.state || cnCore?.readState?.() || null;
-  if (!cnState || cnState.autoChineseTitle === false) return;
-
-  autoTitleRunning = true;
-  try {
-    await enqueueTitleTask(async () => {
-      if (shutdownCompleted || historyTitleTranslating) return;
-      const summaries = await fetchFreshSummaries(addr, csrf, 2500, { includeConversationList: false }).catch(
-        () => null
-      );
-      if (!summaries) return;
-
-      const processedMap = readTranslatedTitlesMap();
-      const activeIds = new Set(trajectoryMetaCache.running);
-      const pending = collectPendingEnglishTitles(summaries, {
-        mode: 'auto',
-        processedMap,
-        activeIds,
-        recentWindowMs: AUTO_TITLE_RECENT_WINDOW_MS,
-        limit: 10,
-      });
-      if (!pending.length) return;
-
-      const invokeRpc = (method, bodyObj, rpcOpts) => callLocalLsRpc(addr, csrf, method, bodyObj, rpcOpts);
-      const translated = await translateTitlesBatch(
-        pending.map((it) => ({ title: it.effectiveTitle })),
-        { state: cnState, invokeRpc }
-      );
-      const source = cnState.thoughtTranslateEngine === 'google' ? 'google' : 'llm';
-      const pairs = pending
-        .map((it, idx) => ({
-          convId: it.convId,
-          title: translated[idx],
-          originalTitle: it.effectiveTitle,
-          source,
-        }))
-        .filter((p) => Boolean(p.title));
-      if (!pairs.length) return;
-
-      const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
-      if (applyRes.records.length) {
-        syncTranslatedRecordsIntoCache(applyRes.records);
-      }
-    });
-  } catch {
-    // 后台自动译名静默兜底，绝不影响 Sidecar 主循环
-  } finally {
-    autoTitleRunning = false;
-  }
-}
-
-async function translateHistoryEnglishTitles() {
-  if (historyTitleTranslating) {
-    return {
-      ok: true,
-      busy: true,
-      total: 0,
-      translated: 0,
-      skipped: 0,
-      failed: 0,
-      remaining: trajectoryMetaCache.pendingEnglishCount,
-      message: '历史标题翻译正在进行中',
-    };
-  }
-  const { addr, csrf } = getLsConfigFromEnv();
-  if (!addr) {
-    throw actionError(400, '尚未连接到 Antigravity 语言服务，请稍后重试', 'ls_unavailable');
-  }
-
-  historyTitleTranslating = true;
-  try {
-    return await enqueueTitleTask(async () => {
-      const cnState = getCachedCnStatus({ force: true })?.state || cnCore?.readState?.() || {};
-      let summaries = null;
-      try {
-        summaries = await fetchFreshSummaries(addr, csrf, 4000);
-      } catch (err) {
-        throw actionError(502, err?.message || '无法读取 Antigravity 会话列表', 'ls_fetch_failed');
-      }
-      if (!summaries) {
-        throw actionError(502, '未能获取有效的会话列表数据', 'ls_empty_summaries');
-      }
-
-      const pending = collectPendingEnglishTitles(summaries, { mode: 'history', limit: 200 });
-      if (!pending.length) {
-        trajectoryMetaCache.pendingEnglishCount = 0;
-        return {
-          ok: true,
-          total: 0,
-          translated: 0,
-          skipped: 0,
-          failed: 0,
-          remaining: 0,
-          message: '当前侧边栏历史标题均已为中文，无需翻译',
-        };
-      }
-
-      const invokeRpc = (method, bodyObj, rpcOpts) => callLocalLsRpc(addr, csrf, method, bodyObj, rpcOpts);
-      let translated = [];
-      try {
-        translated = await translateTitlesBatch(
-          pending.map((it) => ({ title: it.effectiveTitle })),
-          { state: cnState, invokeRpc }
-        );
-      } catch (err) {
-        throw actionError(502, err?.message || '历史标题批量翻译失败', 'title_translate_failed');
-      }
-
-      const source = cnState.thoughtTranslateEngine === 'google' ? 'google' : 'llm';
-      const pairs = [];
-      let untranslated = 0;
-      for (let i = 0; i < pending.length; i++) {
-        if (translated[i]) {
-          pairs.push({
-            convId: pending[i].convId,
-            title: translated[i],
-            originalTitle: pending[i].effectiveTitle,
-            source,
-          });
-        } else {
-          untranslated++;
-        }
-      }
-
-      const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
-      if (applyRes.records.length) {
-        syncTranslatedRecordsIntoCache(applyRes.records);
-      }
-      await fetchFreshSummaries(addr, csrf, 2500).catch(() => null);
-
-      return {
-        ok: true,
-        total: pending.length,
-        translated: applyRes.applied,
-        skipped: untranslated,
-        failed: applyRes.failed,
-        remaining: trajectoryMetaCache.pendingEnglishCount,
-        engine: source,
-      };
-    });
-  } finally {
-    historyTitleTranslating = false;
-  }
-}
-
-function refreshTrajectoryMeta() {
-  if (trajectoryMetaCache.pending) return trajectoryMetaCache.pending;
-  trajectoryMetaCache.fullAttemptedAt = Date.now();
-  const { addr, csrf } = getLsConfigFromEnv();
-  if (!addr) return Promise.resolve();
-  const pending = (async () => {
-    try {
-      await fetchFreshSummaries(addr, csrf, 2500, { includeConversationList: true });
-    } catch {
-      // Ignore transient LS RPC error and keep previous cache.
-    } finally {
-      trajectoryMetaCache.pending = null;
-    }
-  })();
-  trajectoryMetaCache.pending = pending;
-  return pending;
-}
-
-function computeEtag(payload) {
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
-}
-
-function jsonError(status, message, code = 'bad_request') {
-  return new Response(JSON.stringify({ error: message, code }), {
-    status,
-    contentType: 'application/json; charset=utf-8',
-  });
-}
-
-function actionError(status, message, code = 'bad_request') {
-  return Object.assign(new Error(message), { httpStatus: status, code });
-}
-
-let cdpInjector = null;
-
-async function buildStateResponse(clientEtag = '', { force = false } = {}) {
-  if (!trajectoryMetaCache.fullFetched && trajectoryMetaCache.fullAttemptedAt === 0 && !trajectoryMetaCache.pending) {
-    void refreshTrajectoryMeta();
-  }
-  const cnToolkit = getCachedCnStatus({ force });
-  // 直接从 cnToolkit 推导 desktop 摘要，避免每次 /api/state 轮询重复解压读取 app.asar
-  const desktopSummary = {
-    platform: cnToolkit?.platform || process.platform,
-    supportedAutoRestart: cnToolkit?.supportedAutoRestart ?? process.platform === 'win32',
-    hasSystemNode: Boolean(cnToolkit?.hasSystemNode),
-    nodeExecutable: cnToolkit?.nodeExecutable || '',
-    installDir: cnToolkit?.installDir || '',
-    resourcesDir: cnToolkit?.resourcesDir || '',
-    asarPath: cnToolkit?.asarPath || '',
-    writable: Boolean(cnToolkit?.writable),
-    detectError: cnToolkit?.detectError || '',
-    clientVersion: cnToolkit?.clientVersion || '',
-    installed: Boolean(!cnToolkit?.detectError && cnToolkit?.hasKupadeskDesktop),
-    hasCnToolkit: Boolean(cnToolkit?.hasCn),
-    hasContextMonitor: Boolean(cnToolkit?.hasContextMonitor),
-    hasFileReveal: Boolean(cnToolkit?.hasFileReveal),
-  };
-  const core = {
-    pluginVersion: getPluginVersion(PLUGIN_ROOT),
-    runtimeMode: 'cdp',
-    cdp: cdpInjector
-      ? cdpInjector.getStatus()
-      : {
-          mode: 'cdp',
-          connected: false,
-          connecting: false,
-          port: 0,
-          attachedCount: 0,
-          attachedTargets: [],
-          injectedFeatures: {},
-          lastError: '',
-        },
-    shortcuts: getCachedShortcutsStatus({ force }),
-    desktop: desktopSummary,
-    cnToolkit,
-    cnTitleStats: {
-      pendingEnglishCount: trajectoryMetaCache.pendingEnglishCount,
-      translating: historyTitleTranslating,
-      metaReady: trajectoryMetaCache.ok,
-    },
-    release: selfUpdater.getSnapshot(),
-  };
-  const etag = computeEtag(core);
-  if (clientEtag && clientEtag === etag) {
-    return { unchanged: true, etag };
-  }
-  return { ...core, etag };
-}
-
 function syncStaticRuleFilesFromState() {
   if (!cnCore) return;
   syncAllStaticRules(cnCore.readState());
@@ -612,340 +84,40 @@ const selfUpdater = createSelfUpdater({
   syncRulesFn: syncStaticRuleFilesFromState,
 });
 
-// 启动时同步静态中文规范、简洁排版规范、PowerShell 避坑规范与 MCP 提速路由规范文件
 try {
   syncStaticRuleFilesFromState();
 } catch {
   // Ignore startup rule sync error.
 }
 
-async function handlePanelAction(action, data = {}) {
-  switch (action) {
-    case 'state': {
-      const etag = typeof data?.etag === 'string' ? data.etag : '';
-      const force = data?.force === true || data?.force === '1' || data?.force === 'true';
-      return await buildStateResponse(etag, { force });
-    }
-    case 'panel.assets': {
-      return llmTranslation.readPanelAssets(PLUGIN_ROOT);
-    }
-    case 'ctx.metrics': {
-      if (!contextMonitorService) {
-        return {
-          status: 'offline',
-          running: false,
-          conversationId: null,
-          context: null,
-          cache: null,
-          speed: null,
-          breakdown: null,
-        };
-      }
-      return await contextMonitorService.getMetrics(data?.conversationId, Boolean(data?.force));
-    }
-    case 'thought.translate': {
-      return await llmTranslation.translateBatchToZhCN(data?.texts);
-    }
-    case 'thought.translateModel': {
-      const { addr, csrf } = getLsConfigFromEnv();
-      if (!addr) {
-        throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
-      }
-      return await llmTranslation.translateBatchViaModel(data?.texts, {
-        endpointKey: `${addr}:${csrf}`,
-        lsRpcFn: (method, body) =>
-          callLocalLsRpc(addr, csrf, method, body, {
-            timeoutMs: 25_000,
-            connectHeader: true,
-          }),
-        modelStrategy: data?.modelStrategy || 'fast',
-        modelId: data?.modelId || 'auto',
-        currentModel: data?.currentModel || '',
-      });
-    }
-    case 'thought.listModels': {
-      return await listCnTranslationModels();
-    }
-    case 'prompt.predict': {
-      const isPromptPredictEnabled = () => {
-        const cur = cnCore?.readState?.();
-        return cur ? cur.enablePromptPredict !== false : false;
-      };
-      if (!isPromptPredictEnabled()) {
-        return { suggestion: '', disabled: true };
-      }
-      const { addr, csrf } = getLsConfigFromEnv();
-      if (!addr) {
-        throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
-      }
-      let accountConfigs = [];
-      try {
-        const listed = await listCnTranslationModels();
-        if (Array.isArray(listed?.models)) {
-          accountConfigs = listed.models.map((m) => ({
-            model: m.id,
-            label: m.label,
-          }));
-        }
-      } catch {
-        // 忽略模型目录拉取失败，继续走内置极速模型链
-      }
-      if (!isPromptPredictEnabled()) {
-        return { suggestion: '', disabled: true };
-      }
-      return await predictNextPrompt(data || {}, {
-        isEnabledFn: isPromptPredictEnabled,
-        accountConfigs,
-        lsRpcFn: (method, body, rpcOpts) =>
-          callLocalLsRpc(addr, csrf, method, body, {
-            timeoutMs: rpcOpts?.timeoutMs || 9000,
-            connectHeader: true,
-          }),
-      });
-    }
-    case 'file.reveal': {
-      if (!cdpLauncher || typeof cdpLauncher.revealFileInExplorer !== 'function') {
-        throw actionError(500, '文件定位模块未就绪', 'file_reveal_unavailable');
-      }
-      return cdpLauncher.revealFileInExplorer(data?.fileUri);
-    }
-    case 'cdp.status': {
-      return {
-        cdp: cdpInjector ? cdpInjector.getStatus() : { mode: 'cdp', connected: false, attachedCount: 0 },
-        shortcuts: getCachedShortcutsStatus({ force: true }),
-      };
-    }
-    case 'cdp.configureShortcuts': {
-      if (!cdpLauncher || typeof cdpLauncher.configureShortcuts !== 'function') {
-        throw actionError(500, '快捷方式配置模块未就绪', 'cdp_launcher_unavailable');
-      }
-      const shortcutResult = cdpLauncher.configureShortcuts({
-        installDir: data?.installDir,
-        createDedicated: data?.createDedicated !== false,
-      });
-      shortcutsStatusCache = { at: 0, value: null };
-      return { ...(await buildStateResponse('', { force: true })), shortcutResult };
-    }
-    case 'cdp.restoreShortcuts': {
-      if (!cdpLauncher || typeof cdpLauncher.restoreShortcuts !== 'function') {
-        throw actionError(500, '快捷方式还原模块未就绪', 'cdp_launcher_unavailable');
-      }
-      const shortcutResult = cdpLauncher.restoreShortcuts({
-        installDir: data?.installDir,
-      });
-      shortcutsStatusCache = { at: 0, value: null };
-      return { ...(await buildStateResponse('', { force: true })), shortcutResult };
-    }
-    case 'cdp.restart': {
-      if (!cdpLauncher || typeof cdpLauncher.restartInCdpMode !== 'function') {
-        throw actionError(500, 'CDP 重启模块未就绪', 'cdp_launcher_unavailable');
-      }
-      const autoConfigure = data?.configureShortcuts !== false && process.platform !== 'darwin';
-      const restartResult = cdpLauncher.restartInCdpMode({
-        installDir: data?.installDir,
-        configureShortcuts: autoConfigure,
-        delayMs: data?.delayMs,
-        dryRun: Boolean(data?.dryRun),
-      });
-      shortcutsStatusCache = { at: 0, value: null };
-      return restartResult;
-    }
-    case 'cdp.reinject': {
-      if (!cdpInjector) {
-        throw actionError(500, 'CDP 动态注入引擎未就绪', 'cdp_unavailable');
-      }
-      const reinjectResult = await cdpInjector.reinjectAll({
-        reloadPages: Boolean(data?.reloadPages),
-      });
-      return { ...(await buildStateResponse('', { force: true })), reinjectResult };
-    }
-    case 'desktop.status': {
-      return getCachedDesktopStatus({ force: true });
-    }
-    case 'desktop.install':
-    case 'desktop.uninstall': {
-      if (!desktopInstaller) {
-        throw actionError(500, '桌面挂载模块未就绪', 'desktop_unavailable');
-      }
-      const op = action === 'desktop.install' ? 'install' : 'uninstall';
-      try {
-        const res = desktopInstaller.dispatchDesktopAction(op, data || {});
-        desktopStatusCache = { at: 0, value: null };
-        cnStatusCache = { at: 0, value: null };
-        return res;
-      } catch (err) {
-        throw actionError(400, err?.message || '调度桌面操作失败', 'desktop_action_failed');
-      }
-    }
-    case 'cn.status': {
-      return getCachedCnStatus({ force: true });
-    }
-    case 'cn.models': {
-      return listCnTranslationModels();
-    }
-    case 'cn.settings': {
-      if (!cnCore) {
-        throw actionError(500, '中文增强模块未就绪', 'cn_unavailable');
-      }
-      try {
-        const prevState = cnCore.readState();
-        const cnStatus = cnCore.updateSettings(data || {});
-        cnStatusCache = { at: Date.now(), value: cnStatus };
+let shutdownCompleted = false;
+let cdpInjector = null;
+let controller = null;
 
-        if (cnStatus?.state?.enablePromptPredict === false) {
-          invalidatePromptPredictions();
-        }
+const titleCoordinator = createTitleCoordinator({
+  getLsConfigFn: () => getLsConfigFromEnv(),
+  getCnStateFn: ({ force = false } = {}) =>
+    controller?.getCachedCnStatus({ force })?.state || cnCore?.readState?.() || null,
+  isShutdownFn: () => shutdownCompleted,
+});
 
-        const bundleKeyChanged = CDP_BUNDLE_SETTING_KEYS.some(
-          (k) => Object.prototype.hasOwnProperty.call(data || {}, k) && cnStatus?.state?.[k] !== prevState?.[k]
-        );
-        let needsReload = false;
-        let syncWarning = '';
-        if (bundleKeyChanged && cdpInjector) {
-          // 仅关闭界面汉化或变更品牌标题需要刷新页面还原原文；其余模块支持无刷新即时热切换
-          const cnTurnedOff = prevState?.enableCn !== false && cnStatus?.state?.enableCn === false;
-          const brandChanged = prevState?.brandTitle !== cnStatus?.state?.brandTitle;
-          needsReload = Boolean((cnTurnedOff || brandChanged) && !data?.reloadPages && cdpInjector.getStatus().connected);
-          if (cdpInjector.getStatus().connected) {
-            const syncRes = await cdpInjector.reinjectAll({ reloadPages: Boolean(data?.reloadPages) }).catch((e) => ({
-              ok: false,
-              message: e?.message || '同步窗口状态失败',
-            }));
-            if (syncRes && syncRes.ok === false) {
-              syncWarning = syncRes.message || '设置已保存，但部分窗口未能即时同步，可点击「重新同步模块」重试';
-            }
-          } else {
-            cdpInjector.invalidateBundleCache();
-          }
-        }
-        return { ...(await buildStateResponse('')), cnStatus, needsReload, ...(syncWarning ? { syncWarning } : {}) };
-      } catch (err) {
-        throw actionError(400, err?.message || '更新中文增强设置失败', 'cn_settings_failed');
-      }
-    }
-    case 'cn.action': {
-      if (!cnCore) {
-        throw actionError(500, '中文增强模块未就绪', 'cn_unavailable');
-      }
-      try {
-        const res = cnCore.dispatchAction(data || {});
-        cnStatusCache = { at: 0, value: null };
-        desktopStatusCache = { at: 0, value: null };
-        return res;
-      } catch (err) {
-        throw actionError(400, err?.message || '调度中文增强操作失败', 'cn_action_failed');
-      }
-    }
-    case 'cn.scanHistoryTitles': {
-      await refreshTrajectoryMeta();
-      return {
-        ...(await buildStateResponse('', { force: true })),
-        scanResult: {
-          ok: true,
-          pendingEnglishCount: trajectoryMetaCache.pendingEnglishCount,
-          metaReady: trajectoryMetaCache.ok,
-        },
-      };
-    }
-    case 'cn.translateHistoryTitles': {
-      const historyTitleResult = await translateHistoryEnglishTitles();
-      return { ...(await buildStateResponse('')), historyTitleResult };
-    }
-    case 'quota.status': {
-      return await quotaUsageService.getQuotaStatus({
-        force: data?.force === true || data?.force === '1' || data?.force === 'true',
-      });
-    }
-    case 'usage.stats': {
-      return await quotaUsageService.getUsageStats({
-        force: data?.force === true || data?.force === '1' || data?.force === 'true',
-      });
-    }
-    case 'brain.scan': {
-      const minAgeHours = Number.isFinite(Number(data?.minAgeHours)) ? Number(data.minAgeHours) : 24;
-      return scanBrainCache({
-        activeConvIds: trajectoryMetaCache.running,
-        minAgeHours,
-      });
-    }
-    case 'brain.clean': {
-      // 执行清理前实时刷新一次运行中会话，防止刚刚启动的活跃会话被旧缓存漏保护
-      const { addr, csrf } = getLsConfigFromEnv();
-      if (addr) {
-        await fetchFreshSummaries(addr, csrf, 2000, { includeConversationList: false }).catch(() => null);
-      }
-      const minAgeHours = Number.isFinite(Number(data?.minAgeHours)) ? Number(data.minAgeHours) : 24;
-      const categories = Array.isArray(data?.categories) ? data.categories : undefined;
-      try {
-        return cleanBrainCache({
-          activeConvIds: trajectoryMetaCache.running,
-          minAgeHours,
-          categories,
-          scanToken: typeof data?.scanToken === 'string' ? data.scanToken : '',
-          requireScanToken: !data?.dryRun,
-          dryRun: Boolean(data?.dryRun),
-        });
-      } catch (err) {
-        throw actionError(400, err?.message || '清理脑区缓存失败', 'brain_clean_failed');
-      }
-    }
-    case 'export.markdown': {
-      try {
-        return await exportConversationToFile({
-          conversationId: typeof data?.conversationId === 'string' ? data.conversationId : '',
-          title: typeof data?.title === 'string' ? data.title : '',
-          includeThinking: Boolean(data?.includeThinking),
-          trajectorySummaries: trajectoryMetaCache.summaries,
-        });
-      } catch (err) {
-        throw actionError(400, err?.message || '导出 Markdown 失败', 'conversation_export_failed');
-      }
-    }
-    case 'release.check': {
-      const release = await selfUpdater.checkForUpdate({
-        force: data?.force === true || data?.force === '1' || data?.force === 'true',
-      });
-      return { ...(await buildStateResponse('')), release };
-    }
-    case 'release.apply': {
-      try {
-        const applyResult = await selfUpdater.applyUpdate();
-        if (cdpInjector && typeof cdpInjector.invalidateBundleCache === 'function') {
-          cdpInjector.invalidateBundleCache();
-        }
-        cnStatusCache = { at: 0, value: null };
-        desktopStatusCache = { at: 0, value: null };
-        return { ...(await buildStateResponse('', { force: true })), applyResult };
-      } catch (err) {
-        throw actionError(400, err?.message || '自动升级失败', 'release_apply_failed');
-      }
-    }
-    default:
-      throw actionError(400, `未知操作: ${action}`, 'unknown_action');
-  }
-}
-
-let shortcutAutoHealAttempted = false;
-function autoHealShortcutsOnCdpConnect() {
-  if (shortcutAutoHealAttempted || !cdpLauncher || process.platform === 'darwin') return;
-  shortcutAutoHealAttempted = true;
-  try {
-    const st = getCachedShortcutsStatus({ force: true });
-    if (st && st.supported && st.exeExists && (!st.officialConfigured || !st.dedicatedConfigured)) {
-      // 官方更新可能重置桌面快捷方式：既然当前已在增强模式运行，静默自愈快捷方式
-      cdpLauncher.configureShortcuts({ createDedicated: true });
-      shortcutsStatusCache = { at: 0, value: null };
-    }
-  } catch {
-    // 静默兜底，绝不干扰主循环
-  }
-}
+controller = createSidecarController({
+  pluginRoot: PLUGIN_ROOT,
+  cnCore,
+  cdpLauncher,
+  desktopInstaller,
+  contextMonitorService,
+  quotaUsageService,
+  selfUpdater,
+  titleCoordinator,
+  getCdpInjector: () => cdpInjector,
+});
 
 cdpInjector = createCdpInjector({
   pluginRoot: PLUGIN_ROOT,
   getState: () => cnCore?.readState?.() || {},
   onConnected: () => {
-    setTimeout(autoHealShortcutsOnCdpConnect, 1500).unref?.();
+    setTimeout(() => controller.autoHealShortcutsOnCdpConnect(), 1500).unref?.();
   },
   onBridgeCall: async (action, payload, ctx) => {
     if (!ctx || ctx.trustedHub !== true) {
@@ -956,7 +128,7 @@ cdpInjector = createCdpInjector({
       };
     }
     try {
-      const data = await handlePanelAction(action, payload || {});
+      const data = await controller.handlePanelAction(action, payload || {});
       return { ok: true, data };
     } catch (err) {
       return {
@@ -968,237 +140,54 @@ cdpInjector = createCdpInjector({
   },
 });
 
-// ---------------------------------------------------------------------------
-// Loopback-only internal bridge server for desktop main host
-// ---------------------------------------------------------------------------
-const hookSecret = randomBytes(32).toString('hex');
-const hookSecretBuf = Buffer.from(hookSecret, 'utf8');
-function verifyHookSecret(headerVal) {
-  if (typeof headerVal !== 'string' || !headerVal) return false;
-  const candidateBuf = Buffer.from(headerVal, 'utf8');
-  if (candidateBuf.length !== hookSecretBuf.length) return false;
-  return timingSafeEqual(candidateBuf, hookSecretBuf);
-}
-
-const MAX_BRIDGE_BODY_BYTES = 512 * 1024;
-const bridgeServer = createServer(async (req, res) => {
-  if (req.method !== 'POST' || req.url !== '/bridge') {
-    res.writeHead(404);
-    res.end();
-    return;
-  }
-  if (!verifyHookSecret(req.headers['x-hook-secret'])) {
-    res.writeHead(401, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'unauthorized' }));
-    return;
-  }
-  const declaredLen = Number(req.headers['content-length']);
-  if (Number.isFinite(declaredLen) && declaredLen > MAX_BRIDGE_BODY_BYTES) {
-    req.pause();
-    res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
-    res.end(JSON.stringify({ error: 'payload_too_large' }), () => {
-      try { req.destroy(); } catch {}
-    });
-    return;
-  }
-  const chunks = [];
-  let totalBytes = 0;
-  let aborted = false;
-  req.on('data', (chunk) => {
-    if (aborted) return;
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    totalBytes += buf.length;
-    if (totalBytes > MAX_BRIDGE_BODY_BYTES) {
-      aborted = true;
-      req.pause();
-      res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
-      res.end(JSON.stringify({ error: 'payload_too_large' }), () => {
-        try { req.destroy(); } catch {}
-      });
-      return;
-    }
-    chunks.push(buf);
-  });
-  req.on('error', () => {
-    aborted = true;
-  });
-  req.on('close', () => {
-    if (!req.complete) aborted = true;
-  });
-  req.on('end', async () => {
-    if (aborted || res.writableEnded || res.headersSent) return;
-    try {
-      const body = totalBytes > 0 ? Buffer.concat(chunks, totalBytes).toString('utf8') : '';
-      const payload = body ? JSON.parse(body) : {};
-      const act = String(payload?.action || '').trim();
-      const out = await handlePanelAction(act, payload?.data || {});
-      if (res.writableEnded || res.headersSent) return;
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, data: out }));
-    } catch (err) {
-      if (res.writableEnded || res.headersSent) return;
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(
-        JSON.stringify({
-          ok: false,
-          error: err?.message || '操作失败',
-          code: err?.code || 'bridge_error',
-        })
-      );
-    }
-  });
+const bridgeServer = createLoopbackBridgeServer({
+  getDataDirFn: () => getDataDir(),
+  onAction: (action, data) => controller.handlePanelAction(action, data),
 });
+void bridgeServer.start().catch(() => {});
 
-bridgeServer.listen(0, '127.0.0.1', () => {
-  const addr = bridgeServer.address();
-  if (addr && typeof addr === 'object') {
-    writeBridgeInfo({ port: addr.port, secret: hookSecret });
-  }
-});
-
-function probeTcpEndpoint(host, port, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (ok) => {
-      if (settled) return;
-      settled = true;
-      resolve(ok);
-    };
-    let socket;
-    try {
-      socket = net.createConnection({ host, port });
-    } catch {
-      finish(false);
-      return;
-    }
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => {
-      try {
-        socket.destroy();
-      } catch {}
-      finish(true);
-    });
-    socket.once('timeout', () => {
-      try {
-        socket.destroy();
-      } catch {}
-      finish(false);
-    });
-    socket.once('error', () => {
-      try {
-        socket.destroy();
-      } catch {}
-      finish(false);
-    });
-  });
-}
-
-function startParentLsWatchdog() {
-  if (lsWatchdogTimer || shutdownCompleted) return;
-  const { addr: rawAddr } = getLsConfigFromEnv();
-  if (!rawAddr) return;
-
-  let endpoint = null;
-  try {
-    endpoint = parseLsEndpoint(rawAddr);
-  } catch {
-    return;
-  }
-
-  let checking = false;
-  lsWatchdogTimer = setInterval(async () => {
-    if (shutdownCompleted || checking) return;
-    checking = true;
-    try {
-      if (process.ppid && process.ppid > 1) {
-        try {
-          process.kill(process.ppid, 0);
-        } catch (err) {
-          if (err?.code === 'ESRCH') {
-            shutdown();
-            process.exit(0);
-          }
-        }
-      }
-
-      const reachable = await probeTcpEndpoint(endpoint.host, endpoint.port, 1500);
-      if (reachable) {
-        lsConnectFailStreak = 0;
-      } else {
-        lsConnectFailStreak++;
-        if (lsConnectFailStreak >= LS_WATCHDOG_MAX_FAILS) {
-          shutdown();
-          process.exit(0);
-        }
-      }
-    } finally {
-      checking = false;
-    }
-  }, LS_WATCHDOG_MS);
-  if (typeof lsWatchdogTimer.unref === 'function') {
-    lsWatchdogTimer.unref();
-  }
-}
+let autoTitleInitTimer = null;
+let autoTitleTimer = null;
+let releaseCheckInitTimer = null;
+let releaseCheckTimer = null;
+let stopWatchdog = null;
 
 function shutdown() {
   if (shutdownCompleted) return;
   shutdownCompleted = true;
-  if (autoTitleInitTimer) {
-    clearTimeout(autoTitleInitTimer);
-    autoTitleInitTimer = null;
-  }
-  if (autoTitleTimer) {
-    clearInterval(autoTitleTimer);
-    autoTitleTimer = null;
-  }
-  if (releaseCheckInitTimer) {
-    clearTimeout(releaseCheckInitTimer);
-    releaseCheckInitTimer = null;
-  }
-  if (releaseCheckTimer) {
-    clearInterval(releaseCheckTimer);
-    releaseCheckTimer = null;
-  }
-  if (lsWatchdogTimer) {
-    clearInterval(lsWatchdogTimer);
-    lsWatchdogTimer = null;
-  }
+  if (autoTitleInitTimer) { clearTimeout(autoTitleInitTimer); autoTitleInitTimer = null; }
+  if (autoTitleTimer) { clearInterval(autoTitleTimer); autoTitleTimer = null; }
+  if (releaseCheckInitTimer) { clearTimeout(releaseCheckInitTimer); releaseCheckInitTimer = null; }
+  if (releaseCheckTimer) { clearInterval(releaseCheckTimer); releaseCheckTimer = null; }
+  if (stopWatchdog) { stopWatchdog(); stopWatchdog = null; }
   if (cdpInjector) {
-    try {
-      cdpInjector.stop();
-    } catch {
-      // Ignore CDP shutdown errors.
-    }
+    try { cdpInjector.stop(); } catch {}
   }
-  removeBridgeInfo(process.pid);
-  try {
-    bridgeServer.close();
-  } catch {
-    // Ignore close errors.
-  }
+  bridgeServer.stop();
 }
 
 process.on('exit', () => shutdown());
-process.on('SIGINT', () => {
-  shutdown();
-  process.exit(0);
-});
-process.on('SIGTERM', () => {
-  shutdown();
-  process.exit(0);
-});
+process.on('SIGINT', () => { shutdown(); process.exit(0); });
+process.on('SIGTERM', () => { shutdown(); process.exit(0); });
 
 // ---------------------------------------------------------------------------
 // Sidecar Web UI & HTTP API
 // ---------------------------------------------------------------------------
 const app = new SidecarApp();
 
+function jsonError(status, message, code = 'bad_request') {
+  return new Response(JSON.stringify({ error: message, code }), {
+    status,
+    contentType: 'application/json; charset=utf-8',
+  });
+}
+
 function registerApiAction(pathName, actionName, method = 'POST') {
   app.api(
     pathName,
     async (data) => {
       try {
-        return await handlePanelAction(actionName, data);
+        return await controller.handlePanelAction(actionName, data);
       } catch (err) {
         return jsonError(err?.httpStatus || 400, err?.message || '操作失败', err?.code || 'bad_request');
       }
@@ -1243,27 +232,32 @@ app.api('/app.js', () => new Response(readFileSync(join(__dirname, 'app.js'), 'u
   headers: NO_CACHE_HEADERS,
 }), 'GET');
 
-registerApiAction('/api/state', 'state', 'GET');
-registerApiAction('/api/cdp/status', 'cdp.status', 'GET');
-registerApiAction('/api/cdp/configure-shortcuts', 'cdp.configureShortcuts', 'POST');
-registerApiAction('/api/cdp/restore-shortcuts', 'cdp.restoreShortcuts', 'POST');
-registerApiAction('/api/cdp/restart', 'cdp.restart', 'POST');
-registerApiAction('/api/cdp/reinject', 'cdp.reinject', 'POST');
-registerApiAction('/api/desktop/status', 'desktop.status', 'GET');
-registerApiAction('/api/cn/status', 'cn.status', 'GET');
-registerApiAction('/api/cn/models', 'cn.models', 'GET');
-registerApiAction('/api/cn/settings', 'cn.settings', 'POST');
-registerApiAction('/api/cn/action', 'cn.action', 'POST');
-registerApiAction('/api/cn/scan-history-titles', 'cn.scanHistoryTitles', 'POST');
-registerApiAction('/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST');
-registerApiAction('/api/quota/status', 'quota.status', 'GET');
-registerApiAction('/api/usage/stats', 'usage.stats', 'GET');
-registerApiAction('/api/brain/scan', 'brain.scan', 'GET');
-registerApiAction('/api/brain/clean', 'brain.clean', 'POST');
-registerApiAction('/api/export/markdown', 'export.markdown', 'POST');
-registerApiAction('/api/file/reveal', 'file.reveal', 'POST');
-registerApiAction('/api/release/check', 'release.check', 'POST');
-registerApiAction('/api/release/apply', 'release.apply', 'POST');
+const API_ROUTES = [
+  ['/api/state', 'state', 'GET'],
+  ['/api/cdp/status', 'cdp.status', 'GET'],
+  ['/api/cdp/configure-shortcuts', 'cdp.configureShortcuts', 'POST'],
+  ['/api/cdp/restore-shortcuts', 'cdp.restoreShortcuts', 'POST'],
+  ['/api/cdp/restart', 'cdp.restart', 'POST'],
+  ['/api/cdp/reinject', 'cdp.reinject', 'POST'],
+  ['/api/desktop/status', 'desktop.status', 'GET'],
+  ['/api/cn/status', 'cn.status', 'GET'],
+  ['/api/cn/models', 'cn.models', 'GET'],
+  ['/api/cn/settings', 'cn.settings', 'POST'],
+  ['/api/cn/action', 'cn.action', 'POST'],
+  ['/api/cn/scan-history-titles', 'cn.scanHistoryTitles', 'POST'],
+  ['/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST'],
+  ['/api/quota/status', 'quota.status', 'GET'],
+  ['/api/usage/stats', 'usage.stats', 'GET'],
+  ['/api/brain/scan', 'brain.scan', 'GET'],
+  ['/api/brain/clean', 'brain.clean', 'POST'],
+  ['/api/export/markdown', 'export.markdown', 'POST'],
+  ['/api/file/reveal', 'file.reveal', 'POST'],
+  ['/api/release/check', 'release.check', 'POST'],
+  ['/api/release/apply', 'release.apply', 'POST'],
+];
+for (const [route, actionName, method] of API_ROUTES) {
+  registerApiAction(route, actionName, method);
+}
 
 app.api('/api/desktop/action', async (data) => {
   const op = String(data?.action || '').trim();
@@ -1272,7 +266,7 @@ app.api('/api/desktop/action', async (data) => {
     return jsonError(400, '不支持的桌面挂载操作', 'invalid_desktop_action');
   }
   try {
-    return await handlePanelAction(mapped, data);
+    return await controller.handlePanelAction(mapped, data);
   } catch (err) {
     return jsonError(err?.httpStatus || 400, err?.message || '操作失败', err?.code || 'bad_request');
   }
@@ -1284,24 +278,31 @@ if (cdpInjector) {
 
 autoTitleInitTimer = setTimeout(() => {
   autoTitleInitTimer = null;
-  void autoTranslateRecentTitles();
+  void titleCoordinator.autoTranslateRecentTitles();
 }, AUTO_TITLE_INIT_DELAY_MS);
-if (typeof autoTitleInitTimer.unref === 'function') autoTitleInitTimer.unref();
+autoTitleInitTimer.unref?.();
 autoTitleTimer = setInterval(() => {
-  void autoTranslateRecentTitles();
+  void titleCoordinator.autoTranslateRecentTitles();
 }, AUTO_TITLE_POLL_MS);
-if (typeof autoTitleTimer.unref === 'function') autoTitleTimer.unref();
+autoTitleTimer.unref?.();
 
 releaseCheckInitTimer = setTimeout(() => {
   releaseCheckInitTimer = null;
   void selfUpdater.checkForUpdate({ force: false });
 }, RELEASE_CHECK_INIT_DELAY_MS);
-if (typeof releaseCheckInitTimer.unref === 'function') releaseCheckInitTimer.unref();
+releaseCheckInitTimer.unref?.();
 releaseCheckTimer = setInterval(() => {
   void selfUpdater.checkForUpdate({ force: false });
 }, RELEASE_CHECK_POLL_MS);
-if (typeof releaseCheckTimer.unref === 'function') releaseCheckTimer.unref();
+releaseCheckTimer.unref?.();
 
-startParentLsWatchdog();
+stopWatchdog = startParentLsWatchdog({
+  getLsConfigFn: () => getLsConfigFromEnv(),
+  isShutdownFn: () => shutdownCompleted,
+  onOrphanExit: () => {
+    shutdown();
+    process.exit(0);
+  },
+});
 
 app.run();
