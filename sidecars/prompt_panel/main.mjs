@@ -18,11 +18,10 @@ import { invalidatePromptPredictions, predictNextPrompt } from '../../lib/prompt
 import { createQuotaUsageService } from '../../lib/quota-usage.mjs';
 import { createSelfUpdater } from '../../lib/self-updater.mjs';
 import { cleanBrainCache, exportConversationToFile, scanBrainCache } from '../../lib/workspace-tools.mjs';
+import { listAllConversations, mergeConversationSummaries } from '../../lib/conversation-catalog.mjs';
 import {
   applyTranslatedTitles,
   collectPendingEnglishTitles,
-  listAllConversations,
-  mergeConversationSummaries,
   readTranslatedTitlesMap,
   translateTitlesBatch,
 } from '../../lib/title-translator.mjs';
@@ -93,12 +92,7 @@ try {
   cdpLauncher = null;
 }
 
-let mainHost = null;
-try {
-  mainHost = require('../../desktop/main-host.cjs');
-} catch {
-  mainHost = null;
-}
+const llmTranslation = require('../../lib/llm-translation.cjs');
 
 let ctxMonitorMod = null;
 try {
@@ -210,70 +204,25 @@ function getCachedDesktopStatus({ force = false } = {}) {
   }
 }
 
-const THOUGHT_BUILTIN_MODELS = [
-  { id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', label: 'Gemini 2.5 Flash (极速)', group: 'fast' },
-  { id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE', label: 'Gemini 2.5 Flash Lite (超极速)', group: 'fast' },
-];
-const THOUGHT_MODELS_TTL_MS = 300_000;
-let lsModelsCache = { addr: '', fetchedAt: 0, accountModels: [], pending: null };
-
 async function listCnTranslationModels() {
   const { addr, csrf } = getLsConfigFromEnv();
-  let accountModels = lsModelsCache.accountModels;
-  const fresh =
-    lsModelsCache.addr === addr &&
-    lsModelsCache.fetchedAt > 0 &&
-    Date.now() - lsModelsCache.fetchedAt < THOUGHT_MODELS_TTL_MS;
-
-  if (addr && !fresh) {
-    if (!lsModelsCache.pending) {
-      lsModelsCache.pending = (async () => {
-        try {
-          const j = await callLocalLsRpc(addr, csrf, 'GetUserStatus', {}, {
-            timeoutMs: 2500,
-            connectHeader: true,
-          });
-          const cfgs =
-            j?.userStatus?.cascadeModelConfigData?.clientModelConfigs ||
-            j?.cascadeModelConfigData?.clientModelConfigs ||
-            [];
-          if (Array.isArray(cfgs)) {
-            const next = [];
-            const seen = new Set();
-            for (const c of cfgs) {
-              const id = String(c?.modelOrAlias?.model || '').trim();
-              const label = String(c?.label || c?.modelId || id).trim();
-              if (!id || seen.has(id)) continue;
-              if (/image|audio|tts|embed|video/i.test(id) || /orchestrator/i.test(label + id)) continue;
-              seen.add(id);
-              next.push({ id, label, group: 'account' });
-            }
-            lsModelsCache = { addr, fetchedAt: Date.now(), accountModels: next, pending: null };
-            return next;
-          }
-        } catch {
-          // 静默兜底保留内置极速模型
-        } finally {
-          lsModelsCache.pending = null;
-        }
-        return lsModelsCache.accountModels;
-      })();
-    }
-    accountModels = await lsModelsCache.pending;
+  if (!addr) {
+    return {
+      models: llmTranslation.BUILTIN_FAST_TRANSLATE_MODELS.map((b) => ({
+        id: b.model,
+        label: b.label,
+        group: 'fast',
+      })),
+    };
   }
-
-  const models = [];
-  const seen = new Set();
-  for (const b of THOUGHT_BUILTIN_MODELS) {
-    seen.add(b.id);
-    models.push(b);
-  }
-  for (const a of accountModels) {
-    if (seen.has(a.id)) continue;
-    seen.add(a.id);
-    models.push(a);
-  }
-  return { models };
+  return await llmTranslation.listAvailableTranslationModels({
+    endpointKey: `${addr}:${csrf}`,
+    lsRpcFn: (method, body) =>
+      callLocalLsRpc(addr, csrf, method, body, {
+        timeoutMs: 2500,
+        connectHeader: true,
+      }),
+  });
 }
 
 function getCachedCnStatus({ force = false } = {}) {
@@ -660,10 +609,7 @@ async function handlePanelAction(action, data = {}) {
       return await buildStateResponse(etag, { force });
     }
     case 'panel.assets': {
-      if (!mainHost || typeof mainHost.readPanelAssets !== 'function') {
-        throw actionError(500, '面板资源读取模块未就绪', 'assets_unavailable');
-      }
-      return mainHost.readPanelAssets();
+      return llmTranslation.readPanelAssets(PLUGIN_ROOT);
     }
     case 'ctx.metrics': {
       if (!contextMonitorService) {
@@ -680,20 +626,15 @@ async function handlePanelAction(action, data = {}) {
       return await contextMonitorService.getMetrics(data?.conversationId, Boolean(data?.force));
     }
     case 'thought.translate': {
-      if (!mainHost || typeof mainHost.translateBatchToZhCN !== 'function') {
-        throw actionError(500, '思考翻译模块未就绪', 'thought_translate_unavailable');
-      }
-      return await mainHost.translateBatchToZhCN(data?.texts);
+      return await llmTranslation.translateBatchToZhCN(data?.texts);
     }
     case 'thought.translateModel': {
-      if (!mainHost || typeof mainHost.translateBatchViaModel !== 'function') {
-        throw actionError(500, '模型翻译模块未就绪', 'thought_model_unavailable');
-      }
       const { addr, csrf } = getLsConfigFromEnv();
       if (!addr) {
         throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
       }
-      return await mainHost.translateBatchViaModel(data?.texts, {
+      return await llmTranslation.translateBatchViaModel(data?.texts, {
+        endpointKey: `${addr}:${csrf}`,
         lsRpcFn: (method, body) =>
           callLocalLsRpc(addr, csrf, method, body, {
             timeoutMs: 25_000,

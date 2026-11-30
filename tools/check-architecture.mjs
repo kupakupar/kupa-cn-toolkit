@@ -169,6 +169,19 @@ export function runArchitectureGuard() {
 
     const cnCoreSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cn-core.cjs'), 'utf8');
     assert.ok(!cnCoreSrc.includes("stateFile + '.tmp'"), 'lib/cn-core.cjs 禁止使用无随机后缀的固定 state.json.tmp');
+
+    // Batch 2 architectural boundaries: zero reverse dependency on legacy desktop/main-host.cjs
+    const cdpInjSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-injector.mjs'), 'utf8');
+    assert.ok(!cdpInjSrc.includes('main-host.cjs'), 'lib/cdp-injector.mjs 禁止反向依赖 desktop/main-host.cjs');
+    assert.ok(!mainSrc.includes('main-host.cjs'), 'sidecars/prompt_panel/main.mjs 禁止反向依赖 desktop/main-host.cjs');
+
+    const quotaSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/quota-usage.mjs'), 'utf8');
+    assert.ok(!quotaSrc.includes('function createStreamJsonProjector'), 'lib/quota-usage.mjs 禁止保留内联流式 JSON 投影器副本');
+
+    for (const hookRel of ['hooks/auto-title.mjs', 'hooks/command-guard.mjs']) {
+      const hSrc = fs.readFileSync(path.join(REPO_ROOT, hookRel), 'utf8');
+      assert.ok(!hSrc.includes('async function readStdinSafe'), `${hookRel} 禁止保留重复 readStdinSafe 实现`);
+    }
   });
   
   // 5. Panel HTML ID <-> app.js $() contract & API routes contract

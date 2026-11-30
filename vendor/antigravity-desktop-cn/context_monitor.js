@@ -19,11 +19,22 @@ function createContextMonitorService(getLsEndpointFn) {
     // 1. 轻量级流式 JSON 白名单投影器（避免长对话大包占用内存）
     // -------------------------------------------------------------------------
 
-    const SCALAR = 'scalar';
-    const DURATION = Symbol('duration');
+    // 优先复用共享流式白名单 JSON 投影器（lib/stream-json-projector.cjs），在旧 app.asar 独立环境中安全回退
+    let sharedProjector = null;
+    try {
+        sharedProjector = require('../../lib/stream-json-projector.cjs');
+        if (!sharedProjector || typeof sharedProjector.createStreamJsonProjector !== 'function') {
+            sharedProjector = null;
+        }
+    } catch (_e) {
+        sharedProjector = null;
+    }
+
+    const SCALAR = sharedProjector ? sharedProjector.SCALAR : 'scalar';
+    const DURATION = sharedProjector ? sharedProjector.DURATION : Symbol('duration');
     const DURATION_OBJECT_SCHEMA = { seconds: SCALAR, nanos: SCALAR };
     const DROP = Symbol('drop');
-    const SUMMARY_ENTRY = Symbol('summaryEntry');
+    const SUMMARY_ENTRY = sharedProjector ? sharedProjector.SUMMARY_ENTRY : Symbol('summaryEntry');
 
     const TOKEN_GROUP_SCHEMA = {
         name: SCALAR,
@@ -108,6 +119,14 @@ function createContextMonitorService(getLsEndpointFn) {
 
     /** 创建按白名单裁剪字段的流式 JSON 解析器，防止长对话 RPC 响应占满内存 */
     function createRpcJsonFilter(rootSchema = RPC_PROJECTION_SCHEMA, maxBytes = STREAM_MAX_BYTES) {
+        if (sharedProjector && typeof sharedProjector.createStreamJsonProjector === 'function') {
+            return sharedProjector.createStreamJsonProjector(rootSchema, {
+                maxBytes,
+                maxDepth: STREAM_MAX_DEPTH,
+                keyCap: 1024,
+                valCap: 4096,
+            });
+        }
         const frames = [];
         let activeToken = null;
         let rootValue;
@@ -337,17 +356,23 @@ function createContextMonitorService(getLsEndpointFn) {
         return typeof getLsEndpointFn === 'function' ? getLsEndpointFn() : null;
     }
 
+    function isLoopbackHost(host) {
+        const h = String(host || '127.0.0.1').trim().toLowerCase().replace(/^\[|\]$/g, '');
+        return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+    }
+
     function sendRpcOnce(protocol, host, port, csrf, method, payloadText) {
         return new Promise((resolve, reject) => {
             const mod = protocol === 'https' ? https : http;
+            const targetHost = host || '127.0.0.1';
             const req = mod.request(
                 {
-                    hostname: host || '127.0.0.1',
+                    hostname: targetHost,
                     port,
                     path: RPC_SERVICE + method,
                     method: 'POST',
                     agent: false,
-                    ...(protocol === 'https' ? { rejectUnauthorized: false } : {}),
+                    ...(protocol === 'https' && isLoopbackHost(targetHost) ? { rejectUnauthorized: false } : {}),
                     headers: {
                         'Content-Type': 'application/json',
                         'Connect-Protocol-Version': '1',

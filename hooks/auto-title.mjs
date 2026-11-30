@@ -3,6 +3,7 @@ process.noAsar = true;
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createDeadlineBudget, readStdinSafe } from '../lib/hook-io.mjs';
 import { callLocalLsRpc } from '../lib/ls-rpc.mjs';
 import {
   CONVERSATION_SERVICE_PREFIX,
@@ -14,6 +15,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const { readState } = require('../lib/cn-core.cjs');
+const { getLsConfigFromEnv } = require('../lib/runtime-config.cjs');
 const {
   deriveChineseTitle,
   extractFirstUserRequest,
@@ -22,38 +24,26 @@ const {
   shouldAutoRenameSummary,
 } = require('../lib/title-utils.cjs');
 
-async function readStdinSafe(timeoutMs = 1500) {
-  if (process.stdin.isTTY) return '';
-  return new Promise((resolve) => {
-    const chunks = [];
-    let settled = false;
-    const done = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(Buffer.concat(chunks).toString('utf8').trim());
-    };
-    const timer = setTimeout(done, timeoutMs);
-    process.stdin.on('data', (chunk) => {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
-    });
-    process.stdin.on('end', done);
-    process.stdin.on('error', done);
-  });
-}
-
 export async function runAutoTitle(payload = {}, options = {}) {
+  const budget =
+    options.budget && typeof options.budget.clamp === 'function'
+      ? options.budget
+      : createDeadlineBudget(options.budgetMs ?? 4300);
   const state = readState(options.dataDir);
   if (state.autoChineseTitle === false) {
     return { skipped: 'disabled' };
   }
 
+  const envLs = getLsConfigFromEnv();
   const conversationId = String(payload.conversationId || '').trim();
-  const addr = String(options.lsAddress || process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
-  const csrfToken = String(options.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN ?? '').trim();
+  const addr = String(options.lsAddress || envLs.addr || '').trim();
+  const csrfToken = String(options.csrfToken ?? envLs.csrf ?? '').trim();
 
   if (!conversationId || (!addr && typeof options.callRpc !== 'function')) {
     return { skipped: 'missing_context' };
+  }
+  if (budget.expired(250)) {
+    return { skipped: 'budget_exhausted' };
   }
 
   const invokeRpc = typeof options.callRpc === 'function'
@@ -62,7 +52,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
 
   const trajectories = await invokeRpc('GetAllCascadeTrajectories', {
     excludeSubtrajectories: true,
-  }, { timeoutMs: 2000 }).catch(() => null);
+  }, { timeoutMs: budget.clamp(1400) }).catch(() => null);
   const summaries = trajectories?.trajectorySummaries;
   let summaryObj = summaries?.[conversationId];
   if (!summaryObj && summaries && typeof summaries === 'object') {
@@ -70,12 +60,12 @@ export async function runAutoTitle(payload = {}, options = {}) {
     const matchedKey = Object.keys(summaries).find((k) => k.toLowerCase() === lower);
     if (matchedKey) summaryObj = summaries[matchedKey];
   }
-  if (!summaryObj) {
+  if (!summaryObj && !budget.expired(300)) {
     try {
       const convRes = await invokeRpc(
         `${CONVERSATION_SERVICE_PREFIX}GetConversation`,
         { conversationId },
-        { timeoutMs: 2000, connectHeader: true }
+        { timeoutMs: budget.clamp(1100), connectHeader: true }
       );
       const conv = convRes?.conversation && typeof convRes.conversation === 'object' ? convRes.conversation : convRes;
       if (conv && typeof conv === 'object' && conv.id) {
@@ -93,6 +83,9 @@ export async function runAutoTitle(payload = {}, options = {}) {
   if (!shouldAutoRenameSummary(summaryObj, { convId: conversationId, processedIds: processedMap })) {
     return { skipped: 'not_eligible' };
   }
+  if (budget.expired(400)) {
+    return { skipped: 'budget_exhausted' };
+  }
 
   const effectiveTitle = getEffectiveTrajectoryTitle(summaryObj);
   const firstPrompt = extractFirstUserRequest(payload.transcriptPath, payload.lastUserInput);
@@ -102,12 +95,16 @@ export async function runAutoTitle(payload = {}, options = {}) {
   let source = 'rule';
 
   if (needsTitleTranslation(effectiveTitle)) {
+    if (budget.expired(400)) {
+      return { skipped: 'budget_exhausted' };
+    }
     const [translated] = await translateTitlesBatch(
       [{ title: effectiveTitle, context: firstPrompt }],
       {
         state,
         invokeRpc,
         fetchFn: options.fetchFn,
+        timeoutMs: budget.clamp(1900),
       }
     );
     nextTitle = translated || '';
@@ -115,7 +112,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
   } else {
     nextTitle = deriveChineseTitle(firstPrompt);
     source = 'rule';
-    if (!nextTitle && firstPrompt) {
+    if (!nextTitle && firstPrompt && !budget.expired(400)) {
       const [generated] = await translateTitlesBatch(
         [{ title: '', context: firstPrompt }],
         {
@@ -123,6 +120,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
           invokeRpc,
           fetchFn: options.fetchFn,
           maxLen: 16,
+          timeoutMs: budget.clamp(1900),
         }
       );
       nextTitle = generated || '';
@@ -133,8 +131,11 @@ export async function runAutoTitle(payload = {}, options = {}) {
   if (!nextTitle) {
     return { skipped: 'no_suitable_chinese_title' };
   }
+  if (budget.expired(250)) {
+    return { skipped: 'budget_exhausted' };
+  }
 
-  await writeConversationTitle(invokeRpc, conversationId, nextTitle);
+  await writeConversationTitle(invokeRpc, conversationId, nextTitle, { timeoutMs: budget.clamp(1400) });
 
   recordTranslatedTitles(
     [
@@ -153,9 +154,10 @@ export async function runAutoTitle(payload = {}, options = {}) {
 
 async function main() {
   try {
-    const raw = await readStdinSafe();
+    const budget = createDeadlineBudget(4300);
+    const raw = await readStdinSafe(budget.clamp(700, 100));
     const payload = raw ? JSON.parse(raw) : {};
-    await runAutoTitle(payload);
+    await runAutoTitle(payload, { budget });
   } catch {
     // 静默兜底，绝不阻塞或影响对话结束
   }
