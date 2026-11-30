@@ -1,0 +1,15 @@
+{
+  "name": "kupa-cn-toolkit",
+  "private": true,
+  "description": "Kupa CN Toolkit engineering test & architecture governance scripts (excluded from release ZIP)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test:guard": "node tools/check-architecture.mjs",
+    "test:unit": "node tools/run-tests.mjs --unit",
+    "test:e2e": "node tools/run-tests.mjs --e2e",
+    "test": "node tools/check-architecture.mjs && node tools/run-tests.mjs --all",
+    "release:dry": "node tools/release.mjs --dry-run"
+  }
+}

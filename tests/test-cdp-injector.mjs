@@ -1,0 +1,638 @@
+import { PLUGIN_ROOT as __H_ROOT, toFileUrl as __toFileUrl, getTestArtifactDir as __getArtifactDir, readPluginVersion as __readPluginVersion } from './_helpers.mjs';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const PLUGIN_ROOT = __H_ROOT;
+const require = createRequire(import.meta.url);
+
+const {
+  createCdpInjector,
+  createCdpBundleBuilder,
+  discoverCdpEndpoint,
+  encodeJsLiteral,
+  isEligibleCdpTarget,
+  parseDevToolsActivePort,
+} = await import(`file:///${PLUGIN_ROOT.replace(/\\/g, '/')}/lib/cdp-injector.mjs`);
+
+const cdpLauncher = require(path.join(PLUGIN_ROOT, 'lib', 'cdp-launcher.cjs'));
+const locEngine = require(path.join(PLUGIN_ROOT, 'vendor', 'antigravity-desktop-cn', 'localization_engine.js'));
+const ctxMonitor = require(path.join(PLUGIN_ROOT, 'vendor', 'antigravity-desktop-cn', 'context_monitor.js'));
+const cnCore = require(path.join(PLUGIN_ROOT, 'lib', 'cn-core.cjs'));
+
+// ---------------------------------------------------------------------------
+// Minimal RFC-6455 WebSocket Frame Encoder / Decoder for Real Mock CDP Server
+// ---------------------------------------------------------------------------
+function encodeWsTextFrame(text) {
+  const payload = Buffer.from(text, 'utf8');
+  const len = payload.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.from([0x81, len]);
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x81;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payload]);
+}
+
+function createMockCdpServer() {
+  const receivedCmds = [];
+  const sockets = new Set();
+  const targets = [
+    { targetId: 'hub-1', type: 'page', title: 'Antigravity', url: 'https://127.0.0.1:42100/' },
+    { targetId: 'preview-1', type: 'page', title: 'Local Vite Preview', url: 'http://127.0.0.1:5173/' },
+    { targetId: 'dev-1', type: 'page', title: 'DevTools', url: 'devtools://devtools/bundled/inspector.html' },
+    { targetId: 'sc-1', type: 'page', title: 'Kupa CN Toolkit', url: 'http://127.0.0.1:42101/' },
+    { targetId: 'blank-1', type: 'page', title: '', url: 'about:blank' },
+  ];
+  const sessionTargetMap = new Map();
+  let scriptSeq = 1;
+  let sessionSeq = 1;
+
+  function sendJson(socket, obj) {
+    if (!socket.destroyed) {
+      socket.write(encodeWsTextFrame(JSON.stringify(obj)));
+    }
+  }
+
+  function broadcastEvent(method, params, sessionId) {
+    const msg = sessionId ? { method, params, sessionId } : { method, params };
+    for (const s of sockets) sendJson(s, msg);
+  }
+
+  const server = http.createServer((req, res) => {
+    res.writeHead(404);
+    res.end();
+  });
+
+  server.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    const accept = createHash('sha1')
+      .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    sockets.add(socket);
+
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 2) {
+        const b0 = buf[0];
+        const b1 = buf[1];
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        let payloadLen = b1 & 0x7f;
+        let offset = 2;
+        if (payloadLen === 126) {
+          if (buf.length < 4) return;
+          payloadLen = buf.readUInt16BE(2);
+          offset = 4;
+        } else if (payloadLen === 127) {
+          if (buf.length < 10) return;
+          payloadLen = Number(buf.readBigUInt64BE(2));
+          offset = 10;
+        }
+        const maskLen = masked ? 4 : 0;
+        if (buf.length < offset + maskLen + payloadLen) return;
+        const maskKey = masked ? buf.subarray(offset, offset + 4) : null;
+        const payload = Buffer.from(buf.subarray(offset + maskLen, offset + maskLen + payloadLen));
+        buf = buf.subarray(offset + maskLen + payloadLen);
+
+        if (masked && maskKey) {
+          for (let i = 0; i < payload.length; i++) payload[i] ^= maskKey[i % 4];
+        }
+        if (opcode === 0x8) {
+          socket.end();
+          return;
+        }
+        if (opcode === 0x9) {
+          socket.write(Buffer.from([0x8a, 0x00]));
+          continue;
+        }
+        if (opcode !== 0x1) continue;
+
+        const msg = JSON.parse(payload.toString('utf8'));
+        receivedCmds.push(msg);
+
+        let result = {};
+        if (msg.method === 'Target.getTargets') {
+          result = { targetInfos: targets };
+        } else if (msg.method === 'Target.attachToTarget') {
+          const sid = `sess-${sessionSeq++}`;
+          sessionTargetMap.set(sid, msg.params?.targetId || '');
+          result = { sessionId: sid };
+        } else if (msg.method === 'Page.getFrameTree') {
+          result = { frameTree: { frame: { id: `frame-${msg.sessionId || '0'}` } } };
+        } else if (msg.method === 'Page.addScriptToEvaluateOnNewDocument') {
+          result = { identifier: `script-${scriptSeq++}` };
+        } else if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params?.expression || '');
+          const tid = sessionTargetMap.get(msg.sessionId) || '';
+          if (expr.includes('window.electronNative') && expr.includes('isHub')) {
+            const isHub = tid !== 'preview-1';
+            result = { result: { type: 'object', value: { isHub, isPanel: false, href: isHub ? 'https://127.0.0.1:42100/' : 'http://127.0.0.1:5173/' } } };
+          } else {
+            result = { result: { type: 'object', value: { ok: true, skipped: false, errors: [] } } };
+          }
+        }
+        sendJson(socket, { id: msg.id, result });
+        if (msg.method === 'Runtime.enable' && msg.sessionId) {
+          sendJson(socket, {
+            method: 'Runtime.executionContextCreated',
+            sessionId: msg.sessionId,
+            params: {
+              context: {
+                id: 100 + Number(String(msg.sessionId).replace(/\D/g, '') || 1),
+                auxData: { isDefault: true, frameId: `frame-${msg.sessionId}` },
+              },
+            },
+          });
+        }
+      }
+    });
+
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => sockets.delete(socket));
+  });
+
+  return {
+    server,
+    receivedCmds,
+    targets,
+    broadcastEvent,
+    async listen() {
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      return server.address().port;
+    },
+    async close() {
+      for (const s of sockets) s.destroy();
+      sockets.clear();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+async function waitFor(predicate, timeoutMs = 4000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const val = predicate();
+    if (val) return val;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error('waitFor timeout');
+}
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  passed++;
+  console.log(`PASS [${passed}] ${name}`);
+}
+
+// ---------------------------------------------------------------------------
+// 1. Vendor module exports & syntax checks
+// ---------------------------------------------------------------------------
+await test('localization_engine.js 导出 generateJs/loadDictionary 且支持 brandTitle 参数', async () => {
+  assert.equal(typeof locEngine.generateJs, 'function');
+  assert.equal(typeof locEngine.loadDictionary, 'function');
+  const enDict = locEngine.loadDictionary('english');
+  const hideDict = locEngine.loadDictionary('hidden');
+  assert.equal(enDict.Antigravity, undefined);
+  assert.equal(hideDict.Antigravity, '');
+  const js = locEngine.generateJs('english');
+  assert.ok(js.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
+  new vm.Script(js, { filename: 'localization_generated.js' });
+});
+
+await test('context_monitor.js 导出 createContextMonitorService 与 RENDERER_INJECT_SOURCE', async () => {
+  assert.equal(typeof ctxMonitor.createContextMonitorService, 'function');
+  assert.equal(typeof ctxMonitor.RENDERER_INJECT_SOURCE, 'string');
+  new vm.Script(ctxMonitor.RENDERER_INJECT_SOURCE, { filename: 'ctx_renderer.js' });
+  // 速率小窗与上下文小窗彻底分窗，无 card-tps 重复项
+  assert.ok(ctxMonitor.RENDERER_INJECT_SOURCE.includes("id: 'speed-pane'"));
+  assert.ok(ctxMonitor.RENDERER_INJECT_SOURCE.includes("id: 'ctx-pane'"));
+  assert.ok(!ctxMonitor.RENDERER_INJECT_SOURCE.includes("id: 'card-tps'"));
+});
+
+await test('context_monitor 流式 JSON 投影器对本地 Mock LS 准确计算上下文/缓存/速率', async () => {
+  const convId = '11111111-2222-3333-4444-555555555555';
+  const mockLs = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      assert.equal(req.headers['x-codeium-csrf-token'], 'test-csrf');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url.endsWith('/GetAllCascadeTrajectories')) {
+        res.end(
+          JSON.stringify({
+            trajectorySummaries: {
+              [convId]: { stepCount: 5, status: 'IDLE', lastModifiedTime: '2026-11-28T15:00:00Z' },
+            },
+          })
+        );
+      } else if (req.url.endsWith('/GetUserStatus')) {
+        res.end(
+          JSON.stringify({
+            userStatus: {
+              cascadeModelConfigData: {
+                clientModelConfigs: [
+                  { label: 'Gemini 2.5 Pro', modelOrAlias: { model: 'MODEL_GOOGLE_GEMINI_2_5_PRO' } },
+                ],
+              },
+            },
+          })
+        );
+      } else if (req.url.endsWith('/GetCascadeTrajectoryGeneratorMetadata')) {
+        const parsed = JSON.parse(body || '{}');
+        if (parsed.generatorMetadataOffset > 0) {
+          res.end(JSON.stringify({ generatorMetadata: [] }));
+          return;
+        }
+        res.end(
+          JSON.stringify({
+            generatorMetadata: [
+              {
+                chatModel: {
+                  model: 'MODEL_GOOGLE_GEMINI_2_5_PRO',
+                  timeToFirstToken: '1.2s',
+                  streamingDuration: '1.0s',
+                  usage: {
+                    apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+                    inputTokens: '1000',
+                    cacheReadTokens: '4000',
+                    cacheWriteTokens: '0',
+                    outputTokens: '150',
+                    responseOutputTokens: '120',
+                    thinkingOutputTokens: '30',
+                  },
+                },
+              },
+              {
+                chatModel: {
+                  model: 'MODEL_GOOGLE_GEMINI_2_5_PRO',
+                  timeToFirstToken: '0.8s',
+                  streamingDuration: '2.0s',
+                  usage: {
+                    apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+                    inputTokens: '2000',
+                    cacheReadTokens: '8000',
+                    cacheWriteTokens: '0',
+                    outputTokens: '200',
+                    responseOutputTokens: '160',
+                    thinkingOutputTokens: '40',
+                  },
+                  chatStartMetadata: {
+                    contextWindowMetadata: {
+                      estimatedTokensUsed: '50000',
+                      maxContextTokens: '200000',
+                      tokenBreakdown: {
+                        totalTokens: '50000',
+                        groups: [
+                          { type: 'SYSTEM_PROMPT', numTokens: '10000' },
+                          { type: 'CHAT_MESSAGES', numTokens: '40000' },
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          })
+        );
+      } else {
+        res.end('{}');
+      }
+    });
+  });
+
+  await new Promise((r) => mockLs.listen(0, '127.0.0.1', r));
+  const port = mockLs.address().port;
+  try {
+    const svc = ctxMonitor.createContextMonitorService(() => ({
+      host: '127.0.0.1',
+      port,
+      csrf: 'test-csrf',
+      key: `127.0.0.1:${port}:test-csrf`,
+    }));
+    const m = await svc.getMetrics(convId, true);
+    assert.equal(m.status, 'ready');
+    assert.equal(m.context.usedTokens, 50000);
+    assert.equal(m.context.maxTokens, 200000);
+    assert.equal(m.context.model, 'Gemini 2.5 Pro');
+    assert.ok(Math.abs(m.cache.latest.hitRate - 0.8) < 1e-6);
+    assert.ok(Math.abs(m.speed.latestTps - 80) < 1e-6);
+    assert.ok(Math.abs(m.speed.peakTps - 120) < 1e-6);
+    assert.equal(m.speed.sampleCount, 2);
+    assert.equal(m.speed.totalResponseTokens, 280);
+    assert.equal(m.speed.totalThinkingTokens, 70);
+    assert.ok(Math.abs(m.speed.avgTtftSeconds - 1.0) < 1e-6);
+    assert.equal(m.speed.recentSlots.length, 2);
+    assert.ok(m.breakdown.categories.some((c) => c.key === 'system_prompt' && c.tokens === 10000));
+  } finally {
+    await new Promise((r) => mockLs.close(r));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 2. CDP Bundle Builder & Feature Toggle Checks
+// ---------------------------------------------------------------------------
+await test('createCdpBundleBuilder 生成全量与按需裁剪的合法 JS 注入包', async () => {
+  const builder = createCdpBundleBuilder({ pluginRoot: PLUGIN_ROOT });
+  const full = builder.buildBundle({
+    enableCn: true,
+    enableContextMonitor: true,
+    enableFileReveal: true,
+    enableTopbarWidget: true,
+    brandTitle: 'english',
+  });
+  new vm.Script(full.source, { filename: 'cdp-bundle-full.js' });
+  assert.ok(full.source.includes('window.__kupadeskDesktopBridge'));
+  assert.ok(full.source.includes('window.__agCtxBridge'));
+  assert.ok(full.source.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
+  assert.ok(full.source.includes('__agCtxMonitorInstalled'));
+  assert.ok(full.source.includes('__AG_FILE_REVEAL_PLUGIN_START__'));
+  assert.ok(full.source.includes('__kupadeskDesktopMounted'));
+
+  const minimal = builder.buildBundle({
+    enableCn: false,
+    enableContextMonitor: false,
+    enableFileReveal: false,
+    enableTopbarWidget: false,
+  });
+  new vm.Script(minimal.source, { filename: 'cdp-bundle-minimal.js' });
+  assert.ok(!minimal.source.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
+  assert.ok(!minimal.source.includes('__AG_FILE_REVEAL_PLUGIN_START__'));
+  assert.equal(minimal.features.topbarWidget, false);
+  assert.ok(minimal.source.includes('"topbarWidget":false'));
+});
+
+// ---------------------------------------------------------------------------
+// 3. CDP Port Parsing, Target Filtering & Real RFC-6455 WebSocket E2E
+// ---------------------------------------------------------------------------
+await test('DevToolsActivePort 解析、目标过滤与真实 WebSocket 全链路注入及双向桥接', async () => {
+  assert.deepEqual(parseDevToolsActivePort('54321\n/devtools/browser/abc\n'), {
+    port: 54321,
+    wsPath: '/devtools/browser/abc',
+    wsUrl: 'ws://127.0.0.1:54321/devtools/browser/abc',
+  });
+  assert.equal(isEligibleCdpTarget({ type: 'page', title: 'Antigravity', url: 'http://127.0.0.1:42100/' }), true);
+  assert.equal(isEligibleCdpTarget({ type: 'page', title: 'Kupa CN Toolkit', url: 'http://127.0.0.1:42100/' }), false);
+  assert.equal(isEligibleCdpTarget({ type: 'page', title: 'DevTools', url: 'devtools://devtools' }), false);
+  assert.equal(isEligibleCdpTarget({ type: 'webview', title: 'Other', url: 'http://127.0.0.1:42100/' }), false);
+
+  const mockCdp = createMockCdpServer();
+  const port = await mockCdp.listen();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-cdp-test-'));
+  const portFile = path.join(tmpDir, 'DevToolsActivePort');
+  fs.writeFileSync(portFile, `${port}\n/devtools/browser/test-id\n`, 'utf8');
+
+  const discovered = await discoverCdpEndpoint({ activePortFileOverride: portFile });
+  assert.equal(discovered.port, port);
+
+  const bridgeCalls = [];
+  const issuedTokens = [];
+  const injector = createCdpInjector({
+    pluginRoot: PLUGIN_ROOT,
+    activePortFileOverride: portFile,
+    discoverIntervalMs: 200,
+    buildBundleOverride: (st, extra) => {
+      if (extra?.bridgeToken) issuedTokens.push(extra.bridgeToken);
+      return {
+        source: `window.__testBundleApplied = ${encodeJsLiteral(st)};`,
+        features: {
+          cn: st.enableCn !== false,
+          contextMonitor: st.enableContextMonitor !== false,
+          fileReveal: st.enableFileReveal !== false,
+          topbarWidget: st.enableTopbarWidget !== false,
+        },
+      };
+    },
+    getState: () => ({ enableCn: true, enableContextMonitor: true, enableFileReveal: true, enableTopbarWidget: true }),
+    onBridgeCall: async (action, payload, ctx) => {
+      assert.equal(ctx?.trustedHub, true, '必须仅允许已校验可信 Hub 调用');
+      bridgeCalls.push({ action, payload });
+      if (action === 'state') {
+        return { ok: true, data: { pluginVersion: '2.0.0', cdp: { connected: true, port } } };
+      }
+      if (action === 'file.reveal') {
+        return { ok: true, data: { ok: true, path: payload.fileUri } };
+      }
+      return { ok: false, error: 'unknown' };
+    },
+  });
+
+  try {
+    injector.start();
+    // 等待连接到 hub-1 并完成注入（非 Hub 的 preview-1 必须被分离，绝不绑定 __kupaCdpSend）
+    await waitFor(() => injector.getStatus().connected && injector.getStatus().attachedCount === 1);
+
+    const detachCmds = mockCdp.receivedCmds.filter((c) => c.method === 'Target.detachFromTarget');
+    assert.ok(detachCmds.length >= 1, '非 Hub 本地预览页必须被自动分离');
+
+    const bindingCmds = mockCdp.receivedCmds.filter((c) => c.method === 'Runtime.addBinding');
+    assert.equal(bindingCmds.length, 1, '仅可信 Hub 允许注册 __kupaCdpSend 绑定');
+    const bindingCmd = bindingCmds[0];
+    assert.equal(bindingCmd.params.name, '__kupaCdpSend');
+    assert.ok(Number.isInteger(bindingCmd.params.executionContextId), '绑定必须限定到主框架执行上下文');
+
+    await waitFor(() => mockCdp.receivedCmds.some((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument'));
+    await waitFor(() =>
+      mockCdp.receivedCmds.some((c) => c.method === 'Runtime.evaluate' && String(c.params?.expression || '').includes('__testBundleApplied'))
+    );
+
+    // P0 安全验证：无正确令牌或错误上下文的调用必须被静默拒绝
+    const sessionId = bindingCmd.sessionId;
+    const validCtxId = bindingCmd.params.executionContextId;
+    const validToken = issuedTokens[0];
+    assert.ok(validToken && validToken.length >= 16, '应生成随机桥接令牌');
+
+    mockCdp.broadcastEvent(
+      'Runtime.bindingCalled',
+      { name: '__kupaCdpSend', executionContextId: validCtxId, payload: JSON.stringify({ id: 'bad-tok', token: 'forged', action: 'cdp.restart', payload: {} }) },
+      sessionId
+    );
+    mockCdp.broadcastEvent(
+      'Runtime.bindingCalled',
+      { name: '__kupaCdpSend', executionContextId: 99999, payload: JSON.stringify({ id: 'bad-ctx', token: validToken, action: 'cdp.restart', payload: {} }) },
+      sessionId
+    );
+
+    // 合法可信 Hub 上下文 + 令牌调用 state 和 file.reveal
+    mockCdp.broadcastEvent(
+      'Runtime.bindingCalled',
+      { name: '__kupaCdpSend', executionContextId: validCtxId, payload: JSON.stringify({ id: 'req-1', token: validToken, action: 'state', payload: { force: true } }) },
+      sessionId
+    );
+    mockCdp.broadcastEvent(
+      'Runtime.bindingCalled',
+      { name: '__kupaCdpSend', executionContextId: validCtxId, payload: JSON.stringify({ id: 'req-2', token: validToken, action: 'file.reveal', payload: { fileUri: 'file:///C:/demo.txt' } }) },
+      sessionId
+    );
+
+    const recvState = await waitFor(() =>
+      mockCdp.receivedCmds.find(
+        (c) => c.method === 'Runtime.evaluate' && String(c.params?.expression || '').includes('__kupaCdpRecv("req-1"')
+      )
+    );
+    assert.ok(recvState.params.expression.includes('"pluginVersion":"2.0.0"'));
+    assert.equal(recvState.params.contextId, validCtxId, '回包必须精确发回调用上下文');
+
+    const recvReveal = await waitFor(() =>
+      mockCdp.receivedCmds.find(
+        (c) => c.method === 'Runtime.evaluate' && String(c.params?.expression || '').includes('__kupaCdpRecv("req-2"')
+      )
+    );
+    assert.ok(recvReveal.params.expression.includes('"ok":true'));
+    assert.equal(bridgeCalls.length, 2, '伪造令牌与非法上下文调用必须全部拦截');
+
+    // 模拟 blank-1 导航到 Antigravity 本地地址 -> 自动动态附加
+    mockCdp.broadcastEvent('Target.targetInfoChanged', {
+      targetInfo: { targetId: 'blank-1', type: 'page', title: 'Antigravity Window 2', url: 'https://127.0.0.1:42100/chat' },
+    });
+    await waitFor(() => injector.getStatus().attachedCount === 2);
+
+    // 测试热重注入 + 页面刷新（先删旧 onNewDocument 再加新脚本并 Page.reload）
+    const reinjectRes = await injector.reinjectAll({ reloadPages: true });
+    assert.equal(reinjectRes.ok, true);
+    assert.equal(reinjectRes.reinjected, 2);
+    assert.ok(mockCdp.receivedCmds.some((c) => c.method === 'Page.removeScriptToEvaluateOnNewDocument'));
+    assert.ok(mockCdp.receivedCmds.some((c) => c.method === 'Page.reload'));
+
+    // P0 安全验证：主框架导航至非本地页面必须立刻撤权并分离
+    mockCdp.broadcastEvent(
+      'Page.frameNavigated',
+      { frame: { id: `frame-${sessionId}`, url: 'https://evil.example.com/' } },
+      sessionId
+    );
+    await waitFor(() => injector.getStatus().attachedCount === 1);
+
+    // 模拟窗口销毁清理
+    mockCdp.broadcastEvent('Target.targetDestroyed', { targetId: 'blank-1' });
+    await waitFor(() => injector.getStatus().attachedCount === 0);
+  } finally {
+    injector.stop();
+    await mockCdp.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 4. cdp-launcher.cjs 快捷方式配置/还原（隔离临时目录）与文件定位测试
+// ---------------------------------------------------------------------------
+await test('cdp-launcher.cjs 隔离目录下快捷方式配置/还原与文件定位参数校验', async () => {
+  assert.equal(cdpLauncher.appendCdpFlag(''), '--remote-debugging-port=0');
+  assert.equal(cdpLauncher.appendCdpFlag('--foo'), '--foo --remote-debugging-port=0');
+  assert.equal(cdpLauncher.appendCdpFlag('--remote-debugging-port=9222'), '--remote-debugging-port=9222');
+  assert.equal(cdpLauncher.stripCdpFlag('--foo --remote-debugging-port=0 --bar'), '--foo --bar');
+
+  // 测试文件定位（用 mock spawn，不实际弹出资源管理器）
+  const tmpFileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-reveal-'));
+  const sampleFile = path.join(tmpFileDir, 'hello world.txt');
+  fs.writeFileSync(sampleFile, 'hi', 'utf8');
+  try {
+    const fileUrl = new URL(`file:///${sampleFile.replace(/\\/g, '/')}`).toString() + '#L1-L2';
+    let spawned = null;
+    const res = cdpLauncher.revealFileInExplorer(fileUrl, {
+      spawnFn: (cmd, args, opts) => {
+        spawned = { cmd, args, opts };
+        return { unref() {} };
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(path.normalize(res.path), path.normalize(sampleFile));
+    if (process.platform === 'win32') {
+      assert.equal(spawned.cmd, 'explorer.exe');
+      assert.ok(spawned.args[0].includes('/select,'));
+      assert.ok(spawned.args[0].includes('hello world.txt'));
+    }
+    assert.throws(() => cdpLauncher.revealFileInExplorer('https://example.com'), /仅支持 file:\/\//);
+  } finally {
+    fs.rmSync(tmpFileDir, { recursive: true, force: true });
+  }
+
+  // 在隔离临时目录测试 Windows 快捷方式创建、检测、还原（绝不触碰用户真实桌面）
+  if (process.platform === 'win32') {
+    const tmpScRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-sc-'));
+    const fakeDesktop = path.join(tmpScRoot, 'Desktop');
+    const fakePrograms = path.join(tmpScRoot, 'Programs');
+    fs.mkdirSync(fakeDesktop, { recursive: true });
+    fs.mkdirSync(fakePrograms, { recursive: true });
+    try {
+      const customDirs = { desktopDir: fakeDesktop, programsDir: fakePrograms };
+      const ledgerPath = path.join(tmpScRoot, 'ledger.json');
+      const before = cdpLauncher.inspectShortcuts({ customDirs });
+      if (before.exeExists) {
+        assert.equal(before.anyConfigured, false);
+
+        // P1 回归：dryRun + configureShortcuts 绝不能落盘创建快捷方式
+        const dryWithSc = cdpLauncher.restartInCdpMode({ dryRun: true, configureShortcuts: true, customDirs, ledgerPath });
+        assert.equal(dryWithSc.ok, true);
+        assert.equal(dryWithSc.dryRun, true);
+        assert.equal(fs.existsSync(path.join(fakeDesktop, 'Antigravity (Kupa CN).lnk')), false, 'dryRun 绝不能写盘');
+
+        const cfg = cdpLauncher.configureShortcuts({ customDirs, createDedicated: true, ledgerPath });
+        assert.equal(cfg.ok, true);
+        assert.equal(cfg.status.anyConfigured, true);
+        assert.equal(cfg.status.dedicatedConfigured, true);
+        assert.ok(fs.existsSync(path.join(fakeDesktop, 'Antigravity (Kupa CN).lnk')));
+
+        const rest = cdpLauncher.restoreShortcuts({ customDirs, ledgerPath });
+        assert.equal(rest.ok, true);
+        assert.equal(rest.status.anyConfigured, false);
+        assert.ok(!fs.existsSync(path.join(fakeDesktop, 'Antigravity (Kupa CN).lnk')));
+
+        // 预检 CDP 重启不执行真实重启
+        const dry = cdpLauncher.restartInCdpMode({ dryRun: true });
+        assert.equal(dry.ok, true);
+        assert.equal(dry.dryRun, true);
+        assert.equal(dry.cdpFlag, '--remote-debugging-port=0');
+      }
+    } finally {
+      fs.rmSync(tmpScRoot, { recursive: true, force: true });
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 5. cn-core.cjs 状态新字段持久化与校验
+// ---------------------------------------------------------------------------
+await test('cn-core.cjs 支持 enableCn/enableContextMonitor/enableFileReveal/enableTopbarWidget 持久化', async () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-state-'));
+  try {
+    const def = cnCore.readState(tmpData);
+    assert.equal(def.enableCn, true);
+    assert.equal(def.enableContextMonitor, true);
+    assert.equal(def.enableFileReveal, true);
+    assert.equal(def.enableTopbarWidget, true);
+    assert.equal(def.cdpPort, 0);
+
+    cnCore.updateSettings({ enableCn: false, enableFileReveal: false, cdpPort: 9222 }, { dataDir: tmpData });
+    const after = cnCore.readState(tmpData);
+    assert.equal(after.enableCn, false);
+    assert.equal(after.enableContextMonitor, true);
+    assert.equal(after.enableFileReveal, false);
+    assert.equal(after.cdpPort, 9222);
+  } finally {
+    fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+});
+
+console.log(`\nALL ${passed} CDP & ZERO-ASAR TESTS PASSED!`);

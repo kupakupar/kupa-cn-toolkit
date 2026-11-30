@@ -1,0 +1,701 @@
+import { PLUGIN_ROOT as __H_ROOT, toFileUrl as __toFileUrl, getTestArtifactDir as __getArtifactDir, readPluginVersion as __readPluginVersion } from './_helpers.mjs';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = __H_ROOT;
+const ARTIFACT_DIR = __getArtifactDir().dir;
+const cnCore = require(path.join(ROOT, 'lib/cn-core.cjs'));
+const { createCdpBundleBuilder } = await import('file:///' + path.join(ROOT, 'lib/cdp-injector.mjs').replace(/\\/g, '/'));
+const processFoldSrc = fs.readFileSync(path.join(ROOT, 'lib/cdp-process-fold.js'), 'utf8');
+
+function findBrowserExe() {
+  const candidates = [
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('未找到可用浏览器');
+}
+
+// 1. cn-core 状态管理与严格布尔校验 + cdp-injector 打包校验
+{
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-pf-core-'));
+  try {
+    assert.equal(cnCore.readState(tmpDir).enableProcessFold, true, 'enableProcessFold 默认必须开启');
+    for (const bad of ['true', 'false', 1, 0, null]) {
+      assert.throws(
+        () => cnCore.updateSettings({ enableProcessFold: bad }, { dataDir: tmpDir }),
+        /布尔值/,
+        `非布尔值 ${JSON.stringify(bad)} 必须报错`
+      );
+    }
+    let snap = cnCore.updateSettings({ enableProcessFold: false }, { dataDir: tmpDir });
+    assert.equal(snap.state.enableProcessFold, false);
+    snap = cnCore.updateSettings({ enableProcessFold: true }, { dataDir: tmpDir });
+    assert.equal(snap.state.enableProcessFold, true);
+
+    const builder = createCdpBundleBuilder({ pluginRoot: ROOT });
+    const bundleOn = builder.buildBundle({ enableProcessFold: true });
+    assert.equal(bundleOn.features.processFold, true);
+    assert.ok(bundleOn.source.includes('__agProcessFoldInstalled'), '开启时 bundle 必须包含 cdp-process-fold.js');
+    const bundleOff = builder.buildBundle({ enableProcessFold: false });
+    assert.equal(bundleOff.features.processFold, false);
+    assert.equal(bundleOff.source.includes('__agProcessFoldInstalled'), false, '关闭时 bundle 不应注入 cdp-process-fold.js');
+    console.log('Test 1 (cn-core + cdp-injector 集成) PASSED');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// 2. 真实无头 Chromium DOM 行为与深/浅色视觉验证
+const TEST_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Process Fold Visual Test</title>
+<style>
+  :root {
+    --background: #0c0c0e;
+    --foreground: #eceef2;
+    --muted-foreground: #87888f;
+    --border: rgba(255, 255, 255, 0.1);
+    --ring: #60a5fa;
+  }
+  html.light {
+    --background: #ffffff;
+    --foreground: #1b1c20;
+    --muted-foreground: #666871;
+    --border: rgba(0, 0, 0, 0.1);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 28px;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: "Google Sans Flex", "Segoe UI", system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.65;
+  }
+  .turn { max-width: 720px; margin: 0 auto 28px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+  .px-2 { padding-left: 8px; padding-right: 8px; }
+  .py-1 { padding-top: 4px; padding-bottom: 4px; }
+  .relative { position: relative; }
+  .flex { display: flex; }
+  .flex-row { flex-direction: row; }
+  .flex-col { flex-direction: column; }
+  .items-center { align-items: center; }
+  .gap-0\\.5 { gap: 2px; }
+  .worked-btn, .thought-btn {
+    appearance: none; background: transparent; border: 0; color: var(--muted-foreground);
+    font: inherit; font-size: 13.5px; padding: 4px 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .plan-chip {
+    appearance: none; background: transparent; border: 0; color: var(--muted-foreground);
+    font: inherit; font-size: 12.5px; padding: 2px 6px; cursor: pointer;
+  }
+  p { margin: 0 0 10px; }
+  h3 { margin: 14px 0 8px; font-size: 15px; font-weight: 600; }
+  fieldset { border: 0; padding: 4px 8px; margin: 4px 0 0; color: var(--muted-foreground); font-size: 12px; }
+  code { background: rgba(128,128,128,0.16); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+</style>
+</head>
+<body>
+  <div data-testid="conversation-view" id="pane-history">
+  <!-- 场景 1：完整多步轮次（复刻用户截图结构：思考 + 3 条汇报 + 3 段工作 + 4/4 步骤 + 最终回复） -->
+  <div class="turn" id="turn-multi">
+    <div data-testid="agent-response" data-quotable="true">
+      <h6 class="sr-only">智能体回复</h6>
+      <div data-step-list="true">
+        <div class="flex flex-row" data-step-index="5805">
+          <div class="flex flex-col gap-0.5">
+            <div class="relative"><button type="button" class="thought-btn">思考了 16 秒 ›</button></div>
+            <div class="px-2 py-1" data-testid="planner-response-text">
+              <p>收到，按方案 A（默认开启独立开关「简洁排版防刷屏」）直接做进 v2.2.2。</p>
+              <p>执行计划：新增规则文件 → 接入面板开关 → 全量测试与独立审查 → 发布上线。</p>
+            </div>
+          </div>
+        </div>
+        <div class="relative"><div class="flex items-center"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 3 分钟 ›</button></div></div>
+        <div class="px-2 py-1" data-step-index="5858"><p>8 行设置页截图已确认：无滚动条、行距匀称、底部留白充足，静候审查结论。</p></div>
+        <div class="relative"><div class="flex items-center"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 15 秒 ›</button></div></div>
+        <div class="px-2 py-1" data-step-index="5862"><p>独立审查已定位到规则同步状态边界问题，正在生成最终分级结论。</p></div>
+        <div class="relative">
+          <div class="flex items-center">
+            <button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 12 分钟 ›</button>
+            <button type="button" class="plan-chip" data-testid="step-plan-chip">◎ 4/4 个步骤</button>
+          </div>
+          <div data-testid="step-plan" style="margin:6px 0;border-radius:12px;border:1px solid var(--border);padding:10px 14px;">
+            <ol style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;">
+              <li data-testid="step-plan-item" data-status="done" style="color:var(--muted-foreground);">✓ 核验对话区 DOM 边界与接入位置</li>
+              <li data-testid="step-plan-item" data-status="done" style="color:var(--muted-foreground);">✓ 实现过程自动收纳模块与开关接入</li>
+              <li data-testid="step-plan-item" data-status="done" style="color:var(--muted-foreground);">✓ 全量测试、视觉实测与独立审查</li>
+              <li data-testid="step-plan-item" data-status="done" style="color:var(--muted-foreground);">✓ 发布 v2.2.3 并热同步实机验收</li>
+            </ol>
+          </div>
+        </div>
+        <div class="px-2 py-1" data-step-index="5929">
+          <p>已按方案 A 完成 <strong>Kupa CN Toolkit v2.2.2</strong> 开发、独立审查加固、全量验证并正式发布上线，新的简洁排版规则已在本地自动生效。</p>
+          <h3>本次新增与适配</h3>
+          <p><strong>独立全局规则（默认开启）</strong>：新增 <code>clean-reply-rule.md</code>，按 Antigravity 桌面端适配结论先行、禁多层嵌套粘连与文末归集。</p>
+          <p><strong>设置页零滑动开关</strong>：在控制面板新增独立开关，8 项设置总高 502px，严格零纵向滚动条。</p>
+        </div>
+      </div>
+      <div data-testid="turn-cards-container"></div>
+    </div>
+    <fieldset class="min-w-0">2分钟前</fieldset>
+  </div>
+
+  <!-- 场景 2：单步纯思考轮次（不应被误折叠） -->
+  <div class="turn" id="turn-single-thought">
+    <div data-testid="agent-response">
+      <h6 class="sr-only">智能体回复</h6>
+      <div data-step-list="true">
+        <div class="flex flex-row" data-step-index="5803">
+          <div class="flex flex-col gap-0.5">
+            <div class="relative"><button type="button" class="thought-btn">思考了 46 秒 ›</button></div>
+            <div class="px-2 py-1" data-testid="planner-response-text"><p>单步直接回答的内容，不应隐藏。</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <fieldset class="min-w-0">10分钟前</fieldset>
+  </div>
+
+  <!-- 场景 3：仅有单个原生工作块 + 最终回复（不套娃折叠，仅加顶部细分隔线） -->
+  <div class="turn" id="turn-single-work">
+    <div data-testid="agent-response">
+      <h6 class="sr-only">智能体回复</h6>
+      <div data-step-list="true">
+        <div class="relative"><div class="flex items-center"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 22 秒 ›</button></div></div>
+        <div class="px-2 py-1" data-step-index="6001"><p>仅一次工具调用后的最终答复。</p></div>
+      </div>
+    </div>
+    <fieldset class="min-w-0">5分钟前</fieldset>
+  </div>
+
+  <!-- 场景 4：中断轮次（末尾无最终回复，绝不可折叠） -->
+  <div class="turn" id="turn-aborted">
+    <div data-testid="agent-response">
+      <h6 class="sr-only">智能体回复</h6>
+      <div data-step-list="true">
+        <div class="px-2 py-1" data-step-index="6010"><p>正在启动构建...</p></div>
+        <div class="relative"><div class="flex items-center"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 18 秒 ›</button></div></div>
+      </div>
+    </div>
+    <fieldset class="min-w-0">3分钟前</fieldset>
+  </div>
+
+  <!-- 场景 6（P0 回归）：含 Copy 按钮的代码块 + 结语，绝不可被误判为工作块并隐藏 -->
+  <div class="turn" id="turn-code-block">
+    <div data-testid="agent-response">
+      <h6 class="sr-only">智能体回复</h6>
+      <div data-step-list="true">
+        <div class="px-2 py-1" data-step-index="7010"><p>以下是修复后的代码片段：</p></div>
+        <div class="relative"><pre><code>console.log('keep me visible');</code></pre><button type="button">Copy</button></div>
+        <div class="px-2 py-1" data-step-index="7011"><p>运行后即可生效。</p></div>
+      </div>
+    </div>
+    <fieldset class="min-w-0">4分钟前</fieldset>
+  </div>
+
+  <!-- 场景 7（P1-1 回归）：过程区含报错横幅，绝不可自动折叠隐藏异常 -->
+  <div class="turn" id="turn-error-alert">
+    <div data-testid="agent-response">
+      <h6 class="sr-only">智能体回复</h6>
+      <div data-step-list="true">
+        <div class="px-2 py-1" data-step-index="7020"><p>准备执行脚本...</p></div>
+        <div role="alert" style="display:block;padding:6px;">Error: permission denied</div>
+        <div class="relative"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 5 秒 ›</button></div>
+        <div class="px-2 py-1" data-step-index="7021"><p>执行失败，请检查权限。</p></div>
+      </div>
+    </div>
+    <fieldset class="min-w-0">4分钟前</fieldset>
+  </div>
+
+  <!-- 场景 8（P1-6 + P2-1 回归）：纯图片最终回复 + 英文界面 + 小数秒耗时（1.5s + 2.5s = 4 秒，绝非错算成 10 秒） -->
+  <div class="turn" id="turn-media-en">
+    <div data-testid="agent-response">
+      <h6 class="sr-only">Agent said</h6>
+      <div data-step-list="true">
+        <div class="flex flex-row" data-step-index="7030">
+          <button type="button" class="thought-btn">Thought for 1.5s ›</button>
+          <div data-testid="planner-response-text"><p>Generating preview image...</p></div>
+        </div>
+        <div class="relative"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">Worked for 2.5s ›</button></div>
+        <div class="px-2 py-1" data-step-index="7031"><img alt="chart" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" style="width:40px;height:40px;display:block"></div>
+      </div>
+    </div>
+    <fieldset class="min-w-0">1m ago</fieldset>
+  </div>
+  </div>
+
+  <!-- 场景 9（P1-2 回归）：多栏分屏隔离，左屏空闲自动折叠，右屏取消按钮可见不误折 -->
+  <div data-testid="conversation-view" id="pane-left">
+    <div class="turn" id="turn-pane-left">
+      <div data-testid="agent-response">
+        <h6 class="sr-only">智能体回复</h6>
+        <div data-step-list="true">
+          <div class="px-2 py-1" data-step-index="7040"><p>左屏计划...</p></div>
+          <div class="relative"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 8 秒 ›</button></div>
+          <div class="px-2 py-1" data-step-index="7041"><p>左屏已完成。</p></div>
+        </div>
+      </div>
+      <fieldset class="min-w-0">刚刚</fieldset>
+    </div>
+    <!-- 回归：真实 Antigravity 对话面板底部常驻 permissions-selector-trigger（极速），绝不可误判为待确认弹窗导致末尾轮次不收纳 -->
+    <div data-testid="agent-input-box">
+      <button type="button" data-testid="permissions-selector-trigger" style="display:inline-flex;width:52px;height:28px;">极速</button>
+    </div>
+  </div>
+  <div data-testid="conversation-view" id="pane-right">
+    <div class="turn" id="turn-pane-right">
+      <div data-testid="agent-response">
+        <h6 class="sr-only">智能体回复</h6>
+        <div data-step-list="true">
+          <div class="px-2 py-1" data-step-index="7050"><p>右屏计划...</p></div>
+          <div class="relative"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 6 秒 ›</button></div>
+          <div class="px-2 py-1" data-step-index="7051"><p>右屏继续流式中...</p></div>
+        </div>
+      </div>
+      <fieldset class="min-w-0">刚刚</fieldset>
+    </div>
+    <button type="button" id="cancel-btn-right" data-testid="input-cancel-button" style="display:inline-block">停止</button>
+  </div>
+
+  <!-- 场景 5：运行中轮次（执行中绝不可折叠，完成后自动折叠） -->
+  <div data-testid="conversation-view" id="pane-main-stream">
+    <div class="turn" id="turn-streaming">
+      <div data-testid="agent-response">
+        <h6 class="sr-only">智能体处理中</h6>
+        <div data-step-list="true">
+          <div class="px-2 py-1" data-step-index="6020"><p>先检查运行日志...</p></div>
+          <div class="relative"><div class="flex items-center"><button type="button" class="worked-btn" data-testid="worked-for-collapsible">工作了 9 秒 ›</button></div></div>
+          <div class="px-2 py-1" data-step-index="6021"><p>正在继续流式输出中...</p></div>
+        </div>
+      </div>
+    </div>
+    <button type="button" id="cancel-btn" data-testid="input-cancel-button" style="display:inline-block">停止</button>
+  </div>
+</body>
+</html>`;
+
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(TEST_HTML);
+});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-pf-edge-'));
+const browserExe = findBrowserExe();
+
+const proc = spawn(
+  browserExe,
+  [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    '--window-size=820,900',
+    `http://127.0.0.1:${port}/`,
+  ],
+  { stdio: ['ignore', 'pipe', 'pipe'] }
+);
+
+let cdpPort = 0;
+const deadline = Date.now() + 15000;
+while (!cdpPort && Date.now() < deadline) {
+  const portFile = path.join(userDataDir, 'DevToolsActivePort');
+  if (fs.existsSync(portFile)) {
+    const firstLine = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/)[0];
+    if (Number(firstLine) > 0) cdpPort = Number(firstLine);
+  }
+  if (!cdpPort) await new Promise((r) => setTimeout(r, 150));
+}
+if (!cdpPort) throw new Error('Headless Chromium 未开启 CDP');
+
+const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json();
+const page = pages.find((p) => p.type === 'page' && p.url.includes(`127.0.0.1:${port}`));
+if (!page?.webSocketDebuggerUrl) throw new Error('未找到测试页面 target');
+
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  ws.addEventListener('open', resolve);
+  ws.addEventListener('error', reject);
+});
+
+let msgId = 1;
+function send(method, params = {}) {
+  const id = msgId++;
+  return new Promise((resolve, reject) => {
+    const onMsg = (ev) => {
+      const m = JSON.parse(String(ev.data));
+      if (m.id === id) {
+        ws.removeEventListener('message', onMsg);
+        if (m.error) reject(new Error(m.error.message || JSON.stringify(m.error)));
+        else resolve(m.result);
+      }
+    };
+    ws.addEventListener('message', onMsg);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+async function evalJs(expression) {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) {
+    throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || JSON.stringify(r.exceptionDetails));
+  }
+  return r.result?.value;
+}
+
+try {
+  await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 760, deviceScaleFactor: 2, mobile: false });
+
+  // 等待测试页完成加载后再注入脚本，避免注入到导航前的旧文档上下文
+  for (let i = 0; i < 40; i++) {
+    const ready = await evalJs(`Boolean(document.readyState === 'complete' && document.getElementById('turn-multi'))`);
+    if (ready) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  // 注入模拟 __kupaFeatures 与 cdp-process-fold.js
+  await evalJs(`(() => {
+    window.__kupaFeatures = { processFold: true };
+    window.__kupaFeatureListeners = new Set();
+    window.__kupaOnFeaturesChange = (fn) => { window.__kupaFeatureListeners.add(fn); return () => window.__kupaFeatureListeners.delete(fn); };
+    window.__kupaSetFeatures = (next) => {
+      window.__kupaFeatures = Object.assign({}, window.__kupaFeatures, next);
+      for (const fn of [...window.__kupaFeatureListeners]) fn(window.__kupaFeatures);
+    };
+  })()`);
+  await evalJs(processFoldSrc);
+  await new Promise((r) => setTimeout(r, 150));
+
+  // 校验初始 5 个场景（含无框原生样式与进度步骤置底）
+  const initCheck = await evalJs(`(() => {
+    const multiList = document.querySelector('#turn-multi [data-step-list]');
+    const multiBar = multiList.querySelector('[data-kupa-pf-bar="1"]');
+    const multiBtn = multiBar ? multiBar.querySelector('.kupa-pf-btn') : null;
+    const multiBtnCs = multiBtn ? getComputedStyle(multiBtn) : null;
+    const multiFinalEl = multiList.querySelector('[data-kupa-step-role="final"]');
+    const planHostEl = multiList.querySelector('[data-kupa-step-role="process-with-plan"]');
+    const stepPlanEl = multiList.querySelector('[data-testid="step-plan"]');
+    const stepChipEl = multiList.querySelector('[data-testid="step-plan-chip"]');
+    const lastWorkedBtn = planHostEl ? planHostEl.querySelector('[data-testid="worked-for-collapsible"]') : null;
+    const multiProcessHidden = [...multiList.querySelectorAll('[data-kupa-step-role="process"]')].every(el => getComputedStyle(el).display === 'none');
+    const multiFinalVisible = multiFinalEl ? getComputedStyle(multiFinalEl).display !== 'none' : false;
+    const stepPlanVisible = stepPlanEl ? getComputedStyle(stepPlanEl).display !== 'none' : false;
+    const stepChipVisible = stepChipEl ? getComputedStyle(stepChipEl).display !== 'none' : false;
+    const lastWorkedHidden = lastWorkedBtn ? getComputedStyle(lastWorkedBtn).display === 'none' : false;
+    const finalRect = multiFinalEl ? multiFinalEl.getBoundingClientRect() : null;
+    const planRect = stepPlanEl ? stepPlanEl.getBoundingClientRect() : null;
+    const singleThoughtHasBar = Boolean(document.querySelector('#turn-single-thought [data-kupa-pf-bar="1"]'));
+    const singleWorkHasBar = Boolean(document.querySelector('#turn-single-work [data-kupa-pf-bar="1"]'));
+    const singleWorkFinalRole = document.querySelector('#turn-single-work [data-step-index="6001"]').getAttribute('data-kupa-step-role');
+    const abortedHasBar = Boolean(document.querySelector('#turn-aborted [data-kupa-pf-bar="1"]'));
+    const abortedFolded = document.querySelector('#turn-aborted [data-step-list]').getAttribute('data-kupa-folded');
+    const streamingHasBar = Boolean(document.querySelector('#turn-streaming [data-kupa-pf-bar="1"]'));
+    return {
+      installed: Boolean(window.__agProcessFoldInstalled),
+      readyState: document.readyState,
+      multiFolded: multiList.getAttribute('data-kupa-folded'),
+      multiBarText: multiBar ? multiBar.innerText.replace(/\\s+/g, ' ').trim() : '',
+      btnBorderWidth: multiBtnCs ? multiBtnCs.borderTopWidth : '',
+      btnBg: multiBtnCs ? multiBtnCs.backgroundColor : '',
+      multiProcessCount: multiList.querySelectorAll('[data-kupa-step-role="process"]').length,
+      hasPlanHost: Boolean(planHostEl),
+      multiProcessHidden,
+      multiFinalVisible,
+      stepPlanVisible,
+      stepChipVisible,
+      lastWorkedHidden,
+      planBelowFinal: Boolean(finalRect && planRect && planRect.top >= finalRect.bottom - 2),
+      singleThoughtHasBar,
+      singleWorkHasBar,
+      singleWorkFinalRole,
+      abortedHasBar,
+      abortedFolded,
+      streamingHasBar,
+    };
+  })()`);
+  console.log('INIT_CHECK_DEBUG:', JSON.stringify(initCheck));
+
+  assert.equal(initCheck.multiFolded, 'true', '多步完成轮次必须默认折叠');
+  assert.equal(initCheck.multiProcessCount, 5, '前 5 项过程节点必须标为 process');
+  assert.equal(initCheck.hasPlanHost, true, '含步骤卡的节点必须标为 process-with-plan');
+  assert.equal(initCheck.multiProcessHidden, true, '折叠态下过程节点必须隐藏');
+  assert.equal(initCheck.multiFinalVisible, true, '最终回复必须保持可见');
+  assert.equal(initCheck.stepPlanVisible, true, '折叠态下进度步骤卡必须保持可见');
+  assert.equal(initCheck.stepChipVisible, true, '折叠态下进度步骤胶囊必须保持可见');
+  assert.equal(initCheck.lastWorkedHidden, true, '折叠态下步骤卡同行的“工作了”按钮必须隐藏');
+  assert.equal(initCheck.planBelowFinal, true, '折叠态下进度步骤卡必须位于最终回复下方');
+  assert.equal(initCheck.btnBorderWidth, '0px', '顶部按钮必须无边框以融入原生反重力 UI');
+  assert.equal(initCheck.btnBg, 'rgba(0, 0, 0, 0)', '顶部按钮静息态必须透明无底框');
+  assert.ok(initCheck.multiBarText.includes('执行过程'), '折叠条应含执行过程文案');
+  assert.ok(initCheck.multiBarText.includes('16 分钟'), `总耗时应约 16 分钟，实际: ${initCheck.multiBarText}`);
+  assert.ok(initCheck.multiBarText.includes('3 段工作'), `应标明 3 段工作，实际: ${initCheck.multiBarText}`);
+  assert.equal(initCheck.multiBarText.includes('4/4 个步骤'), false, '步骤胶囊已置底展示，顶部不再重复堆叠');
+  assert.equal(initCheck.singleThoughtHasBar, false, '单步纯思考不应生成折叠条');
+  assert.equal(initCheck.singleWorkHasBar, false, '单个原生工作块不应套娃折叠');
+  assert.equal(initCheck.singleWorkFinalRole, 'final-sep', '单个工作块后应加分隔线标记');
+  assert.equal(initCheck.abortedHasBar, false, '无最终回复的中断轮次绝不可折叠');
+  assert.equal(initCheck.abortedFolded, null);
+  assert.equal(initCheck.streamingHasBar, false, '运行中轮次绝不可折叠');
+  console.log('Test 2 (无框原生样式 + 进度步骤卡无损置底 + 5 类轮次分类) PASSED:', initCheck.multiBarText);
+
+  // 截取深色模式折叠态视觉图（仅截 #turn-multi 聚焦对比）
+  const multiClipFolded = await evalJs(`(() => {
+    const r = document.getElementById('turn-multi').getBoundingClientRect();
+    return { x: Math.max(0, r.x - 16), y: Math.max(0, r.y - 16), width: r.width + 32, height: r.height + 32, scale: 1 };
+  })()`);
+  const shotFolded = await send('Page.captureScreenshot', { format: 'png', clip: multiClipFolded });
+  fs.writeFileSync(path.join(ARTIFACT_DIR, 'v223-process-fold-dark-collapsed.png'), Buffer.from(shotFolded.data, 'base64'));
+
+  // 场景 6：点击展开 -> 验证展示、左侧时间轴线、且后续外部 DOM 变动绝不把用户展开态重新折回去
+  await evalJs(`document.querySelector('#turn-multi .kupa-pf-btn').click()`);
+  await new Promise((r) => setTimeout(r, 120));
+  // 模拟外部无关 DOM 变动触发 MutationObserver
+  await evalJs(`(() => { const d = document.createElement('div'); d.id = 'noise'; document.body.appendChild(d); d.remove(); })()`);
+  await new Promise((r) => setTimeout(r, 150));
+
+  const expandCheck = await evalJs(`(() => {
+    const multiList = document.querySelector('#turn-multi [data-step-list]');
+    const btn = multiList.querySelector('.kupa-pf-btn');
+    const processEls = [...multiList.querySelectorAll('[data-kupa-step-role="process"]')];
+    const allVisible = processEls.every(el => getComputedStyle(el).display !== 'none');
+    const firstBorder = getComputedStyle(processEls[0]).borderLeftWidth;
+    return {
+      folded: multiList.getAttribute('data-kupa-folded'),
+      ariaExpanded: btn.getAttribute('aria-expanded'),
+      label: btn.querySelector('.kupa-pf-label').textContent,
+      allVisible,
+      firstBorder,
+    };
+  })()`);
+  assert.equal(expandCheck.folded, 'false', '点击后必须保持展开态');
+  assert.equal(expandCheck.ariaExpanded, 'true');
+  assert.equal(expandCheck.label, '执行过程');
+  assert.equal(expandCheck.allVisible, true, '展开态下所有过程节点必须可见');
+  assert.ok(parseFloat(expandCheck.firstBorder) >= 1, '展开态下过程节点应具备左侧时间轴边框');
+  console.log('Test 3 (点击展开 + 抗 MutationObserver 防回折) PASSED');
+
+  // 截取深色模式展开态视觉图
+  const multiClipExpanded = await evalJs(`(() => {
+    const r = document.getElementById('turn-multi').getBoundingClientRect();
+    return { x: Math.max(0, r.x - 16), y: Math.max(0, r.y - 16), width: r.width + 32, height: r.height + 32, scale: 1 };
+  })()`);
+  const shotExpanded = await send('Page.captureScreenshot', { format: 'png', clip: multiClipExpanded });
+  fs.writeFileSync(path.join(ARTIFACT_DIR, 'v223-process-fold-dark-expanded.png'), Buffer.from(shotExpanded.data, 'base64'));
+
+  // 场景 7：运行中轮次完成 -> 自动折叠；随后再次恢复运行 -> 自动解除折叠
+  await evalJs(`(() => {
+    const st = document.getElementById('turn-streaming');
+    st.querySelector('h6').textContent = '智能体回复';
+    const fsEl = document.createElement('fieldset');
+    fsEl.textContent = '刚刚';
+    st.appendChild(fsEl);
+    document.getElementById('cancel-btn').style.display = 'none';
+  })()`);
+  await new Promise((r) => setTimeout(r, 200));
+  const becameFolded = await evalJs(`document.querySelector('#turn-streaming [data-step-list]').getAttribute('data-kupa-folded')`);
+  assert.equal(becameFolded, 'true', '运行中轮次完成后必须自动收纳过程区');
+
+  // 模拟恢复运行（重新显示停止按钮并改为处理中）
+  await evalJs(`(() => {
+    const st = document.getElementById('turn-streaming');
+    st.querySelector('h6').textContent = '智能体处理中';
+    document.getElementById('cancel-btn').style.display = 'inline-block';
+  })()`);
+  await new Promise((r) => setTimeout(r, 200));
+  const resumedFolded = await evalJs(`document.querySelector('#turn-streaming [data-step-list]').getAttribute('data-kupa-folded')`);
+  assert.equal(resumedFolded, null, '轮次恢复运行时必须自动解开折叠');
+  console.log('Test 4 (运行完成自动收纳 + 恢复运行自动解开) PASSED');
+
+  // 场景 8：浅色模式截图（点击收起 #turn-multi）
+  await evalJs(`(() => {
+    document.documentElement.classList.add('light');
+    document.querySelector('#turn-multi .kupa-pf-btn').click();
+  })()`);
+  await new Promise((r) => setTimeout(r, 120));
+  const lightClip = await evalJs(`(() => {
+    const r = document.getElementById('turn-multi').getBoundingClientRect();
+    return { x: Math.max(0, r.x - 16), y: Math.max(0, r.y - 16), width: r.width + 32, height: r.height + 32, scale: 1 };
+  })()`);
+  const shotLight = await send('Page.captureScreenshot', { format: 'png', clip: lightClip });
+  fs.writeFileSync(path.join(ARTIFACT_DIR, 'v223-process-fold-light-collapsed.png'), Buffer.from(shotLight.data, 'base64'));
+
+  // 场景 7b：独立审查 P0/P1/P2 全量边界回归校验
+  const edgeCheck = await evalJs(`(() => {
+    const codeBlockFolded = document.querySelector('#turn-code-block [data-step-list]').getAttribute('data-kupa-folded');
+    const codePreVisible = getComputedStyle(document.querySelector('#turn-code-block pre')).display !== 'none';
+    const errAlertFolded = document.querySelector('#turn-error-alert [data-step-list]').getAttribute('data-kupa-folded');
+    const mediaEnFolded = document.querySelector('#turn-media-en [data-step-list]').getAttribute('data-kupa-folded');
+    const mediaEnBar = document.querySelector('#turn-media-en [data-kupa-pf-bar="1"]')?.innerText?.replace(/\\s+/g, ' ')?.trim() || '';
+    const paneLeftFolded = document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded');
+    const paneRightFolded = document.querySelector('#turn-pane-right [data-step-list]').getAttribute('data-kupa-folded');
+    return { codeBlockFolded, codePreVisible, errAlertFolded, mediaEnFolded, mediaEnBar, paneLeftFolded, paneRightFolded };
+  })()`);
+  assert.equal(edgeCheck.codeBlockFolded, null, 'P0: 含 Copy 按钮的代码块绝不可触发折叠');
+  assert.equal(edgeCheck.codePreVisible, true, 'P0: 代码块必须保持可见');
+  assert.equal(edgeCheck.errAlertFolded, null, 'P1-1: 含错误横幅的过程区绝不可自动折叠');
+  assert.equal(edgeCheck.mediaEnFolded, 'true', 'P1-6: 纯图片英文最终回复必须正常收纳');
+  assert.ok(edgeCheck.mediaEnBar.includes('4 秒'), `P2-1: 1.5s + 2.5s 必须准确折算为 4 秒，实际: ${edgeCheck.mediaEnBar}`);
+  assert.equal(edgeCheck.paneLeftFolded, 'true', 'P1-2: 分屏左窗空闲轮次必须独立折叠');
+  assert.equal(edgeCheck.paneRightFolded, null, 'P1-2: 分屏右窗取消按钮可见时不可折叠');
+
+  // P1-4: 仅通过 style 属性隐藏右屏取消按钮（无 childList 变更）+ 仅通过 textNode.nodeValue 原地修改时长
+  await evalJs(`(() => {
+    document.getElementById('cancel-btn-right').style.display = 'none';
+    const btn = document.querySelector('#turn-media-en [data-testid="worked-for-collapsible"]');
+    btn.firstChild.nodeValue = 'Worked for 4.5s ›';
+  })()`);
+  await new Promise((r) => setTimeout(r, 180));
+  const attrAndCharCheck = await evalJs(`({
+    paneRightNowFolded: document.querySelector('#turn-pane-right [data-step-list]').getAttribute('data-kupa-folded'),
+    mediaEnBarUpdated: document.querySelector('#turn-media-en [data-kupa-pf-bar="1"]')?.innerText?.replace(/\\s+/g, ' ')?.trim() || '',
+  })`);
+  assert.equal(attrAndCharCheck.paneRightNowFolded, 'true', 'P1-4: 纯 style.display 隐藏取消按钮必须即时感知并折叠');
+  assert.ok(attrAndCharCheck.mediaEnBarUpdated.includes('6 秒'), `P1-4: textNode.nodeValue 原地改字后应更新为 6 秒，实际: ${attrAndCharCheck.mediaEnBarUpdated}`);
+  console.log('Test 4b (P0 代码块防误吞 + P1 异常/纯图/分屏/属性文本监听 + P2 小数秒) PASSED');
+
+  // 场景 7c（v2.3.5 回归）：鼠标悬停「1 个任务正在运行」弹出非模态 role="dialog" 后台任务气泡绝不可触发展开弹跳 + 切对话 0ms 同步折叠
+  await evalJs(`(() => {
+    const pop1 = document.createElement('div');
+    pop1.id = 'bg-task-popover';
+    pop1.setAttribute('role', 'dialog');
+    pop1.setAttribute('data-side', 'top');
+    pop1.setAttribute('data-align', 'start');
+    pop1.style.cssText = 'position:fixed;left:40px;top:40px;width:240px;height:60px;background:#1a1b1f;';
+    pop1.textContent = '后台任务 >_ 编译并验证内嵌 CEF 修复单元测试';
+    document.body.appendChild(pop1);
+
+    const pop2 = document.createElement('div');
+    pop2.id = 'plain-nonmodal-popover';
+    pop2.setAttribute('role', 'dialog');
+    pop2.style.cssText = 'position:fixed;left:40px;top:110px;width:200px;height:40px;background:#1a1b1f;';
+    pop2.textContent = '模型选择器浮层';
+    document.body.appendChild(pop2);
+  })()`);
+  await new Promise((r) => setTimeout(r, 140));
+  const afterHoverPopovers = await evalJs(`({
+    paneLeftFolded: document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded'),
+    paneRightFolded: document.querySelector('#turn-pane-right [data-step-list]').getAttribute('data-kupa-folded'),
+  })`);
+  assert.equal(afterHoverPopovers.paneLeftFolded, 'true', '非模态后台任务悬停气泡绝不可触发展开弹跳（左屏）');
+  assert.equal(afterHoverPopovers.paneRightFolded, 'true', '非模态后台任务悬停气泡绝不可触发展开弹跳（右屏）');
+
+  // 验证真正的阻塞 alertdialog 仍受保护，且移除后恢复折叠
+  await evalJs(`(() => {
+    document.getElementById('bg-task-popover')?.remove();
+    document.getElementById('plain-nonmodal-popover')?.remove();
+    const ad = document.createElement('div');
+    ad.id = 'real-alert-dialog';
+    ad.setAttribute('role', 'alertdialog');
+    ad.style.cssText = 'position:fixed;left:40px;top:40px;width:260px;height:80px;background:#1a1b1f;';
+    ad.innerHTML = '<span>确认授权</span><button type="button">允许</button>';
+    document.body.appendChild(ad);
+  })()`);
+  await new Promise((r) => setTimeout(r, 140));
+  const duringAlertDialog = await evalJs(`document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded')`);
+  assert.equal(duringAlertDialog, null, '真实 alertdialog 弹窗出现时仍应保护末尾轮次不折叠');
+  await evalJs(`document.getElementById('real-alert-dialog')?.remove()`);
+  await new Promise((r) => setTimeout(r, 140));
+  const afterAlertDismiss = await evalJs(`document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded')`);
+  assert.equal(afterAlertDismiss, 'true', 'alertdialog 关闭后应重新折叠');
+
+  // 切对话新插入 conversation-view 时在微任务内（远早于旧版 80ms）即同步完成折叠，彻底消除先展开再猛跳
+  const syncFoldCheck = await evalJs(`(async () => {
+    const pane = document.createElement('div');
+    pane.id = 'pane-switched-new';
+    pane.setAttribute('data-testid', 'conversation-view');
+    pane.innerHTML = '<div class="turn"><div data-testid="agent-response"><h6 class="sr-only">智能体回复</h6><div data-step-list="true"><div data-step-index="9001"><p>切对话后的过程汇报...</p></div><div class="relative"><button type="button" data-testid="worked-for-collapsible">工作了 10 分钟 ›</button></div><div data-step-index="9002"><p>切对话后的最终回答。</p></div></div></div><fieldset>刚刚</fieldset></div>';
+    document.body.appendChild(pane);
+    // 仅等待 1 个微任务（0ms，未到任何 setTimeout(80)），验证已在 Paint 前同步折叠！
+    await Promise.resolve();
+    await Promise.resolve();
+    return {
+      foldedImmediately: pane.querySelector('[data-step-list]').getAttribute('data-kupa-folded'),
+      hasBarImmediately: Boolean(pane.querySelector('[data-kupa-pf-bar="1"]')),
+    };
+  })()`);
+  assert.equal(syncFoldCheck.foldedImmediately, 'true', '切换对话新挂载回复块必须在微任务阶段（Paint 前）即同步完成折叠');
+  assert.equal(syncFoldCheck.hasBarImmediately, true, '切换对话首帧即应挂载执行过程折叠条');
+  await evalJs(`document.getElementById('pane-switched-new')?.remove()`);
+
+  // 场景 7d（v2.3.6 回归）：后台任务完成折叠行（「打包并安装 ... finished ›」）及其前序中间汇报必须一并收入「执行过程」
+  const bgDoneCheck = await evalJs(`(async () => {
+    const pane = document.createElement('div');
+    pane.id = 'pane-bg-task-done';
+    pane.setAttribute('data-testid', 'conversation-view');
+    pane.innerHTML = '<div class="turn"><div data-testid="agent-response"><h6 class="sr-only">智能体回复</h6><div data-step-list="true"><div class="relative"><button type="button" data-testid="worked-for-collapsible">工作了 16 分钟 ›</button></div><div data-step-index="9101"><p>正在后台打包安装 V4.1 插件，完成后我将立即交付优化总结。</p></div><div data-step-index="9102"><button type="button" aria-expanded="false">打包并安装 PhantomWin V4.1 插件 finished ›</button></div><div data-step-index="9103"><p>V4.1 已全部完成并安装就绪。</p></div></div></div><fieldset>刚刚</fieldset></div>';
+    document.body.appendChild(pane);
+    await Promise.resolve();
+    await Promise.resolve();
+    const s9101 = pane.querySelector('[data-step-index="9101"]');
+    const s9102 = pane.querySelector('[data-step-index="9102"]');
+    const s9103 = pane.querySelector('[data-step-index="9103"]');
+    const res = {
+      folded: pane.querySelector('[data-step-list]').getAttribute('data-kupa-folded'),
+      role9101: s9101.getAttribute('data-kupa-step-role'),
+      role9102: s9102.getAttribute('data-kupa-step-role'),
+      role9103: s9103.getAttribute('data-kupa-step-role'),
+      hidden9101: getComputedStyle(s9101).display === 'none',
+      hidden9102: getComputedStyle(s9102).display === 'none',
+      visible9103: getComputedStyle(s9103).display !== 'none',
+    };
+    pane.remove();
+    return res;
+  })()`);
+  assert.equal(bgDoneCheck.folded, 'true', '含后台任务完成行的完成轮次必须自动折叠');
+  assert.equal(bgDoneCheck.role9101, 'process', '后台任务前的中间汇报必须归入 process 折叠隐藏');
+  assert.equal(bgDoneCheck.role9102, 'process', '后台任务 finished 折叠行必须归入 process 折叠隐藏');
+  assert.equal(bgDoneCheck.role9103, 'final', '最终正文答复必须保留为 final');
+  assert.equal(bgDoneCheck.hidden9101, true);
+  assert.equal(bgDoneCheck.hidden9102, true);
+  assert.equal(bgDoneCheck.visible9103, true);
+  console.log('Test 4c (v2.3.5/v2.3.6 后台任务悬停防弹跳 + 0ms 同步收纳 + 后台任务完成行归拢) PASSED');
+
+  // 场景 9：热关闭 -> 零残留卸载 -> 再热开启重注入恢复（ON -> OFF -> ON 完整闭环）
+  await evalJs(`window.__kupaSetFeatures({ processFold: false })`);
+  await new Promise((r) => setTimeout(r, 100));
+  const afterDestroy = await evalJs(`({
+    installed: Boolean(window.__agProcessFoldInstalled),
+    styleExists: Boolean(document.getElementById('kupa-process-fold-style')),
+    barCount: document.querySelectorAll('[data-kupa-pf-bar="1"]').length,
+    foldedCount: document.querySelectorAll('[data-kupa-folded]').length,
+    roleCount: document.querySelectorAll('[data-kupa-step-role]').length,
+  })`);
+  assert.deepEqual(afterDestroy, { installed: false, styleExists: false, barCount: 0, foldedCount: 0, roleCount: 0 });
+
+  await evalJs(`window.__kupaSetFeatures({ processFold: true })`);
+  await evalJs(processFoldSrc);
+  await new Promise((r) => setTimeout(r, 120));
+  const afterReenable = await evalJs(`({
+    installed: Boolean(window.__agProcessFoldInstalled),
+    multiFolded: document.querySelector('#turn-multi [data-step-list]').getAttribute('data-kupa-folded'),
+  })`);
+  assert.deepEqual(afterReenable, { installed: true, multiFolded: 'true' });
+  console.log('Test 5 (ON -> OFF -> ON 零残留热卸载与重注入闭环) PASSED');
+  console.log('ALL_PROCESS_FOLD_TESTS_PASSED');
+} finally {
+  try { ws.close(); } catch {}
+  try { proc.kill(); } catch {}
+  server.close();
+  await new Promise((r) => setTimeout(r, 350));
+  try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch {}
+}

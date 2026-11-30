@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  buildUsageSummary,
+  createQuotaUsageService,
+  detectCacheDrops,
+  formatResetCountdown,
+  parseQuotaPools,
+  parseTranscriptJsonlUsage,
+} from '../lib/quota-usage.mjs';
+import {
+  cleanBrainCache,
+  exportConversationToFile,
+  renderConversationMarkdown,
+  scanBrainCache,
+} from '../lib/workspace-tools.mjs';
+
+const results = [];
+async function run(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    results.push({ name, ok: false, err: err?.stack || String(err) });
+    console.error(`FAIL: ${name}\n`, err);
+  }
+}
+
+const tmpRoot = mkdtempSync(join(tmpdir(), 'kupa-v220-qwc-'));
+
+try {
+  await run('1. parseQuotaPools keeps pools stable across balance changes & handles protobuf3 omitted 0', () => {
+    const now = Date.parse('2026-11-28T16:00:00Z');
+    const makeCfg = (claudeRem) => ({
+      userStatus: {
+        planStatus: { planInfo: { planName: 'Pro' }, availablePromptCredits: 500 },
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            { label: 'Gemini 4 Neon (High)', modelOrAlias: { model: 'M1' }, quotaInfo: { remainingFraction: 0.967, resetTime: '2026-11-28T18:30:00Z' } },
+            { label: 'Gemini 3.8 Flash (Medium)', modelOrAlias: { model: 'M3' }, quotaInfo: { remainingFraction: 0.967, resetTime: '2026-11-28T18:30:00Z' } },
+            { label: 'Claude Opus 5.5 (High)', modelOrAlias: { model: 'M4' }, quotaInfo: claudeRem === 0 ? { resetTime: '2026-11-28T20:00:00Z' } : { remainingFraction: claudeRem, resetTime: '2026-11-28T20:00:00Z' } },
+            { label: 'GPT-OSS 120B (Medium)', modelOrAlias: { model: 'M5' }, quotaInfo: { remainingFraction: 1, resetTime: '2026-11-28T20:00:00Z' } },
+          ],
+        },
+      },
+    });
+    const at100 = parseQuotaPools(makeCfg(1), { nowMs: now });
+    const at90 = parseQuotaPools(makeCfg(0.9), { nowMs: now });
+    const at0 = parseQuotaPools(makeCfg(0), { nowMs: now });
+    // Pool count remains stable (3: Gemini / Claude / GPT) whether Claude is 100%, 90%, or 0%
+    assert.equal(at100.pools.length, 3);
+    assert.equal(at90.pools.length, 3);
+    assert.equal(at0.pools.length, 3);
+    assert.equal(at0.pools[1].name, 'Claude 系列');
+    assert.equal(at0.pools[1].remainingPct, 0);
+    assert.equal(at0.pools[1].status, 'critical');
+    assert.equal(formatResetCountdown('2026-11-28T16:00:30Z', now), '即将重置');
+  });
+
+  await run('2. detectCacheDrops flags sustained drop (>=2 consecutive turns) & ignores single shard cold-miss / short model switch', () => {
+    const entries = [
+      { stepIndices: [1], chatModel: { model: 'g4', usage: { inputTokens: 15000, cacheReadTokens: 85000 }, chatStartMetadata: { createdAt: '2026-11-28T10:01:00Z', checkpointIndex: '0' } } },
+      // Single-turn shard cold miss immediately recovering -> MUST NOT false alarm!
+      { stepIndices: [2], chatModel: { model: 'g4', usage: { inputTokens: 90000, cacheReadTokens: 0 }, chatStartMetadata: { createdAt: '2026-11-28T10:02:00Z', checkpointIndex: '0' } } },
+      { stepIndices: [3], chatModel: { model: 'g4', usage: { inputTokens: 12000, cacheReadTokens: 88000 }, chatStartMetadata: { createdAt: '2026-11-28T10:03:00Z', checkpointIndex: '0' } } },
+      // Genuine sustained drop (2 consecutive cold turns within 2 mins on same model & checkpoint) -> MUST FLAG!
+      { stepIndices: [4], chatModel: { model: 'g4', usage: { inputTokens: 90000, cacheReadTokens: 10000 }, chatStartMetadata: { createdAt: '2026-11-28T10:04:00Z', checkpointIndex: '0' } } },
+      { stepIndices: [5], chatModel: { model: 'g4', usage: { inputTokens: 88000, cacheReadTokens: 12000 }, chatStartMetadata: { createdAt: '2026-11-28T10:05:00Z', checkpointIndex: '0' } } },
+      // Warm again on g4
+      { stepIndices: [6], chatModel: { model: 'g4', usage: { inputTokens: 20000, cacheReadTokens: 80000 }, chatStartMetadata: { createdAt: '2026-11-28T10:06:00Z', checkpointIndex: '0' } } },
+      // Short (<8k) request on different model 'claude' MUST reset boundary
+      { stepIndices: [7], chatModel: { model: 'claude', usage: { inputTokens: 1000, cacheReadTokens: 0 }, chatStartMetadata: { createdAt: '2026-11-28T10:07:00Z', checkpointIndex: '0' } } },
+      { stepIndices: [8], chatModel: { model: 'g4', usage: { inputTokens: 90000, cacheReadTokens: 10000 }, chatStartMetadata: { createdAt: '2026-11-28T10:08:00Z', checkpointIndex: '0' } } },
+      { stepIndices: [9], chatModel: { model: 'g4', usage: { inputTokens: 90000, cacheReadTokens: 10000 }, chatStartMetadata: { createdAt: '2026-11-28T10:09:00Z', checkpointIndex: '0' } } },
+    ];
+    const drops = detectCacheDrops(entries, { convId: 'conv-1' });
+    assert.equal(drops.length, 1);
+    assert.equal(drops[0].prevPct, 88);
+    assert.equal(drops[0].currPct, 12);
+    // Past timestamp (>1 min ago) must NOT claim "即将重置"
+    assert.equal(formatResetCountdown('2026-11-28T10:00:00Z', Date.parse('2026-11-28T12:00:00Z')), '');
+  });
+
+  await run('3. Usage stats align cacheWriteTokens denominator & empty transcript falls back to LS', async () => {
+    const brainDir = join(tmpRoot, 'brain-usage');
+    const dataDir = join(tmpRoot, 'data-usage');
+    const convId = '11111111-1111-1111-1111-111111111111';
+    const logsDir = join(brainDir, convId, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    const nowIso = new Date().toISOString();
+    // Transcript with ONLY USER_INPUT must NOT block LS fallback!
+    writeFileSync(join(logsDir, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', created_at: nowIso, content: 'hi' }) + '\n', 'utf8');
+
+    let lsFallbackCalls = 0;
+    const svc = createQuotaUsageService({
+      getLsConfigFn: () => ({ addr: '127.0.0.1:9999', csrf: 'x' }),
+      getDataDirFn: () => dataDir,
+      getBrainDirFn: () => brainDir,
+      invokeRpcFn: async (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return { trajectorySummaries: { [convId]: { stepCount: 2, lastModifiedTime: nowIso } } };
+        }
+        return {};
+      },
+      streamGeneratorMetaFn: async () => {
+        lsFallbackCalls++;
+        return {
+          generatorMetadatas: [
+            {
+              chatModel: {
+                model: 'g4',
+                usage: { inputTokens: 2000, cacheReadTokens: 8000, cacheWriteTokens: 10000, outputTokens: 100 },
+                chatStartMetadata: { createdAt: nowIso },
+              },
+            },
+          ],
+        };
+      },
+    });
+
+    const summary = await svc.getUsageStats({ force: true });
+    assert.equal(lsFallbackCalls, 1);
+    assert.equal(summary.today.totalTokens, 20100);
+    assert.equal(summary.today.cacheHitRate, 40);
+    assert.equal(summary.heatmap.length, 84);
+  });
+
+  await run('4. Brain Cleaner blocks cross-session junctions, protects fresh scratch files & locks scanToken', () => {
+    const brainDir = join(tmpRoot, 'brain-clean');
+    const nowMs = Date.now();
+    const oldTime = new Date(nowMs - 72 * 3600 * 1000);
+
+    const oldConvId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const freshSubConvId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const protectedConvId = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+
+    // Protected target conversation (also referenced by a junction trap inside oldConv!)
+    const protDir = join(brainDir, protectedConvId);
+    mkdirSync(join(protDir, 'tasks'), { recursive: true });
+    writeFileSync(join(protDir, 'tasks', 'keep-me.log'), 'protected', 'utf8');
+
+    // Old cleanable conversation with valid scratch + junction trap in .system_generated -> protDir
+    const oldDir = join(brainDir, oldConvId);
+    mkdirSync(join(oldDir, 'scratch'), { recursive: true });
+    writeFileSync(join(oldDir, 'scratch', 'old.js'), 'x'.repeat(2048));
+    writeFileSync(join(oldDir, 'plan.md'), '# Keep Plan');
+    utimesSync(join(oldDir, 'scratch', 'old.js'), oldTime, oldTime);
+    utimesSync(join(oldDir, 'scratch'), oldTime, oldTime);
+    utimesSync(join(oldDir, 'plan.md'), oldTime, oldTime);
+    utimesSync(oldDir, oldTime, oldTime);
+    try {
+      symlinkSync(protDir, join(oldDir, '.system_generated'), 'junction');
+    } catch {}
+    utimesSync(oldDir, oldTime, oldTime);
+
+    // Conversation with old root mtime (72h) BUT freshly modified scratch file (now!) -> MUST BE PROTECTED!
+    const freshSubDir = join(brainDir, freshSubConvId);
+    mkdirSync(join(freshSubDir, 'scratch'), { recursive: true });
+    writeFileSync(join(freshSubDir, 'scratch', 'working.js'), 'y'.repeat(4096));
+    utimesSync(freshSubDir, oldTime, oldTime);
+
+    const scan = scanBrainCache({ brainDir, minAgeHours: 24, nowMs });
+    assert.ok(scan.scanToken);
+    assert.equal(scan.cleanableConversationCount, 1);
+    assert.equal(scan.reclaimableBytes, 2048);
+
+    // Touch old.js AFTER scan preview -> scanToken clean must detect change and skip!
+    writeFileSync(join(oldDir, 'scratch', 'old.js'), 'x'.repeat(2048) + 'new');
+    const skippedRes = cleanBrainCache({ brainDir, minAgeHours: 24, scanToken: scan.scanToken, nowMs: Date.now() });
+    assert.equal(skippedRes.removedCount, 0);
+    assert.equal(skippedRes.skippedChanged, 1);
+    assert.equal(existsSync(join(oldDir, 'scratch', 'old.js')), true);
+
+    // Re-backdate & clean cleanly
+    utimesSync(join(oldDir, 'scratch', 'old.js'), oldTime, oldTime);
+    utimesSync(join(oldDir, 'scratch'), oldTime, oldTime);
+    utimesSync(oldDir, oldTime, oldTime);
+    const scan2 = scanBrainCache({ brainDir, minAgeHours: 24, nowMs });
+    const cleanRes = cleanBrainCache({ brainDir, minAgeHours: 24, scanToken: scan2.scanToken, nowMs });
+    assert.equal(cleanRes.freedBytes, 2048 + 3);
+    assert.equal(existsSync(join(oldDir, 'scratch')), false);
+    assert.equal(existsSync(join(oldDir, 'plan.md')), true);
+    assert.equal(existsSync(join(protDir, 'tasks', 'keep-me.log')), true);
+    assert.equal(existsSync(join(freshSubDir, 'scratch', 'working.js')), true);
+  });
+
+  await run('5. Markdown export matches full log by step_index, preserves triple newlines & uses exclusive wx', async () => {
+    const brainDir = join(tmpRoot, 'brain-export');
+    const outDir = join(tmpRoot, 'downloads');
+    const convId = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+    const logsDir = join(brainDir, convId, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+
+    const codeBody = '```txt\nline1\n\n\nline2\n```';
+    const compact = [
+      JSON.stringify({ step_index: 10, type: 'PLANNER_RESPONSE', model: 'g4', content: 'short...', truncated_fields: ['content'] }),
+    ].join('\n') + '\n';
+    // Misaligned line numbers: step 9 on line 0, step 10 on line 1!
+    const full = [
+      JSON.stringify({ step_index: 9, type: 'PLANNER_RESPONSE', model: 'g4', content: 'WRONG_STEP_9' }),
+      JSON.stringify({ step_index: 10, type: 'PLANNER_RESPONSE', model: 'g4', content: codeBody }),
+    ].join('\n') + '\n';
+
+    writeFileSync(join(logsDir, 'transcript.jsonl'), compact, 'utf8');
+    writeFileSync(join(logsDir, 'transcript_full.jsonl'), full, 'utf8');
+
+    const mdRes = await renderConversationMarkdown({ conversationId: convId, brainDir, title: '代码换行验证' });
+    assert.ok(mdRes.markdown.includes(codeBody), 'Must preserve exact triple newlines inside code block');
+    assert.ok(!mdRes.markdown.includes('WRONG_STEP_9'), 'Must pair by step_index rather than raw line number');
+
+    const e1 = await exportConversationToFile({ conversationId: convId, brainDir, outputDir: outDir, title: '同分导出', nowMs: 1700000000000 });
+    const e2 = await exportConversationToFile({ conversationId: convId, brainDir, outputDir: outDir, title: '同分导出', nowMs: 1700000000000 });
+    assert.notEqual(e1.filePath, e2.filePath);
+    assert.equal(existsSync(e1.filePath), true);
+    assert.equal(existsSync(e2.filePath), true);
+  });
+} finally {
+  rmSync(tmpRoot, { recursive: true, force: true });
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed`);
+if (failed.length > 0) process.exit(1);

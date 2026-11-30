@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+/**
+ * Kupa CN Toolkit — Repo-Native Whitelist Release Packager
+ *
+ * Packages ONLY the explicit runtime whitelist (never tests/, scripts/, docs/,
+ * root package.json, .git/, or .github/) so Release ZIPs remain 100% compatible
+ * with already-shipped install.ps1 / install.sh and self-updater.mjs.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deflateRawSync } from 'node:zlib';
+import { collectRuntimeFiles } from './check-architecture.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DRY_RUN = process.argv.includes('--dry-run');
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildZipBuffer(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name.replace(/\\/g, '/'), 'utf8');
+    const compressed = deflateRawSync(data, { level: 6 });
+    const crc = crc32(data);
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+
+    locals.push(local, compressed);
+    centrals.push(central);
+    offset += local.length + compressed.length;
+  }
+
+  const centralBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, centralBuf, eocd]);
+}
+
+const plugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
+const version = String(plugin.version || '');
+assert.match(version, /^\d+\.\d+\.\d+$/, `Invalid plugin.json version: ${version}`);
+
+const runtimeFiles = collectRuntimeFiles(REPO_ROOT);
+const zipEntries = runtimeFiles.map((f) => ({
+  name: f.relPath,
+  data: fs.readFileSync(f.full),
+}));
+
+// Enforce strict exclusion of engineering dirs from Release ZIP
+for (const e of zipEntries) {
+  assert.ok(!/^(?:scripts|tools|tests|docs|\.git|\.github)\//i.test(e.name), `工程目录混入发布包: ${e.name}`);
+  assert.ok(e.name !== 'package.json', '根 package.json 禁止混入发布包');
+}
+
+const zipBuf = buildZipBuffer(zipEntries);
+const sha256 = createHash('sha256').update(zipBuf).digest('hex');
+
+const tmpStage = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-release-dry-'));
+try {
+  const zipPath = path.join(tmpStage, `kupa-cn-toolkit-v${version}.zip`);
+  const extractDir = path.join(tmpStage, 'extracted');
+  fs.writeFileSync(zipPath, zipBuf);
+
+  if (process.platform === 'win32') {
+    const ps1Path = path.join(REPO_ROOT, 'install.ps1');
+    const checkCmd = [
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+      `[System.IO.Compression.ZipFile]::ExtractToDirectory('${zipPath.replace(/'/g, "''")}', '${extractDir.replace(/'/g, "''")}')`,
+      '$errs = $null',
+      `[void][System.Management.Automation.Language.Parser]::ParseFile('${ps1Path.replace(/'/g, "''")}', [ref]$null, [ref]$errs)`,
+      "if ($errs -and $errs.Count -gt 0) { throw ('install.ps1 AST error: ' + ($errs | Out-String)) }",
+    ].join('; ');
+    execFileSync('powershell', ['-NoProfile', '-Command', checkCmd], { encoding: 'utf8' });
+  }
+
+  const installSh = fs.readFileSync(path.join(REPO_ROOT, 'install.sh'), 'utf8');
+  assert.ok(!installSh.includes('\r'), 'install.sh 不得包含 CRLF');
+
+  console.log(
+    JSON.stringify(
+      {
+        mode: DRY_RUN ? 'dry-run' : 'stage',
+        version,
+        fileCount: zipEntries.length,
+        zipBytes: zipBuf.length,
+        sha256,
+      },
+      null,
+      2
+    )
+  );
+  if (!DRY_RUN) {
+    console.log('NOTE: Use --dry-run to validate packaging locally; pushing/releasing stays manual.');
+  }
+} finally {
+  fs.rmSync(tmpStage, { recursive: true, force: true });
+}

@@ -1,0 +1,541 @@
+import { PLUGIN_ROOT as __H_ROOT, toFileUrl as __toFileUrl, getTestArtifactDir as __getArtifactDir, readPluginVersion as __readPluginVersion } from './_helpers.mjs';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const require = createRequire(import.meta.url);
+const PLUGIN_ROOT = __H_ROOT;
+const locEngine = require(path.join(PLUGIN_ROOT, 'vendor', 'antigravity-desktop-cn', 'localization_engine.js'));
+const { createCdpBundleBuilder } = await import(`file:///${PLUGIN_ROOT.replace(/\\/g, '/')}/lib/cdp-injector.mjs`);
+
+// 1. Validate generated JS syntax & dictionary integrity
+const dictEn = locEngine.loadDictionary('english');
+assert.equal(dictEn['Leaving Soon'], '即将下线');
+assert.equal(dictEn['Load older messages'], '加载较早消息');
+assert.equal(dictEn['Waiting for subagent'], '正在等待子智能体');
+assert.equal(dictEn['Not started'], '未开始');
+assert.equal(dictEn['Swarm'], '蜂群');
+assert.equal(dictEn['Orchestrator'], '编排器');
+
+const locJs = locEngine.generateJs('english');
+new vm.Script(locJs, { filename: 'localization_236.js' });
+const locJsHidden = locEngine.generateJs('hidden');
+new vm.Script(locJsHidden, { filename: 'localization_236_hidden.js' });
+
+const builder = createCdpBundleBuilder({ pluginRoot: PLUGIN_ROOT });
+const bundle = builder.buildBundle({ enableCn: true });
+new vm.Script(bundle.source, { filename: 'cdp_bundle_236.js' });
+assert.ok(bundle.source.includes('__agCnLocalizationDestroy'), 'CDP bundle 应包含清理钩子');
+console.log('PASS [1] 词典完整性与生成脚本语法编译校验');
+
+// 2. Real Headless Edge DOM verification
+const edgeCandidates = [
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+];
+const browserExe = edgeCandidates.find((p) => fs.existsSync(p));
+assert.ok(browserExe, '未找到 Edge/Chrome 可执行文件');
+
+const testHtml = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Antigravity 2.36 CN Test</title></head>
+<body>
+  <div data-testid="model-selector-panel">
+    <div class="row">
+      <span>Gemini 4 Argon</span>
+      <span data-testid="effort">Medium</span>
+      <div class="bg-secondary rounded-full"><span id="tag-leaving">Leaving Soon</span></div>
+      <div id="tip-argon" class="max-w-[200px]">The original Gemini 4 model for advanced workflows. Leaving on Nov 30.</div>
+    </div>
+    <div class="row">
+      <span>Gemini 3.8 Flash</span>
+      <div id="tip-flash" class="max-w-[200px]">Use Hydrogen for better quality with lower quota usage. Leaving on Nov 30.</div>
+    </div>
+    <div class="row">
+      <div id="tip-future-1" class="max-w-[200px]">Use Hydrogen for better quality with lower quota usage. Leaving on Dec 15.</div>
+      <div id="tip-future-2" class="max-w-[200px]">The original Gemini 5 model for advanced workflows. Leaving on Jan 5, 2027.</div>
+      <div id="tip-future-3" class="max-w-[200px]">Legacy-X will be removed from Antigravity on March 1, 2027.</div>
+      <div id="tip-future-4" class="max-w-[200px]">For speed and efficiency in execution tasks. Leaving on Feb 28.</div>
+      <div id="tip-offload" class="max-w-[200px]">Offloads routine steps to a faster executor. Same quality, fewer tokens used.</div>
+    </div>
+  </div>
+
+  <button id="btn-model-trigger" data-testid="model-selector-trigger" aria-label="Select model, current: Gemini 4 Neon Extra High">Gemini 4 Neon Extra High</button>
+  <button id="btn-perm-trigger" aria-label="Agent permissions preset selector, current: Turbo">Turbo</button>
+  <button id="btn-perm-disabled" aria-label="Agent permissions preset: Turbo, Permissions cannot be changed while the agent is running">Turbo</button>
+  <div role="tooltip" id="tip-perm-running"><span>Permissions cannot be changed while the agent is running</span></div>
+  <div id="dyn-perm-override">This project overrides your global permission settings.</div>
+  <div id="dyn-needing-input">3 needing your input</div>
+  <div id="dyn-quota-reached">Your quota for this model has been reached.</div>
+  <div id="dyn-caught-up">You're all caught up</div>
+  <button id="btn-approve-run">Approve &amp; run</button>
+  <div id="dyn-unfold-lines">Unfold lines 10-45</div>
+  <div id="dyn-save-proj-err">Failed to save project settings: network timeout</div>
+  <button id="btn-perm-item" aria-label="Agent permissions preset: Default, Ask before sensitive operations.">Default</button>
+
+  <button id="btn-load-older" data-testid="load-older-messages-button" aria-label="Load older messages, showing 180 of 1271">Load older messages</button>
+  <div id="older-loading">Loading older messages\u2026</div>
+  <div id="older-err">Couldn't load older messages · Retry</div>
+  <div id="older-empty">No messages in last 40 steps · Load more</div>
+
+  <div id="wait-sub">Waiting for subagent</div>
+  <div id="wait-bg">Waiting for 2 background tasks</div>
+  <div id="wait-timer">Waiting for 3 timers</div>
+  <div id="wait-approve">Waiting for approval to run: npm test</div>
+  <div id="wait-input">Waiting for your input (confirm)</div>
+
+  <div data-testid="step-plan">
+    <ol id="plan-ol" aria-label="Plan, 2 of 4 steps done">
+      <li data-testid="step-plan-item"><span id="step-not-started">Not started</span></li>
+    </ol>
+  </div>
+  <button id="plan-chip" data-testid="step-plan-chip" aria-label="2/4 steps · 1 failed. Hide plan">2/4 steps · 1 failed</button>
+
+  <span id="tip-new-conv">Opens the New Conversation screen for this project</span>
+  <span id="tip-edit-title">Edits the conversation title</span>
+  <div id="attr-pinned" aria-label="Pinned Actions"></div>
+  <button id="attr-more" aria-label="More options for Gemini"></button>
+  <div id="attr-turn" aria-label="Turn 3 of 22"></div>
+  <div id="attr-proj" aria-label="Project: Gemini"></div>
+  <div id="tab-swarm" title="Swarm">Swarm</div>
+  <button id="btn-close-swarm" aria-label="Close Swarm"></button>
+  <div id="refs-more">Showing first 12 references</div>
+  <div id="browser-latest">Showing latest 5 browser steps</div>
+  <div id="open-sub">Open Subagent: Codebase Researcher</div>
+
+  <!-- Protected content zones MUST NOT be corrupted -->
+  <div data-testid="user-input-step">
+    <p id="safe-user-1">Use Hydrogen for better quality with lower quota usage. Leaving on Dec 15.</p>
+    <span id="safe-user-2">Swarm</span>
+    <span id="safe-user-3">Waiting for subagent</span>
+  </div>
+  <div class="prose">
+    <p id="safe-prose-1">Project: Demo</p>
+    <p id="safe-prose-2">Turn 1 of 2</p>
+    <p id="safe-prose-3">Swarm</p>
+    <code id="safe-code-1">Not started</code>
+  </div>
+  <div role="tree"><div role="treeitem" id="safe-tree-1">Swarm</div></div>
+
+  <!-- Antigravity 2.36 DOM context menu & submenus -->
+  <div id="root"></div>
+  <div role="menu" id="ctx-menu-main">
+    <div role="menuitem"><span id="cm-rename">Rename</span></div>
+    <div role="menuitem"><span id="cm-pin">Pin</span></div>
+    <div role="menuitem"><span id="cm-unread">Mark Unread</span></div>
+    <div role="menuitem"><span id="cm-copy">Copy</span></div>
+    <div role="menuitem"><span id="cm-fork">Fork</span></div>
+    <div role="menuitem"><span id="cm-split">Split</span></div>
+    <div role="menuitem"><span id="cm-archive">Archive</span></div>
+    <div role="menuitem"><span id="cm-delete">Delete</span></div>
+    <div role="menuitem"><span id="cm-delete-perm">Delete Permanently</span></div>
+    <div role="menuitem"><span id="cm-resolve">Resolve</span></div>
+    <div role="menuitem"><span id="cm-return-inbox">Return to Inbox</span></div>
+    <div role="menuitem"><span id="cm-view-debug">View Debug</span></div>
+    <div role="menuitem"><span id="cm-split-right">Split Right</span></div>
+    <div role="menuitem"><span id="cm-split-down">Split Down</span></div>
+    <div role="menuitem"><span id="cm-replace-new">Replace with New</span></div>
+    <div role="menuitem"><span id="cm-remove-split">Remove from Split</span></div>
+    <div role="menuitem"><span id="cm-conv-id">Conversation ID</span></div>
+    <div role="menuitem"><span id="cm-fork-cur">Fork in Current Workspace</span></div>
+    <div role="menuitem"><span id="cm-sort-by">Sort By</span></div>
+    <div role="menuitemradio"><span id="cm-last-updated">Last Updated</span></div>
+    <div role="menuitemcheckbox"><span id="cm-telemetry">Telemetry</span></div>
+    <div role="menuitem"><span id="cm-quote-sel">Quote Selection</span></div>
+    <div role="menuitem"><span id="cm-side-q">Side Question Selection</span></div>
+    <div role="menuitem"><span id="cm-copy-msg">Copy Message</span></div>
+    <div role="menuitem"><span id="cm-undo-here">Undo to Here</span></div>
+    <div role="menuitem"><span id="cm-close-others">Close Other Tabs</span></div>
+    <div role="menuitem"><span id="cm-side-default">Open in Side Panel (Default)</span></div>
+    <div role="menuitem"><span id="cm-pin-ws">Pin Entire Workspace</span></div>
+    <div role="menuitem"><span id="cm-unpin-proj">Unpin Project</span></div>
+    <div role="menuitem"><span id="cm-move-group">Move to Group: Backend</span></div>
+    <div role="menuitem" data-testid="conversation-group-new"><span id="cm-new-group">New Group</span></div>
+    <div role="menuitemcheckbox" data-testid="conversation-group-Archive"><span id="cm-custom-group">Archive</span></div>
+  </div>
+</body>
+</html>`;
+
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(testHtml);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const httpPort = server.address().port;
+
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-cn236-'));
+const edgeProc = spawn(
+  browserExe,
+  [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    `http://127.0.0.1:${httpPort}/`,
+  ],
+  { stdio: ['ignore', 'ignore', 'pipe'] }
+);
+
+let cdpUrl = '';
+await new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('Edge 启动超时')), 15000);
+  edgeProc.stderr.on('data', (chunk) => {
+    const m = chunk.toString('utf8').match(/DevTools listening on (ws:\/\/[^\s]+)/);
+    if (m) {
+      clearTimeout(timer);
+      cdpUrl = m[1];
+      resolve();
+    }
+  });
+  edgeProc.on('exit', (code) => {
+    clearTimeout(timer);
+    reject(new Error(`Edge 提前退出: ${code}`));
+  });
+});
+
+const dbgPort = new URL(cdpUrl).port;
+const targets = await (await fetch(`http://127.0.0.1:${dbgPort}/json/list`)).json();
+const page = targets.find((t) => t.type === 'page' && t.url.includes(`:${httpPort}`));
+assert.ok(page, '未找到测试页面 target');
+
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+let seq = 1;
+const send = (method, params = {}) => new Promise((res, rej) => {
+  const id = seq++;
+  const onMsg = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id === id) {
+      ws.removeEventListener('message', onMsg);
+      if (msg.error) rej(new Error(msg.error.message));
+      else res(msg.result);
+    }
+  };
+  ws.addEventListener('message', onMsg);
+  ws.send(JSON.stringify({ id, method, params }));
+});
+
+try {
+  // Wait for test HTML DOM ready
+  for (let i = 0; i < 60; i++) {
+    const r = await send('Runtime.evaluate', { expression: "Boolean(document.getElementById('tag-leaving')) && document.readyState === 'complete'", returnByValue: true });
+    if (r.result?.value === true) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+
+  // Setup mock #root React Fiber with mutable contextMenuSystem + normal & nativeOnly DK wrappers
+  await send('Runtime.evaluate', {
+    expression: `(() => {
+      const cms = { enabled: true, useNativeMenu: true };
+      const reg = { get(k) { return k === 'contextMenuSystem' ? cms : null; } };
+      function MockContextMenuWrapper() { return 'contextMenuSystem useNativeMenu'; }
+      const state = { cms, reg, normalDispatchCalls: 0, nativeOnlyDispatchCalls: 0 };
+      const makeHooks = (counterKey) => ({
+        memoizedState: false,
+        queue: { dispatch() {} },
+        next: {
+          memoizedState: false,
+          queue: { dispatch() {} },
+          next: {
+            memoizedState: [],
+            queue: { dispatch() { state[counterKey] += 1; } },
+            next: null,
+          },
+        },
+      });
+      const nativeOnlyFiber = {
+        type: MockContextMenuWrapper,
+        memoizedProps: { nativeOnly: true },
+        memoizedState: makeHooks('nativeOnlyDispatchCalls'),
+        child: null,
+        sibling: null,
+      };
+      const normalFiber = {
+        type: MockContextMenuWrapper,
+        memoizedProps: {},
+        memoizedState: makeHooks('normalDispatchCalls'),
+        child: null,
+        sibling: nativeOnlyFiber,
+      };
+      const providerFiber = {
+        type: {},
+        memoizedProps: { value: reg },
+        child: normalFiber,
+        sibling: null,
+      };
+      document.getElementById('root')['__reactContainer$test'] = providerFiber;
+      window.__mockCmsState = state;
+    })()`,
+    returnByValue: true,
+  });
+
+  // Inject localization script directly
+  const inj = await send('Runtime.evaluate', { expression: locJs, returnByValue: true });
+  assert.equal(inj.exceptionDetails, undefined, '注入脚本不应抛错');
+
+  const check = await send('Runtime.evaluate', {
+    expression: `(() => ({
+      tagLeaving: document.getElementById('tag-leaving').textContent,
+      tipArgon: document.getElementById('tip-argon').textContent,
+      tipFlash: document.getElementById('tip-flash').textContent,
+      tipFuture1: document.getElementById('tip-future-1').textContent,
+      tipFuture2: document.getElementById('tip-future-2').textContent,
+      tipFuture3: document.getElementById('tip-future-3').textContent,
+      tipFuture4: document.getElementById('tip-future-4').textContent,
+      tipOffload: document.getElementById('tip-offload').textContent,
+      btnModelAria: document.getElementById('btn-model-trigger').getAttribute('aria-label'),
+      btnPermAria: document.getElementById('btn-perm-trigger').getAttribute('aria-label'),
+      btnPermDisabledAria: document.getElementById('btn-perm-disabled').getAttribute('aria-label'),
+      tipPermRunning: document.getElementById('tip-perm-running').textContent,
+      dynPermOverride: document.getElementById('dyn-perm-override').textContent,
+      dynNeedingInput: document.getElementById('dyn-needing-input').textContent,
+      dynQuotaReached: document.getElementById('dyn-quota-reached').textContent,
+      dynCaughtUp: document.getElementById('dyn-caught-up').textContent,
+      btnApproveRun: document.getElementById('btn-approve-run').textContent,
+      dynUnfoldLines: document.getElementById('dyn-unfold-lines').textContent,
+      dynSaveProjErr: document.getElementById('dyn-save-proj-err').textContent,
+      btnPermItemAria: document.getElementById('btn-perm-item').getAttribute('aria-label'),
+      btnLoadOlderText: document.getElementById('btn-load-older').textContent,
+      btnLoadOlderAria: document.getElementById('btn-load-older').getAttribute('aria-label'),
+      olderLoading: document.getElementById('older-loading').textContent,
+      olderErr: document.getElementById('older-err').textContent,
+      olderEmpty: document.getElementById('older-empty').textContent,
+      waitSub: document.getElementById('wait-sub').textContent,
+      waitBg: document.getElementById('wait-bg').textContent,
+      waitTimer: document.getElementById('wait-timer').textContent,
+      waitApprove: document.getElementById('wait-approve').textContent,
+      waitInput: document.getElementById('wait-input').textContent,
+      planOlAria: document.getElementById('plan-ol').getAttribute('aria-label'),
+      stepNotStarted: document.getElementById('step-not-started').textContent,
+      planChipAria: document.getElementById('plan-chip').getAttribute('aria-label'),
+      tipNewConv: document.getElementById('tip-new-conv').textContent,
+      tipEditTitle: document.getElementById('tip-edit-title').textContent,
+      attrPinned: document.getElementById('attr-pinned').getAttribute('aria-label'),
+      attrMore: document.getElementById('attr-more').getAttribute('aria-label'),
+      attrTurn: document.getElementById('attr-turn').getAttribute('aria-label'),
+      attrProj: document.getElementById('attr-proj').getAttribute('aria-label'),
+      tabSwarmText: document.getElementById('tab-swarm').textContent,
+      tabSwarmTitle: document.getElementById('tab-swarm').getAttribute('title'),
+      closeSwarmAria: document.getElementById('btn-close-swarm').getAttribute('aria-label'),
+      refsMore: document.getElementById('refs-more').textContent,
+      browserLatest: document.getElementById('browser-latest').textContent,
+      openSub: document.getElementById('open-sub').textContent,
+      safeUser1: document.getElementById('safe-user-1').textContent,
+      safeUser2: document.getElementById('safe-user-2').textContent,
+      safeUser3: document.getElementById('safe-user-3').textContent,
+      safeProse1: document.getElementById('safe-prose-1').textContent,
+      safeProse2: document.getElementById('safe-prose-2').textContent,
+      safeProse3: document.getElementById('safe-prose-3').textContent,
+      safeCode1: document.getElementById('safe-code-1').textContent,
+      safeTree1: document.getElementById('safe-tree-1').textContent,
+      hasDestroy: typeof window.__agCnLocalizationDestroy === 'function',
+      cmRename: document.getElementById('cm-rename').textContent,
+      cmPin: document.getElementById('cm-pin').textContent,
+      cmUnread: document.getElementById('cm-unread').textContent,
+      cmCopy: document.getElementById('cm-copy').textContent,
+      cmFork: document.getElementById('cm-fork').textContent,
+      cmSplit: document.getElementById('cm-split').textContent,
+      cmArchive: document.getElementById('cm-archive').textContent,
+      cmDelete: document.getElementById('cm-delete').textContent,
+      cmDeletePerm: document.getElementById('cm-delete-perm').textContent,
+      cmResolve: document.getElementById('cm-resolve').textContent,
+      cmReturnInbox: document.getElementById('cm-return-inbox').textContent,
+      cmViewDebug: document.getElementById('cm-view-debug').textContent,
+      cmSplitRight: document.getElementById('cm-split-right').textContent,
+      cmSplitDown: document.getElementById('cm-split-down').textContent,
+      cmReplaceNew: document.getElementById('cm-replace-new').textContent,
+      cmRemoveSplit: document.getElementById('cm-remove-split').textContent,
+      cmConvId: document.getElementById('cm-conv-id').textContent,
+      cmForkCur: document.getElementById('cm-fork-cur').textContent,
+      cmSortBy: document.getElementById('cm-sort-by').textContent,
+      cmLastUpdated: document.getElementById('cm-last-updated').textContent,
+      cmTelemetry: document.getElementById('cm-telemetry').textContent,
+      cmQuoteSel: document.getElementById('cm-quote-sel').textContent,
+      cmSideQ: document.getElementById('cm-side-q').textContent,
+      cmCopyMsg: document.getElementById('cm-copy-msg').textContent,
+      cmUndoHere: document.getElementById('cm-undo-here').textContent,
+      cmCloseOthers: document.getElementById('cm-close-others').textContent,
+      cmSideDefault: document.getElementById('cm-side-default').textContent,
+      cmPinWs: document.getElementById('cm-pin-ws').textContent,
+      cmUnpinProj: document.getElementById('cm-unpin-proj').textContent,
+      cmMoveGroup: document.getElementById('cm-move-group').textContent,
+      cmNewGroup: document.getElementById('cm-new-group').textContent,
+      cmCustomGroup: document.getElementById('cm-custom-group').textContent,
+      cmsUseNativeAfterInject: window.__mockCmsState.cms.useNativeMenu,
+      cmsRegGetAfterInject: window.__mockCmsState.reg.get('contextMenuSystem').useNativeMenu,
+      normalDispatchAfterInject: window.__mockCmsState.normalDispatchCalls,
+      nativeOnlyDispatchAfterInject: window.__mockCmsState.nativeOnlyDispatchCalls,
+    }))()`,
+    returnByValue: true,
+  });
+
+  const v = check.result?.value;
+  if (!v) {
+    throw new Error('Runtime.evaluate 异常: ' + JSON.stringify(check));
+  }
+  assert.equal(v.tagLeaving, '即将下线');
+  assert.equal(v.tipArgon, '适用于进阶工作流的初代 Gemini 4 模型，将于 11 月 30 日下线.');
+  assert.equal(v.tipFlash, '建议改用 Hydrogen，效果更佳且配额消耗更低，将于 11 月 30 日下线.');
+  assert.equal(v.tipFuture1, '建议改用 Hydrogen，效果更佳且配额消耗更低，将于 12 月 15 日下线.');
+  assert.equal(v.tipFuture2, '适用于进阶工作流的初代 Gemini 5 模型，将于 2027 年 1 月 5 日下线.');
+  assert.equal(v.tipFuture3, 'Legacy-X 将于 2027 年 3 月 1 日从 Antigravity 下线移除.');
+  assert.equal(v.tipFuture4, '面向高速高效的执行类任务，将于 2 月 28 日下线.');
+  assert.equal(v.tipOffload, '将常规步骤交由更快的执行模型处理. 同等质量，Token 消耗更少.');
+  assert.equal(v.btnModelAria, '选择模型，当前：Gemini 4 Neon 超高');
+  assert.equal(v.btnPermAria, '智能体权限预设选择器，当前：极速');
+  assert.equal(v.btnPermDisabledAria, '智能体权限预设：极速，智能体运行期间无法更改权限');
+  assert.equal(v.tipPermRunning, '智能体运行期间无法更改权限');
+  assert.equal(v.dynPermOverride, '此项目覆盖了您的全局权限设置.');
+  assert.equal(v.dynNeedingInput, '3 项等待您的输入');
+  assert.equal(v.dynQuotaReached, '您在此模型上的配额已用尽。');
+  assert.equal(v.dynCaughtUp, '已全部处理完毕');
+  assert.equal(v.btnApproveRun, '批准并运行');
+  assert.equal(v.dynUnfoldLines, '展开第 10-45 行');
+  assert.equal(v.dynSaveProjErr, '保存项目设置失败：network timeout');
+  assert.equal(v.btnPermItemAria, '智能体权限预设：默认，执行敏感操作前询问.');
+  assert.equal(v.btnLoadOlderText, '加载较早消息');
+  assert.equal(v.btnLoadOlderAria, '加载较早消息，当前显示 180 / 1271');
+  assert.equal(v.olderLoading, '正在加载较早消息...');
+  assert.equal(v.olderErr, '无法加载较早消息 · 重试');
+  assert.equal(v.olderEmpty, '最近 40 步暂无消息 · 加载更多');
+  assert.equal(v.waitSub, '正在等待子智能体');
+  assert.equal(v.waitBg, '正在等待 2 个后台任务');
+  assert.equal(v.waitTimer, '正在等待 3 个计时器');
+  assert.equal(v.waitApprove, '等待批准运行：npm test');
+  assert.equal(v.waitInput, '正在等待您的输入 (confirm)');
+  assert.equal(v.planOlAria, '计划：已完成 2 / 4 步');
+  assert.equal(v.stepNotStarted, '未开始');
+  assert.equal(v.planChipAria, '2/4 个步骤 · 1 个失败。收起计划');
+  assert.equal(v.tipNewConv, '打开此项目的新建会话界面');
+  assert.equal(v.tipEditTitle, '编辑会话标题');
+  assert.equal(v.attrPinned, '已置顶操作');
+  assert.equal(v.attrMore, 'Gemini 的更多选项');
+  assert.equal(v.attrTurn, '第 3 / 22 轮');
+  assert.equal(v.attrProj, '项目：Gemini');
+  assert.equal(v.tabSwarmText, '蜂群');
+  assert.equal(v.tabSwarmTitle, '蜂群');
+  assert.equal(v.closeSwarmAria, '关闭蜂群');
+  assert.equal(v.refsMore, '当前显示前 12 条引用');
+  assert.equal(v.browserLatest, '当前显示最近 5 步浏览器操作');
+  assert.equal(v.openSub, '打开子智能体：Codebase Researcher');
+
+  // Safety checks: zero corruption of user input / prose / code / file tree
+  assert.equal(v.safeUser1, 'Use Hydrogen for better quality with lower quota usage. Leaving on Dec 15.');
+  assert.equal(v.safeUser2, 'Swarm');
+  assert.equal(v.safeUser3, 'Waiting for subagent');
+  assert.equal(v.safeProse1, 'Project: Demo');
+  assert.equal(v.safeProse2, 'Turn 1 of 2');
+  assert.equal(v.safeProse3, 'Swarm');
+  assert.equal(v.safeCode1, 'Not started');
+  assert.equal(v.safeTree1, 'Swarm');
+  assert.equal(v.hasDestroy, true);
+  console.log('PASS [2] 2.36 全部模型标签/动态下线提示/状态栏/无障碍属性精准汉化且零误伤保护区');
+
+  // Context menu DOM translations + custom group protection + DOM override verification
+  assert.equal(v.cmRename, '重命名');
+  assert.equal(v.cmPin, '置顶');
+  assert.equal(v.cmUnread, '标为未读');
+  assert.equal(v.cmCopy, '复制');
+  assert.equal(v.cmFork, '分叉对话');
+  assert.equal(v.cmSplit, '分屏');
+  assert.equal(v.cmArchive, '归档');
+  assert.equal(v.cmDelete, '删除');
+  assert.equal(v.cmDeletePerm, '永久删除');
+  assert.equal(v.cmResolve, '标记已处理');
+  assert.equal(v.cmReturnInbox, '放回收件箱');
+  assert.equal(v.cmViewDebug, '查看调试信息');
+  assert.equal(v.cmSplitRight, '向右分屏');
+  assert.equal(v.cmSplitDown, '向下分屏');
+  assert.equal(v.cmReplaceNew, '替换为新对话');
+  assert.equal(v.cmRemoveSplit, '移出分屏');
+  assert.equal(v.cmConvId, '对话 ID');
+  assert.equal(v.cmForkCur, '在当前工作区中分叉');
+  assert.equal(v.cmSortBy, '排序方式');
+  assert.equal(v.cmLastUpdated, '最近更新');
+  assert.equal(v.cmTelemetry, '遥测数据');
+  assert.equal(v.cmQuoteSel, '引用选中内容');
+  assert.equal(v.cmSideQ, '侧边追问选中内容');
+  assert.equal(v.cmCopyMsg, '复制消息');
+  assert.equal(v.cmUndoHere, '撤回至此处');
+  assert.equal(v.cmCloseOthers, '关闭其他标签页');
+  assert.equal(v.cmSideDefault, '在侧边栏打开（默认）');
+  assert.equal(v.cmPinWs, '置顶整个工作区');
+  assert.equal(v.cmUnpinProj, '取消置顶项目');
+  assert.equal(v.cmMoveGroup, '移动到分组: Backend');
+  assert.equal(v.cmNewGroup, '新建分组');
+  assert.equal(v.cmCustomGroup, 'Archive', '用户自定义分组名不得被汉化覆盖');
+  assert.equal(v.cmsUseNativeAfterInject, false, '注入后应切换 contextMenuSystem.useNativeMenu 为 false');
+  assert.equal(v.cmsRegGetAfterInject, false, 'reg.get("contextMenuSystem").useNativeMenu 应返回 false');
+  assert.equal(v.normalDispatchAfterInject, 1, '已挂载的普通右键容器应触发一次无副作用重渲染');
+  assert.equal(v.nativeOnlyDispatchAfterInject, 0, 'nativeOnly 容器严禁触发重渲染以免拦截划词右键');
+  console.log('PASS [3] 全量右键菜单 DOM 汉化、自定义分组保护与免改 asar DOM 菜单切换校验');
+
+  // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
+  await send('Runtime.evaluate', {
+    expression: `(() => {
+      window.__agCnLocalizationDestroy();
+      const el = document.createElement('div');
+      el.id = 'dyn-after-destroy';
+      el.textContent = 'Leaving Soon';
+      document.body.appendChild(el);
+    })()`,
+    returnByValue: true,
+  });
+  await new Promise((r) => setTimeout(r, 80));
+  const afterDestroy = await send('Runtime.evaluate', {
+    expression: `({
+      text: document.getElementById('dyn-after-destroy').textContent,
+      cmsUseNative: window.__mockCmsState.cms.useNativeMenu,
+      cmsRegGet: window.__mockCmsState.reg.get('contextMenuSystem').useNativeMenu,
+      normalDispatch: window.__mockCmsState.normalDispatchCalls,
+      nativeOnlyDispatch: window.__mockCmsState.nativeOnlyDispatchCalls,
+    })`,
+    returnByValue: true,
+  });
+  assert.equal(afterDestroy.result.value.text, 'Leaving Soon', '销毁后 observer 必须已断开，不再修改新节点');
+  assert.equal(afterDestroy.result.value.cmsUseNative, true, '销毁后必须恢复 useNativeMenu 为原值 true');
+  assert.equal(afterDestroy.result.value.cmsRegGet, true, '销毁后 reg.get 必须恢复原始方法');
+  assert.equal(afterDestroy.result.value.normalDispatch, 2, '销毁后应刷新右键容器恢复原生菜单');
+  assert.equal(afterDestroy.result.value.nativeOnlyDispatch, 0, '销毁后同样不得触发 nativeOnly 容器');
+
+  // Re-inject & verify fresh translation works
+  await send('Runtime.evaluate', { expression: locJs, returnByValue: true });
+  await new Promise((r) => setTimeout(r, 80));
+  const afterReinject = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const el2 = document.createElement('div');
+      el2.id = 'dyn-after-reinject';
+      el2.textContent = 'Waiting for subagents';
+      document.body.appendChild(el2);
+      return {
+        text: document.getElementById('dyn-after-destroy').textContent,
+        cmsUseNative: window.__mockCmsState.cms.useNativeMenu,
+      };
+    })()`,
+    returnByValue: true,
+  });
+  assert.equal(afterReinject.result.value.text, '即将下线');
+  assert.equal(afterReinject.result.value.cmsUseNative, false, '重新注入后应再次切回 DOM 汉化右键菜单');
+  await new Promise((r) => setTimeout(r, 80));
+  const afterReinjectMut = await send('Runtime.evaluate', {
+    expression: `document.getElementById('dyn-after-reinject').textContent`,
+    returnByValue: true,
+  });
+  assert.equal(afterReinjectMut.result.value, '正在等待子智能体');
+  console.log('PASS [4] __agCnLocalizationDestroy 完整还原原生菜单与无泄漏热重载校验');
+} finally {
+  ws.close();
+  edgeProc.kill();
+  server.close();
+  try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+}
+
+console.log('ALL 4/4 2.36 CN LOCALIZATION TESTS PASSED');

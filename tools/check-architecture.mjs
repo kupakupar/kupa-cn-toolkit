@@ -1,0 +1,278 @@
+#!/usr/bin/env node
+/**
+ * Kupa CN Toolkit — Enforceable Architecture & Contract Guard
+ *
+ * Runs zero-dependency static + VM compile + contract parity checks across the repository:
+ *  1. Runtime whitelist collection & forbidden path / forbidden cloud-token scan
+ *  2. JS/CJS/MJS syntax & VM compile check (incl. generated localization & context_monitor renderer)
+ *  3. JSON schema & dictionary integrity
+ *  4. Version Single Source of Truth parity
+ *  5. Panel UI DOM ID <-> app.js $() & API/Bridge route contract parity
+ *  6. Rule templates LF-normalized parity
+ *  7. Module dependency graph & unauthorized circular dependency check
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+const require = createRequire(import.meta.url);
+
+// Explicit runtime distribution whitelist — repo engineering directories
+// (tests/, scripts/, docs/, .github/, package.json, manifest.json, install.*)
+// are strictly excluded from Release ZIP packages.
+export const RUNTIME_ROOT_FILES = ['hooks.json', 'mcp_config.json', 'plugin.json', 'README.md'];
+export const RUNTIME_ROOT_DIRS = ['assets', 'desktop', 'hooks', 'lib', 'mcp', 'rules', 'sidecars', 'skills', 'vendor'];
+
+const FORBIDDEN_REL_PATTERNS = [
+  /(?:^|\/)\.git(?:\/|$)/i,
+  /(?:^|\/)node_modules(?:\/|$)/i,
+  /(?:^|\/)scripts(?:\/|$)/i,
+  /(?:^|\/)tests(?:\/|$)/i,
+  /(?:^|\/)docs(?:\/|$)/i,
+  /(?:^|\/)tools(?:\/|$)/i,
+  /^rules\/AGENTS\.md$/i,
+  /^agents\/kupadesk\.md$/i,
+  /\.(?:pem|key)$/i,
+];
+
+const FORBIDDEN_CONTENT_TOKENS = [
+  'kupakupa.vip',
+  'cloud-client',
+  'hooks/inject',
+  'prompt.compile',
+  'presets.upsert',
+  'cloud.activate',
+  'update.install',
+  /\bStartBattleMode\b/,
+];
+
+const TEXT_EXT_RE = /\.(?:js|cjs|mjs|json|md|html|css|svg|txt|ps1|sh|cmd)$/i;
+
+export function collectRuntimeFiles(rootDir = REPO_ROOT) {
+  const out = [];
+  for (const name of RUNTIME_ROOT_FILES) {
+    const full = path.join(rootDir, name);
+    if (fs.existsSync(full)) out.push({ relPath: name, full });
+  }
+  const walk = (absDir, relBase) => {
+    const entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      const full = path.join(absDir, ent.name);
+      const relPath = `${relBase}/${ent.name}`;
+      if (ent.isDirectory()) {
+        walk(full, relPath);
+      } else if (ent.isFile()) {
+        out.push({ relPath, full });
+      }
+    }
+  };
+  for (const dirName of RUNTIME_ROOT_DIRS) {
+    const full = path.join(rootDir, dirName);
+    if (fs.existsSync(full)) walk(full, dirName);
+  }
+  return out;
+}
+
+export function runArchitectureGuard() {
+  const failures = [];
+  function check(name, fn) {
+    try {
+      fn();
+      console.log(`OK   ${name}`);
+    } catch (err) {
+      failures.push({ name, message: err?.message || String(err) });
+      console.error(`FAIL ${name}: ${err?.message || String(err)}`);
+    }
+  }
+  
+  const runtimeFiles = collectRuntimeFiles(REPO_ROOT);
+  
+  // 1. Runtime whitelist paths & forbidden tokens
+  check('runtime-whitelist-safety', () => {
+    assert.ok(runtimeFiles.length >= 45, `运行时文件数异常偏少: ${runtimeFiles.length}`);
+    for (const f of runtimeFiles) {
+      for (const pat of FORBIDDEN_REL_PATTERNS) {
+        assert.ok(!pat.test(f.relPath), `禁止进入运行时包的路径: ${f.relPath}`);
+      }
+      if (!TEXT_EXT_RE.test(f.relPath)) continue;
+      const text = fs.readFileSync(f.full, 'utf8');
+      for (const tok of FORBIDDEN_CONTENT_TOKENS) {
+        const hit = typeof tok === 'string' ? text.includes(tok) : tok.test(text);
+        assert.ok(!hit, `运行时文件命中禁词 ${String(tok)}: ${f.relPath}`);
+      }
+    }
+  });
+  
+  // 2. JSON integrity across metadata & dicts
+  check('json-integrity', () => {
+    const jsonFiles = runtimeFiles.filter((f) => f.relPath.endsWith('.json'));
+    jsonFiles.push({ relPath: 'manifest.json', full: path.join(REPO_ROOT, 'manifest.json') });
+    jsonFiles.push({ relPath: 'package.json', full: path.join(REPO_ROOT, 'package.json') });
+    for (const f of jsonFiles) {
+      if (!fs.existsSync(f.full)) continue;
+      JSON.parse(fs.readFileSync(f.full, 'utf8'));
+    }
+  });
+  
+  // 3. JS syntax & VM compile check (CJS/browser scripts + generated payloads)
+  check('js-syntax-and-generated-payloads', () => {
+    for (const f of runtimeFiles) {
+      if (!/\.(?:js|cjs)$/.test(f.relPath)) continue;
+      const src = fs.readFileSync(f.full, 'utf8').replace(/^#!.*\r?\n/, '');
+      new vm.Script(src, { filename: f.relPath });
+    }
+    const locEngine = require(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'));
+    const generatedLoc = locEngine.generateJs({ brandTitle: 'english' });
+    new vm.Script(generatedLoc, { filename: 'generated:localization.js' });
+    const ctxMod = require(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+    new vm.Script(ctxMod.RENDERER_INJECT_SOURCE, { filename: 'generated:context_monitor_renderer.js' });
+  });
+  
+  // 4. Version Single Source of Truth parity
+  check('version-ssot-parity', () => {
+    const plugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
+    const ver = String(plugin.version || '');
+    assert.match(ver, /^\d+\.\d+\.\d+$/, `plugin.json version 非法: ${ver}`);
+  
+    const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.version, ver, `manifest.json (${manifest.version}) 与 plugin.json (${ver}) 不一致`);
+  
+    const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+    assert.ok(readme.includes(`v${ver}`), `README.md 未同步至 v${ver}`);
+  
+    const appJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
+    const mCtrl = appJs.match(/const\s+PANEL_CTRL_VERSION\s*=\s*'([^']+)'/);
+    assert.ok(mCtrl, 'app.js 缺少 PANEL_CTRL_VERSION');
+    assert.equal(mCtrl[1], ver, `app.js PANEL_CTRL_VERSION (${mCtrl[1]}) 与 plugin.json (${ver}) 不一致`);
+  });
+  
+  // 5. Panel HTML ID <-> app.js $() contract & API routes contract
+  check('panel-ui-and-api-contract', () => {
+    const html = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/index.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
+    const mainMjs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/main.mjs'), 'utf8');
+  
+    const htmlIds = new Set();
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+      assert.ok(!htmlIds.has(m[1]), `index.html 存在重复 ID: #${m[1]}`);
+      htmlIds.add(m[1]);
+    }
+    assert.ok(htmlIds.has('card-desktop-mount'), 'index.html 缺失页面哨兵 #card-desktop-mount');
+  
+    for (const m of appJs.matchAll(/\$\(\s*'([^']+)'\s*\)/g)) {
+      assert.ok(htmlIds.has(m[1]), `app.js 引用了 index.html 中不存在的 ID: #${m[1]}`);
+    }
+  
+    // Every route referenced in app.js POST_BRIDGE_MAP must exist in main.mjs (or action router)
+    const sidecarSources = fs
+      .readdirSync(path.join(REPO_ROOT, 'sidecars/prompt_panel'))
+      .filter((f) => f.endsWith('.mjs'))
+      .map((f) => fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel', f), 'utf8'))
+      .join('\n');
+  
+    const mapBlock = appJs.match(/const\s+POST_BRIDGE_MAP\s*=\s*\{([\s\S]*?)\};/);
+    assert.ok(mapBlock, 'app.js 缺少 POST_BRIDGE_MAP');
+    for (const m of mapBlock[1].matchAll(/'(\/api\/[^']+)'\s*:\s*'([^']+)'/g)) {
+      const [, route, action] = m;
+      assert.ok(sidecarSources.includes(`'${route}'`), `Sidecar 后端缺少 POST 路由 ${route}`);
+      assert.ok(sidecarSources.includes(`'${action}'`), `Sidecar 后端缺少 action ${action}`);
+    }
+  });
+  
+  // 6. Static rules LF-normalized SSOT parity
+  check('rules-ssot-parity', () => {
+    const cnCore = require(path.join(REPO_ROOT, 'lib/cn-core.cjs'));
+    const norm = (s) => String(s || '').replace(/\r\n/g, '\n');
+    const pairs = [
+      ['rules/cn-language-rule.md', cnCore.CN_RULE_DEFAULT_TEXT],
+      ['rules/clean-reply-rule.md', cnCore.CLEAN_REPLY_RULE_DEFAULT_TEXT],
+      ['rules/pwsh-command-rule.md', cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT],
+      ['rules/fast-mcp-rule.md', cnCore.FAST_MCP_RULE_DEFAULT_TEXT],
+    ];
+    for (const [rel, expected] of pairs) {
+      const actual = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+      assert.equal(norm(actual), norm(expected), `规则文件 ${rel} 与默认模板不一致`);
+    }
+  });
+  
+  // 7. Static module dependency cycle check (JS/CJS/MJS under lib/, hooks/, mcp/, sidecars/, desktop/)
+  check('module-dependency-cycle-check', () => {
+    const scanFiles = runtimeFiles.filter(
+      (f) => /^(?:lib|hooks|mcp|sidecars|desktop)\//.test(f.relPath) && /\.(?:js|cjs|mjs)$/.test(f.relPath)
+    );
+    const fileSet = new Set(scanFiles.map((f) => f.relPath));
+    const adj = new Map();
+  
+    const resolveRel = (fromRel, spec) => {
+      if (!spec.startsWith('.')) return null;
+      const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec));
+      for (const cand of [base, `${base}.js`, `${base}.cjs`, `${base}.mjs`]) {
+        if (fileSet.has(cand)) return cand;
+      }
+      return null;
+    };
+  
+    for (const f of scanFiles) {
+      const src = fs.readFileSync(f.full, 'utf8');
+      const deps = new Set();
+      for (const m of src.matchAll(/(?:require\(\s*|import\s+[\s\S]*?\s+from\s+|import\(\s*)['"](\.\.?\/[^'"]+)['"]/g)) {
+        const target = resolveRel(f.relPath, m[1]);
+        if (target && target !== f.relPath) deps.add(target);
+      }
+      adj.set(f.relPath, [...deps]);
+    }
+  
+    // Known legacy app.asar cycle (to be retired when legacy patcher is removed)
+    const ALLOWED_CYCLES = new Set([
+      'desktop/install-desktop.cjs->desktop/main-host.cjs',
+      'desktop/main-host.cjs->desktop/install-desktop.cjs',
+    ]);
+  
+    const visiting = new Set();
+    const visited = new Set();
+    const stack = [];
+    const cycles = [];
+  
+    const dfs = (node) => {
+      visiting.add(node);
+      stack.push(node);
+      for (const next of adj.get(node) || []) {
+        if (visiting.has(next)) {
+          const idx = stack.indexOf(next);
+          const cyc = stack.slice(idx).concat(next);
+          const edges = [];
+          for (let i = 0; i < cyc.length - 1; i++) edges.push(`${cyc[i]}->${cyc[i + 1]}`);
+          if (!edges.every((e) => ALLOWED_CYCLES.has(e))) {
+            cycles.push(cyc.join(' -> '));
+          }
+        } else if (!visited.has(next)) {
+          dfs(next);
+        }
+      }
+      stack.pop();
+      visiting.delete(node);
+      visited.add(node);
+    };
+  
+    for (const node of adj.keys()) {
+      if (!visited.has(node)) dfs(node);
+    }
+    assert.equal(cycles.length, 0, `检测到未批准的模块循环依赖:\n  ${cycles.join('\n  ')}`);
+  });
+  
+  if (failures.length > 0) {
+    console.error(`\nARCHITECTURE GUARD FAILED: ${failures.length} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\nARCHITECTURE GUARD PASSED.');
+  
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  runArchitectureGuard();
+}

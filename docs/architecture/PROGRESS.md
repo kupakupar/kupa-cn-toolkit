@@ -1,0 +1,25 @@
+# 架构治理进度与任务池
+
+- **工作树**：`E:\Gemini\kupa-cn-toolkit-arch-wt`（分支：`arch/governance`）
+- **基线提交**：`f45327e`（`v2.3.7`）
+- **最后更新**：2026-12-01
+
+## 批次执行进度
+
+| 批次 | 主题 | 状态 | Commit | 验证结果 | 独立复审 |
+|---|---|---|---|---|---|
+| Batch 0 | 架构文档、仓内 17 套回归基线、架构守卫与白名单发布脚本 | ✅ 已完成 | 见 git log | Guard 7/7 + Release Dry 53 文件 + 17/17 全量通过 | 基线建仓 |
+| Batch 1 | SSOT 底座（`atomic-fs`、`runtime-config`、`rule-templates`、版本归一、解除 `vendor` 反向依赖） | 进行中 | - | - | - |
+| Batch 2 | 统一 LS RPC 流式客户端、JSON 投影器、`llm-translation` 斩断 `main-host` 反向依赖、Hook 预算加固 | 待执行 | - | - | - |
+| Batch 3 | 清理死代码、`win-process` 消除 PS Here-String 注入、安全/可靠边界全量加固与 `GetUserStatus` 缓存汇聚 | 待执行 | - | - | - |
+| Batch 4 | `localization_engine` 减重 500KB + `attachShadow` 防误观测、`cdp-runtime-core.js` 共享基座与热卸载对称 | 待执行 | - | - | - |
+| Batch 5 | 拆解 4085 行 `renderer-widget.js`（3 模块 + `Destroy`）、修复 `app.js` 竞态/双轮询与设计系统收敛 | 待执行 | - | - | - |
+| Batch 6 | 拆解 `main.mjs`/`quota-usage`/`workspace-tools`/`fast-tools-server` 并补全核心单测盲区与终审 | 待执行 | - | - | - |
+
+## 待产品决策 / 破坏性迁移事项（已记录，暂不实施以保 100% 兼容）
+
+1. **物理插件目录名历史统一（`plugins/prompt-injector` vs `kupa-cn-toolkit`）**：修改默认安装目录会影响已安装用户的旧快捷方式、本地数据目录与自动升级路径；建议保留现有兼容探测，待大版本（`v3.0`）提供一次性迁移工具。
+2. **老 `app.asar` 补丁清理链路彻底退场**：`lib/cn-runner.cjs`、`desktop/install-desktop.cjs`、`desktop/main-host.cjs`、`sidecars/prompt_panel/main.mjs` 的 HTTP `/bridge` 仅剩存量旧补丁用户一键还原（`restore-official`）使用。当前架构先斩断全部现代链路对它们的依赖，待确认零存量旧补丁用户后可在 `v3.0` 一键删除。
+3. **`sidecars/prompt_panel/index.html` 外网 Google Fonts 引用**：移除可彻底杜绝离线环境字体挂起，但会影响独立侧边栏与宿主未预装字体环境下的字形观感，留待产品确认。
+4. **`cdp-shortcuts-ledger.json` 数据目录并入统一 `plugin-data` 目录**：当前位于 `~/.gemini/antigravity/kupa-cn-toolkit/`，直接变更会丢失已建快捷方式用户的还原账本；如需合并需先做双读迁移窗口期。
+5. **非同步回写至线上运行插件**：全部重构严格隔离在 `E:\Gemini\kupa-cn-toolkit-arch-wt` 分支 `arch/governance` 完成，不改动正在运行的 `C:\Users\kupakupa\.gemini\config\plugins\prompt-injector`；验收通过后由用户决定合并到 `main` 并发布新版本。

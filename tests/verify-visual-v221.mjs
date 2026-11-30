@@ -1,0 +1,637 @@
+import { PLUGIN_ROOT as __H_ROOT, toFileUrl as __toFileUrl, getTestArtifactDir as __getArtifactDir, readPluginVersion as __readPluginVersion } from './_helpers.mjs';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = __H_ROOT;
+const ARTIFACT_DIR = __getArtifactDir().dir;
+const ctxMonitor = require(path.join(ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+const quotaBadgeSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-quota-badge.js'), 'utf8');
+
+function findBrowserExe() {
+  const candidates = [
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('未找到可用的 Edge/Chrome 浏览器');
+}
+
+// 构造逼真 Mock 数据用于面板与底栏视觉实测
+const MOCK_STATE = {
+  pluginVersion: __readPluginVersion(),
+  runtimeMode: 'cdp',
+  cdp: {
+    mode: 'cdp',
+    connected: true,
+    connecting: false,
+    port: 1432,
+    attachedCount: 1,
+    attachedTargets: [{ targetId: 'hub-1', title: 'Antigravity', url: 'https://127.0.0.1:1434/' }],
+    injectedFeatures: { cn: true, contextMonitor: true, quotaBadge: true, processFold: true, fileReveal: true, topbarWidget: true },
+    lastError: '',
+  },
+  shortcuts: { supported: true, anyConfigured: true, dedicatedConfigured: true, officialConfigured: true, shortcuts: [] },
+  desktop: { installed: false, clientVersion: '2.36.0', writable: true },
+  cnToolkit: {
+    hasCn: false,
+    hasFileReveal: false,
+    hasKupadeskDesktop: false,
+    legacyAsarPatched: false,
+    hasCnLanguageRule: true,
+    hasCleanReplyRule: true,
+    hasPwshGuardRule: true,
+    hasFastMcpRule: true,
+    hasBackup: false,
+    clientVersion: '2.36.0',
+    bundledCnVersion: '2.36.0',
+    writable: true,
+    state: {
+      enableCn: true,
+      enableContextMonitor: true,
+      enableQuotaBadge: true,
+      enableProcessFold: true,
+      enableFileReveal: true,
+      enableTopbarWidget: true,
+      enablePromptPredict: true,
+      enableTaskNotify: true,
+      fastMcpRule: true,
+      autoChineseTitle: true,
+      cleanReplyRule: true,
+      autoTranslateThinking: true,
+      thoughtTranslateEngine: 'model',
+      thoughtTranslateModelId: 'auto',
+      pwshCommandGuard: true,
+    },
+  },
+  cnTitleStats: { pendingEnglishCount: 0, translating: false, metaReady: true },
+  etag: 'etag-visual-1',
+};
+
+const heatmap = Array.from({ length: 84 }, (_, i) => {
+  const d = new Date(Date.now() - (83 - i) * 86400_000);
+  const lv = i > 80 ? 0 : (i * 7 + 3) % 5;
+  return {
+    date: d.toISOString().slice(0, 10),
+    totalTokens: lv * 4_200_000,
+    requests: lv * 18,
+    level: lv,
+    future: i > 82,
+  };
+});
+
+const MOCK_USAGE = {
+  updatedAt: new Date().toISOString(),
+  trackedConversations: 42,
+  today: { totalTokens: 18_420_000, requests: 96, cacheHitRate: 93.4 },
+  last7d: { totalTokens: 142_800_000, activeDays: 7, cacheHitRate: 91.8 },
+  total: { totalTokens: 684_500_000, cacheReadTokens: 612_400_000, requests: 2140, cacheHitRate: 89.5 },
+  recentCacheDrop: null,
+  heatmap,
+};
+
+const MOCK_BRAIN = {
+  reclaimableBytes: 731.5 * 1024 * 1024,
+  cleanableConversationCount: 18,
+  scanToken: 'tok-visual',
+  categories: [
+    { key: 'media', label: '浏览器截图与录屏', bytes: 512 * 1024 * 1024 },
+    { key: 'scratch', label: '历史暂存脚本', bytes: 148.2 * 1024 * 1024 },
+    { key: 'logs', label: '旧工具日志', bytes: 71.3 * 1024 * 1024 },
+  ],
+};
+
+const MOCK_QUOTA = {
+  ok: true,
+  source: 'summary',
+  hasWeekly: true,
+  plan: { name: 'Pro', tierName: 'Google AI Ultra' },
+  pools: [
+    {
+      id: 'gemini-0',
+      name: 'Gemini 模型',
+      families: ['gemini'],
+      remainingPct: 95,
+      status: 'ok',
+      overallStatus: 'ok',
+      fiveHour: { remainingPct: 95, status: 'ok', resetTime: new Date(Date.now() + (4 * 60 + 15) * 60_000).toISOString() },
+      weekly: { remainingPct: 60, status: 'ok', resetTime: new Date(Date.now() + (3 * 24 + 3) * 3600_000).toISOString() },
+    },
+    {
+      id: 'claude-gpt-1',
+      name: 'Claude 与 GPT 模型',
+      families: ['claude', 'gpt'],
+      remainingPct: 100,
+      status: 'ok',
+      overallStatus: 'ok',
+      fiveHour: { remainingPct: 100, status: 'ok', resetTime: '' },
+      weekly: { remainingPct: 100, status: 'ok', resetTime: '' },
+    },
+  ],
+};
+
+const MOCK_CTX_METRICS = {
+  status: 'ready',
+  running: false,
+  conversationId: '11111111-2222-3333-4444-555555555555',
+  context: {
+    usedTokens: 449500,
+    maxTokens: 512000,
+    remainingTokens: 62500,
+    usedFraction: 449500 / 512000,
+    remainingFraction: 62500 / 512000,
+    model: 'Gemini 4 Neon (XHigh)',
+  },
+  cache: {
+    latest: { readTokens: 464300, writeTokens: 0, totalTokens: 480100, hitRate: 0.967 },
+    session: { readTokens: 359380000, writeTokens: 0, totalTokens: 417400000, hitRate: 0.861, requests: 82 },
+  },
+  speed: {
+    latestTps: 143,
+    latestTokens: 820,
+    latestDuration: 5.7,
+    sessionTps: 111,
+    peakTps: 158,
+    avgTtftSeconds: 1.9,
+    sampleCount: 8,
+    totalResponseTokens: 12460,
+    totalDuration: 112.2,
+    ttftSeconds: 1.4,
+    thinkingTokens: 320,
+    totalThinkingTokens: 4820,
+    recentSlots: [
+      { tps: 76.4, tokens: 610, duration: 7.98, ttft: 2.4 },
+      { tps: 94.2, tokens: 1240, duration: 13.16, ttft: 2.1 },
+      { tps: 118.5, tokens: 1520, duration: 12.83, ttft: 1.7 },
+      { tps: 88.0, tokens: 960, duration: 10.91, ttft: 2.6 },
+      { tps: 158.0, tokens: 2480, duration: 15.70, ttft: 1.2 },
+      { tps: 102.6, tokens: 1850, duration: 18.03, ttft: 1.9 },
+      { tps: 124.8, tokens: 2980, duration: 23.88, ttft: 1.8 },
+      { tps: 143.0, tokens: 820, duration: 5.73, ttft: 1.4 },
+    ],
+  },
+  breakdown: {
+    basis: 'window',
+    denomTokens: 512000,
+    categories: [
+      { key: 'system_prompt', label: '系统提示词', color: '#34d399', tokens: 18400, fraction: 18400 / 512000, isFree: false },
+      { key: 'mcp_tools', label: 'MCP 工具', color: '#fbbf24', tokens: 11200, fraction: 11200 / 512000, isFree: false },
+      { key: 'tools', label: '系统工具', color: '#c084fc', tokens: 24600, fraction: 24600 / 512000, isFree: false },
+      { key: 'rules', label: '规则文件', color: '#38bdf8', tokens: 6800, fraction: 6800 / 512000, isFree: false },
+      { key: 'chat_messages', label: '对话消息', color: '#60a5fa', tokens: 388500, fraction: 388500 / 512000, isFree: false },
+      { key: 'free_space', label: '可用空间', color: '#52525b', tokens: 62500, fraction: 62500 / 512000, isFree: true },
+    ],
+  },
+};
+
+const panelHtml = fs.readFileSync(path.join(ROOT, 'sidecars/prompt_panel/index.html'), 'utf8');
+const panelCss = fs.readFileSync(path.join(ROOT, 'sidecars/prompt_panel/styles.css'), 'utf8');
+const panelJs = fs.readFileSync(path.join(ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
+
+const composerSandboxHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Antigravity Composer Visual Sandbox</title>
+<style>
+  :root {
+    --background: #070708;
+    --foreground: #FFFFFF;
+    --secondary: rgb(255 255 255 / 0.075);
+    --secondary-foreground: #BCBDC6;
+    --muted: rgb(255 255 255 / 0.042);
+    --muted-foreground: #87888F;
+    --border: rgb(255 255 255 / 0.06);
+    --card: #131317;
+    --card-border: rgb(255 255 255 / 0.08);
+    --glass-border: rgb(255 255 255 / 0.085);
+    --glass-highlight: rgb(255 255 255 / 0.085);
+    --glass-shadow: 0 20px 44px -12px rgb(0 0 0 / 0.5), 0 3px 10px -2px rgb(0 0 0 / 0.34);
+    --primary: #2F71E3;
+    --success: #7aae66;
+    --warning: #f3c949;
+    --error: #de5555;
+    --chart-1: #60a5fa;
+    --font-family: "Google Sans Flex", "Google Sans", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-family);
+    -webkit-font-smoothing: antialiased;
+  }
+  .stage {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 24px 28px 26px;
+  }
+  .composer {
+    border-radius: 16px;
+    background: #111114;
+    border: 1px solid rgba(255,255,255,0.085);
+    padding: 12px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .editor {
+    min-height: 28px;
+    color: var(--muted-foreground);
+    font-size: 13.5px;
+    outline: none;
+  }
+  .agy-composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .left, .right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .native-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--secondary-foreground);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 400;
+    cursor: pointer;
+  }
+  .native-pill:hover { background: var(--secondary); color: var(--foreground); }
+  .send-wrap { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; }
+  .mic-btn {
+    width: 28px; height: 28px; border: 0; border-radius: 9999px;
+    background: transparent; color: var(--secondary-foreground);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .send-btn {
+    width: 30px; height: 30px; border: 0; border-radius: 9999px;
+    background: #ffffff; color: #111318;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+</style>
+</head>
+<body data-agy-theme="" class="dark">
+  <div class="stage" data-testid="conversation-view" data-cascade-id="11111111-2222-3333-4444-555555555555">
+    <div class="composer" data-testid="agent-input-box">
+      <div class="editor" contenteditable="true">输入任何问题，或按 @ 引用文件…</div>
+      <div class="agy-composer-footer">
+        <div class="left">
+          <button type="button" class="native-pill" data-testid="model-selector-trigger">Gemini 4 Neon 超高 ▾</button>
+        </div>
+        <div class="right">
+          <button type="button" class="native-pill" data-testid="permissions-selector-trigger">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8 3 4v4c0 3.1 2.1 5.4 5 6.2 2.9-.8 5-3.1 5-6.2V4L8 1.8z"/></svg>
+            <span>极速</span>
+          </button>
+          <div class="send-wrap">
+            <button type="button" class="mic-btn" aria-label="语音">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="6" y="2" width="4" height="7" rx="2"/><path d="M4 7.5a4 4 0 0 0 8 0M8 11.5V14"/></svg>
+            </button>
+            <button type="button" class="send-btn" data-testid="send-button" aria-label="发送">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 12V4M4.5 7.5 8 4l3.5 3.5"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.__kupadeskDesktopBridge = {
+      invoke: async (action) => {
+        if (action === 'quota.status') return { ok: true, data: ${JSON.stringify(MOCK_QUOTA)} };
+        return { ok: false };
+      },
+    };
+    window.__agCtxBridge = {
+      getMetrics: async () => (${JSON.stringify(MOCK_CTX_METRICS)}),
+    };
+  </script>
+  <script src="/ctx-monitor.js"></script>
+  <script src="/quota-badge.js"></script>
+</body>
+</html>`;
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url || '/', 'http://127.0.0.1');
+  if (url.pathname === '/panel') {
+    const embedded = url.searchParams.get('embedded') === '1';
+    const theme = url.searchParams.get('theme') === 'light' ? 'light' : 'dark';
+    const injectedHtml = panelHtml
+      .replace('<html lang="zh-CN">', `<html lang="zh-CN" data-theme="${theme}">`)
+      .replace('<script src="/preload.js"></script>', '')
+      .replace('<body>', `<body class="${embedded ? 'kd-embedded' : ''}">`);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(injectedHtml);
+    return;
+  }
+  if (url.pathname === '/composer') {
+    const isLight = url.searchParams.get('theme') === 'light';
+    let html = composerSandboxHtml;
+    if (isLight) {
+      html = html
+        .replace('<html lang="zh-CN" data-theme="dark">', '<html lang="zh-CN" data-theme="light">')
+        .replace('<body data-agy-theme="" class="dark">', '<body data-agy-theme="" class="light">')
+        .replace('--background: #070708;', '--background: #f5f6f8;')
+        .replace('--foreground: #FFFFFF;', '--foreground: #111318;')
+        .replace('--secondary: rgb(255 255 255 / 0.075);', '--secondary: rgb(15 23 42 / 0.055);')
+        .replace('--secondary-foreground: #BCBDC6;', '--secondary-foreground: #4b505c;')
+        .replace('--muted: rgb(255 255 255 / 0.042);', '--muted: rgb(15 23 42 / 0.035);')
+        .replace('--muted-foreground: #87888F;', '--muted-foreground: #767b87;')
+        .replace('--border: rgb(255 255 255 / 0.06);', '--border: rgb(15 23 42 / 0.07);')
+        .replace('--card: #131317;', '--card: #ffffff;')
+        .replace('--glass-border: rgb(255 255 255 / 0.085);', '--glass-border: rgb(15 23 42 / 0.09);')
+        .replace('background: #111114;', 'background: #ffffff;')
+        .replace('border: 1px solid rgba(255,255,255,0.085);', 'border: 1px solid rgba(15,23,42,0.10);');
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+    return;
+  }
+  if (url.pathname === '/styles.css') {
+    res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+    res.end(panelCss);
+    return;
+  }
+  if (url.pathname === '/app.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    res.end(panelJs);
+    return;
+  }
+  if (url.pathname === '/ctx-monitor.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    res.end(ctxMonitor.RENDERER_INJECT_SOURCE);
+    return;
+  }
+  if (url.pathname === '/quota-badge.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    res.end(quotaBadgeSource);
+    return;
+  }
+  if (url.pathname === '/api/state') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(MOCK_STATE));
+    return;
+  }
+  if (url.pathname === '/api/cn/models') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ models: [{ id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', label: 'Gemini 2.5 Flash', group: 'fast' }] }));
+    return;
+  }
+  if (url.pathname === '/api/usage/stats') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(MOCK_USAGE));
+    return;
+  }
+  if (url.pathname === '/api/brain/scan') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(MOCK_BRAIN));
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true }));
+});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-vis-'));
+const browserExe = findBrowserExe();
+
+const proc = spawn(
+  browserExe,
+  [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    'about:blank',
+  ],
+  { stdio: ['ignore', 'pipe', 'pipe'] }
+);
+
+let cdpPort = 0;
+const deadline = Date.now() + 12000;
+while (Date.now() < deadline) {
+  const pf = path.join(userDataDir, 'DevToolsActivePort');
+  if (fs.existsSync(pf)) {
+    const first = fs.readFileSync(pf, 'utf8').trim().split(/\r?\n/)[0];
+    if (Number(first) > 0) {
+      cdpPort = Number(first);
+      break;
+    }
+  }
+  await new Promise((r) => setTimeout(r, 80));
+}
+if (!cdpPort) throw new Error('Headless Chromium 未就绪');
+
+const targets = await fetch(`http://127.0.0.1:${cdpPort}/json/list`).then((r) => r.json());
+const page = targets.find((t) => t.type === 'page');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+
+let seq = 1;
+const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+  const id = seq++;
+  const onMsg = (ev) => {
+    const d = JSON.parse(String(ev.data));
+    if (d.id === id) {
+      ws.removeEventListener('message', onMsg);
+      if (d.error) reject(new Error(d.error.message));
+      else resolve(d.result);
+    }
+  };
+  ws.addEventListener('message', onMsg);
+  ws.send(JSON.stringify({ id, method, params }));
+});
+
+const evalJs = async (expression) => {
+  const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  return r?.result?.value;
+};
+
+async function openUrl(u, width, height) {
+  await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
+  await cdp('Page.navigate', { url: u });
+  await new Promise((r) => setTimeout(r, 550));
+}
+
+async function saveShot(filename) {
+  const shot = await cdp('Page.captureScreenshot', { format: 'png' });
+  const outPath = path.join(ARTIFACT_DIR, filename);
+  fs.writeFileSync(outPath, Buffer.from(shot.data, 'base64'));
+  return outPath;
+}
+
+try {
+  await cdp('Page.enable');
+  await cdp('Runtime.enable');
+
+  const report = { panelMeasurements: [], composerCheck: null };
+
+  // 1. 测试面板多视口 + 深浅双色零滑动与零横向溢出
+  const viewports = [
+    { name: 'float-404x542-dark', w: 404, h: 542, embedded: true, theme: 'dark', shot: true },
+    { name: 'float-404x542-light', w: 404, h: 542, embedded: true, theme: 'light', shot: false },
+    { name: 'narrow-340x640-dark', w: 340, h: 640, embedded: true, theme: 'dark', shot: false },
+    { name: 'wide-620x720-dark', w: 620, h: 720, embedded: false, theme: 'dark', shot: false },
+  ];
+
+  for (const vp of viewports) {
+    await openUrl(`http://127.0.0.1:${port}/panel?embedded=${vp.embedded ? 1 : 0}&theme=${vp.theme}`, vp.w, vp.h);
+    const mSettings = await evalJs(`(() => ({
+      scrollH: document.documentElement.scrollHeight,
+      clientH: document.documentElement.clientHeight,
+      scrollW: document.documentElement.scrollWidth,
+      clientW: document.documentElement.clientWidth,
+      headerH: Math.round(document.querySelector('.shell-header')?.getBoundingClientRect()?.height || 0),
+      card1H: Math.round(document.getElementById('card-desktop-mount')?.getBoundingClientRect()?.height || 0),
+      card2H: Math.round(document.getElementById('card-cn-features')?.getBoundingClientRect()?.height || 0),
+    }))()`);
+    if (vp.shot) await saveShot('v221-panel-settings-dark.png');
+
+    // 切到工具分页
+    await evalJs(`document.getElementById('tab-btn-tools').click()`);
+    await new Promise((r) => setTimeout(r, 380));
+    const mTools = await evalJs(`(() => ({
+      scrollH: document.documentElement.scrollHeight,
+      clientH: document.documentElement.clientHeight,
+      scrollW: document.documentElement.scrollWidth,
+      clientW: document.documentElement.clientWidth,
+      hmCells: document.querySelectorAll('#usage-heatmap .hm-cell').length,
+      brainText: document.getElementById('brain-clean-btn')?.textContent?.trim(),
+    }))()`);
+    if (vp.shot) await saveShot('v221-panel-tools-dark.png');
+
+    report.panelMeasurements.push({ viewport: vp.name, settings: mSettings, tools: mTools });
+  }
+
+  // 2. 测试底栏微徽标（周+5h）+ 重构 Antigravity 风格上下文显示 + 浮层互斥
+  await openUrl(`http://127.0.0.1:${port}/composer`, 640, 440);
+  await new Promise((r) => setTimeout(r, 350));
+
+  const domOrder = await evalJs(`(() => {
+    const perm = document.querySelector('[data-testid="permissions-selector-trigger"]');
+    const children = Array.from(perm.parentElement.children).map((c) => c.getAttribute('data-testid') || c.getAttribute('data-kupa-quota-badge') && 'quota-badge' || c.getAttribute('data-ag-ctx-role') || c.className);
+    const sp = document.querySelector('[data-ag-ctx-role="speed"]');
+    const qb = document.querySelector('[data-kupa-quota-badge="1"]');
+    const ring = document.querySelector('[data-ag-ctx-role="ring"]');
+    return {
+      children,
+      speedText: sp?.shadowRoot?.querySelector('.speed-pill')?.textContent?.trim(),
+      quotaText: qb?.shadowRoot?.querySelector('.pill')?.textContent?.trim(),
+      ctxText: ring?.shadowRoot?.querySelector('.trigger')?.textContent?.trim(),
+    };
+  })()`);
+
+  // 打开配额浮层并截图
+  await evalJs(`document.querySelector('[data-kupa-quota-badge="1"]').shadowRoot.querySelector('.pill').click()`);
+  await new Promise((r) => setTimeout(r, 260));
+  const quotaPopOpen = await evalJs(`document.getElementById('kupa-quota-popover-host')?.shadowRoot?.getElementById('kq-card')?.classList?.contains('open')`);
+  await saveShot('v221-composer-quota-popover.png');
+
+  // 打开「生成速率」专属浮层 -> 校验配额自动收起、仅展示速率视图且无上下文/缓存重复项，并截图
+  await evalJs(`document.querySelector('[data-ag-ctx-role="speed"]').shadowRoot.getElementById('speed-trigger').click()`);
+  await new Promise((r) => setTimeout(r, 280));
+  const quotaClosedAfterSpeed = await evalJs(`!document.getElementById('kupa-quota-popover-host')?.shadowRoot?.getElementById('kq-card')?.classList?.contains('open')`);
+  const speedPopState = await evalJs(`(() => {
+    const sr = document.getElementById('ag-ctx-card-portal')?.shadowRoot;
+    const card = sr?.getElementById('ctx-card');
+    const ctxPane = sr?.getElementById('ctx-pane');
+    const speedPane = sr?.getElementById('speed-pane');
+    return {
+      anchor: card?.getAttribute('data-anchor'),
+      ariaLabel: card?.getAttribute('aria-label'),
+      ctxHidden: Boolean(ctxPane?.hidden),
+      speedHidden: Boolean(speedPane?.hidden),
+      barsCount: sr?.querySelectorAll('#speed-bars .speed-bar')?.length || 0,
+      text: speedPane?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+    };
+  })()`);
+  await saveShot('v237-composer-speed-popover-dark.png');
+
+  // 切换到「上下文窗口」浮层 -> 校验仅展示上下文视图且无生成速率重复项，展开「构成」并截图
+  await evalJs(`document.querySelector('[data-ag-ctx-role="ring"]').shadowRoot.getElementById('ctx-trigger').click()`);
+  await new Promise((r) => setTimeout(r, 260));
+  const quotaClosedAfterCtx = await evalJs(`!document.getElementById('kupa-quota-popover-host')?.shadowRoot?.getElementById('kq-card')?.classList?.contains('open')`);
+  await evalJs(`document.getElementById('ag-ctx-card-portal').shadowRoot.getElementById('card-breakdown-toggle').click()`);
+  await new Promise((r) => setTimeout(r, 340));
+  const ctxPopState = await evalJs(`(() => {
+    const sr = document.getElementById('ag-ctx-card-portal')?.shadowRoot;
+    const card = sr?.getElementById('ctx-card');
+    const ctxPane = sr?.getElementById('ctx-pane');
+    const speedPane = sr?.getElementById('speed-pane');
+    return {
+      anchor: card?.getAttribute('data-anchor'),
+      ariaLabel: card?.getAttribute('aria-label'),
+      ctxHidden: Boolean(ctxPane?.hidden),
+      speedHidden: Boolean(speedPane?.hidden),
+      hasCardTps: Boolean(sr?.getElementById('card-tps')),
+      text: ctxPane?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+    };
+  })()`);
+  await saveShot('v221-composer-ctx-popover.png');
+
+  // 浅色主题下核验「生成速率」浮层视觉
+  await openUrl(`http://127.0.0.1:${port}/composer?theme=light`, 640, 440);
+  await new Promise((r) => setTimeout(r, 320));
+  await evalJs(`document.querySelector('[data-ag-ctx-role="speed"]').shadowRoot.getElementById('speed-trigger').click()`);
+  await new Promise((r) => setTimeout(r, 280));
+  await saveShot('v237-composer-speed-popover-light.png');
+
+  report.composerCheck = { domOrder, quotaPopOpen, quotaClosedAfterSpeed, quotaClosedAfterCtx, speedPopState, ctxPopState };
+  console.log(JSON.stringify(report, null, 2));
+
+  // 核心断言
+  for (const pm of report.panelMeasurements) {
+    assert.ok(pm.settings.scrollW <= pm.settings.clientW, `${pm.viewport} 设置页出现横向溢出`);
+    assert.ok(pm.tools.scrollW <= pm.tools.clientW, `${pm.viewport} 工具页出现横向溢出`);
+    assert.equal(pm.tools.hmCells, 84, '12周热力图必须渲染 84 格');
+  }
+  const floatDark = report.panelMeasurements.find((p) => p.viewport === 'float-404x542-dark');
+  console.log(`404x542 Settings scrollHeight=${floatDark.settings.scrollH} vs clientHeight=${floatDark.settings.clientH}`);
+  assert.deepEqual(domOrder.children.slice(0, 4), ['speed', 'quota-badge', 'ring', 'permissions-selector-trigger']);
+  assert.equal(domOrder.speedText, '143t/s');
+  assert.equal(quotaPopOpen, true);
+  assert.equal(quotaClosedAfterSpeed, true);
+  assert.equal(quotaClosedAfterCtx, true);
+  assert.equal(speedPopState.anchor, 'speed');
+  assert.equal(speedPopState.ctxHidden, true);
+  assert.equal(speedPopState.speedHidden, false);
+  assert.equal(speedPopState.barsCount, 8);
+  assert.ok(speedPopState.text.includes('生成速率') && speedPopState.text.includes('首字延迟') && !speedPopState.text.includes('上下文窗口') && !speedPopState.text.includes('本次缓存'));
+  assert.equal(ctxPopState.anchor, 'ring');
+  assert.equal(ctxPopState.ctxHidden, false);
+  assert.equal(ctxPopState.speedHidden, true);
+  assert.equal(ctxPopState.hasCardTps, false);
+  assert.ok(ctxPopState.text.includes('上下文窗口') && ctxPopState.text.includes('本次缓存') && !ctxPopState.text.includes('生成速率'));
+} finally {
+  try { ws.close(); } catch {}
+  try { proc.kill(); } catch {}
+  await new Promise((r) => setTimeout(r, 200));
+  try { fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 }); } catch {}
+  await new Promise((r) => server.close(r));
+}
