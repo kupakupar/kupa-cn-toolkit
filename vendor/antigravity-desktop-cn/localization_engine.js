@@ -828,7 +828,8 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             el.getAttribute('data-kd-thought-ctrl') === '1' ||
             el.getAttribute('data-kd-thought-trans') === '1' ||
             el.getAttribute('data-kd-thought-menu') === '1' ||
-            el.getAttribute('data-kupadesk-bar') === '1'
+            el.getAttribute('data-kupadesk-bar') === '1' ||
+            el.getAttribute('data-kupa-pf-bar') === '1'
         );
     }
 

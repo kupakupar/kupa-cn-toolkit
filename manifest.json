@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.2",
-  "tag": "v2.2.2",
-  "publishedAt": "2026-11-30T05:07:58.466Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.2/kupa-cn-toolkit-v2.2.2.zip",
-  "sha256": "d3f13cf09a6fc6444b407f27d44f02abe6442f6ec354f13d809ee1bbdb040040",
-  "size": 550152,
+  "version": "2.2.3",
+  "tag": "v2.2.3",
+  "publishedAt": "2026-11-30T05:38:43.964Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.3/kupa-cn-toolkit-v2.2.3.zip",
+  "sha256": "a89d449940528b0a45c2d83fc6f0d09395e756c1c79069e847d4da7d900eb97b",
+  "size": 559754,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.2：新增内置全局规则「简洁排版防刷屏」（rules/clean-reply-rule.md，默认开启并支持面板零刷新热开关），围绕结论先行、短段留白、禁用多层嵌套粘连、正文去路径胶囊并文末归集参考来源与相关文件优化 Antigravity 回复可读性；保持 404×542 悬浮设置页严格零滑动；加固升级后禁用规则同步、多规则批量原子回滚与异常瞬间回弹。"
+  "changelog": "Kupa CN Toolkit v2.2.3：新增零改包「执行过程自动收纳」模块（lib/cdp-process-fold.js，默认开启并支持模块与维护零刷新热开关）：多步任务执行中照常流式展示进度，完成后自动把思考、过程汇报与工作块收纳为与 Antigravity 原生风格一致的无框透明折叠行，同时通过纯 CSS order 将原生进度步骤胶囊与步骤清单卡无损保留在最终回复正下方；同步完成独立代码审查全部 P0/P1/P2 防护（代码块防误吞、多栏分屏隔离、属性/文本变更即时感知、提示词预知排除折叠条与断连清理）。"
 }

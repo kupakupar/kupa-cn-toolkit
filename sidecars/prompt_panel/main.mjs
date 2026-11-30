@@ -686,11 +686,14 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
   return { ...core, etag };
 }
 
-// 启动时同步静态中文规范、PowerShell 避坑规范与 MCP 提速路由规范文件
+// 启动时同步静态中文规范、简洁排版规范、PowerShell 避坑规范与 MCP 提速路由规范文件
 try {
   if (cnCore) {
     const initState = cnCore.readState();
     cnCore.syncCnLanguageRuleFile(initState.cnLanguageRule);
+    if (typeof cnCore.syncCleanReplyRuleFile === 'function') {
+      cnCore.syncCleanReplyRuleFile(initState.cleanReplyRule);
+    }
     cnCore.syncPwshGuardRuleFile(initState.pwshCommandGuard);
     if (typeof cnCore.syncFastMcpRuleFile === 'function') {
       cnCore.syncFastMcpRuleFile(initState.fastMcpRule);
@@ -704,6 +707,7 @@ const CDP_BUNDLE_SETTING_KEYS = [
   'enableCn',
   'enableContextMonitor',
   'enableQuotaBadge',
+  'enableProcessFold',
   'enableFileReveal',
   'enableTopbarWidget',
   'enablePromptPredict',

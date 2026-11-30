@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.2.2';
+  const PANEL_CTRL_VERSION = '2.2.3';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -483,7 +483,7 @@
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
       const dictVer = cn.bundledCnVersion || '2.35.2';
-      const toolVer = d.pluginVersion || '2.2.2';
+      const toolVer = d.pluginVersion || '2.2.3';
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
       const showMeta = Boolean(!cdp.connected || hasInjectError);
@@ -748,6 +748,7 @@
       $('cdp-enable-cn').checked = st.enableCn !== false;
       $('cdp-enable-ctx').checked = st.enableContextMonitor !== false;
       $('cdp-enable-quota-badge').checked = st.enableQuotaBadge !== false;
+      $('cdp-enable-process-fold').checked = st.enableProcessFold !== false;
       $('cdp-enable-reveal').checked = st.enableFileReveal !== false;
       $('cdp-enable-topbar').checked = st.enableTopbarWidget !== false;
 
@@ -784,7 +785,7 @@
 
       const diagParts = [
         cliVer ? `Antigravity v${cliVer}` : 'Antigravity',
-        `工具箱 v${d.pluginVersion || '2.2.1'}`,
+        `工具箱 v${d.pluginVersion || '2.2.3'}`,
         `词库 v${cn.bundledCnVersion || '2.35.2'}`,
       ];
       if (cdpConnected && cdp.port) diagParts.push(`端口 :${cdp.port}`);
@@ -1224,6 +1225,13 @@
       saveCnSetting(
         { enableQuotaBadge: e.target.checked },
         e.target.checked ? '已开启底栏配额微徽标' : '已隐藏底栏配额微徽标',
+        e.target
+      )
+    );
+    $('cdp-enable-process-fold').addEventListener('change', (e) =>
+      saveCnSetting(
+        { enableProcessFold: e.target.checked },
+        e.target.checked ? '已开启执行过程自动收纳' : '已关闭执行过程自动收纳',
         e.target
       )
     );
