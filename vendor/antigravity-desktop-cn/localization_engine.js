@@ -928,7 +928,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
                 return true;
             }
             const role = curr.getAttribute ? curr.getAttribute('role') : null;
-            if (role === 'button' || role === 'tab' || role === 'menuitem' || role === 'switch' || role === 'option' || (role === 'menu' && (word === 'Comment' || word === 'Quote'))) {
+            if (role === 'button' || role === 'tab' || role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox' || role === 'menu' || role === 'switch' || role === 'option') {
                 return true;
             }
             if (depth === 0 && curr.childNodes && curr.childNodes.length > 3) {
@@ -7146,8 +7146,12 @@ function getDynamicProductUiTranslation(value, node = null) {
 
                 const valLower = valNorm.toLowerCase();
 
+                if (isProtectedContextMenuUserItem(node)) return;
+
                 let dynRes;
-                if ((dynRes = getActivityAndThinkingUiTranslation(node, valNorm))) {
+                if ((dynRes = getContextMenuDomTranslation(node, valNorm))) {
+                    newVal = dynRes;
+                } else if ((dynRes = getActivityAndThinkingUiTranslation(node, valNorm))) {
                     newVal = dynRes;
                 } else if (isCollapsibleActivityHeader(valNorm)) {
                     return;
@@ -7607,49 +7611,107 @@ function getDynamicProductUiTranslation(value, node = null) {
             translateNode(target);
             observer.observe(target, obsOpts);
         } catch (e) {}
+        try {
+            enableDomContextMenuOverride(0);
+        } catch (e) {}
     };
 
     const CONTEXT_MENU_EXACT_MAP = {
         "Rename": "重命名",
-        "Mark Unread": "标记为未读",
-        "Mark Read": "标记为已读",
+        "Rename Group": "重命名分组",
+        "Rename This Conversation": "重命名此对话",
+        "Mark Unread": "标为未读",
+        "Mark Read": "标为已读",
+        "Mark All as Read": "全部标为已读",
+        "Mark This Conversation as Read": "将此对话标为已读",
+        "Mark This Conversation as Unread": "将此对话标为未读",
+        "Resolve": "标记已处理",
+        "Return to Inbox": "放回收件箱",
         "Copy": "复制",
-        "Split": "拆分",
+        "Fork": "分叉对话",
+        "Fork Conversation": "分叉对话",
+        "Split": "分屏",
+        "Share": "分享",
         "Archive": "归档",
+        "Archive This Conversation": "归档此对话",
+        "Restore": "还原",
         "Delete": "删除",
+        "Delete Permanently": "永久删除",
+        "Delete Group": "删除分组",
+        "Delete Handler": "删除处理程序",
+        "Delete Hook": "删除 Hook",
         "Stop": "停止",
         "Pin": "置顶",
         "Unpin": "取消置顶",
-        "Conversation Name": "会话名称",
-        "Conversation ID": "会话 ID",
+        "Pin This Conversation": "置顶此对话",
+        "Unpin This Conversation": "取消置顶此对话",
+        "Pin Entire Workspace": "置顶整个工作区",
+        "Pin Entire Project": "置顶整个项目",
+        "Unpin Workspace": "取消置顶工作区",
+        "Unpin Project": "取消置顶项目",
+        "View Debug": "查看调试信息",
+        "Telemetry": "遥测数据",
+        "Hide from Sidebar": "从侧边栏隐藏",
+        "Conversation Name": "对话名称",
+        "Conversation ID": "对话 ID",
         "Project Name": "项目名称",
         "Workspace Name": "工作区名称",
         "Worktree Name": "工作树名称",
-        "Split Right": "向右拆分",
-        "Split Down": "向下拆分",
-        "Replace with New": "替换为新会话",
-        "Replace With New": "替换为新会话",
-        "Remove from Split": "从拆分中移除",
-        "Remove From Split": "从拆分中移除",
+        "Copy Conversation Markdown": "复制对话 Markdown",
+        "Split Right": "向右分屏",
+        "Split Down": "向下分屏",
+        "Replace with New": "替换为新对话",
+        "Replace With New": "替换为新对话",
+        "Remove from Split": "移出分屏",
+        "Remove From Split": "移出分屏",
+        "Copy Path": "复制路径",
+        "Copy Relative Path": "复制相对路径",
         "Copy File Path": "复制文件路径",
         "Copy File Name": "复制文件名称",
+        "Copy Config File Path": "复制配置文件路径",
+        "Copy debug info": "复制调试信息",
+        "Copy Link Address": "复制链接地址",
+        "Copy Image Address": "复制图片地址",
+        "Open Link in New Tab": "在新标签页中打开链接",
+        "Open Link in External Browser": "在外部浏览器中打开链接",
+        "Open Image in New Tab": "在新标签页中打开图片",
+        "Open in Side Panel": "在侧边栏打开",
+        "Open in Side Panel (Default)": "在侧边栏打开（默认）",
+        "Open in New Tab": "在新标签页中打开",
+        "Open in New Window": "在新窗口中打开",
+        "Open in Tab": "在标签页中打开",
+        "Open in Cider": "在 Cider 中打开",
+        "Open in Code Search": "在代码搜索中打开",
+        "Side Panel": "侧边栏",
+        "Side Panel (Default)": "侧边栏（默认）",
+        "New Tab": "新标签页",
+        "New Tab (Default)": "新标签页（默认）",
+        "External Browser (Default)": "外部浏览器（默认）",
         "Comment": "评论",
+        "Comment on Selection": "评论选中内容",
         "Quote": "引用",
-        "Add to Chat": "添加到聊天",
-        "Add to Chat/Quote": "添加到聊天/引用",
+        "Quote Selection": "引用选中内容",
+        "Side Question Selection": "侧边追问选中内容",
+        "Add to Chat": "添加到对话",
+        "Add to Chat/Quote": "添加到对话/引用",
+        "Reply": "回复",
+        "Reply in Thread": "在讨论串中回复",
         "Copy Image": "复制图片",
         "Save Image": "保存图片",
         "Copy Video": "复制视频",
         "Save Video": "保存视频",
         "Cut": "剪切",
         "Paste": "粘贴",
+        "Paste as Plain Text": "粘贴为纯文本",
         "Select All": "全选",
+        "Close": "关闭",
+        "Close (Esc)": "关闭 (Esc)",
         "Close Tab": "关闭标签页",
         "Close Other Tabs": "关闭其他标签页",
         "Close Tabs to the Left": "关闭左侧标签页",
         "Close Tabs to the Right": "关闭右侧标签页",
-        "Pin Tab": "置顶标签页",
-        "Unpin Tab": "取消置顶标签页",
+        "Pin Tab": "固定标签页",
+        "Unpin Tab": "取消固定标签页",
         "Keep Open": "保持打开",
         "Back": "后退",
         "Forward": "前进",
@@ -7661,22 +7723,67 @@ function getDynamicProductUiTranslation(value, node = null) {
         "Open In": "打开方式",
         "Link Settings": "链接设置",
         "Show in folder": "在文件夹中显示",
-        "Fork in Current Workspace": "在当前工作区创建分支",
-        "Fork in Shared Workspace": "在共享工作区创建分支",
-        "Fork in New Workspace": "在新工作区创建分支",
+        "Show in File Explorer": "在文件资源管理器中显示",
+        "Reveal in Finder": "在 Finder 中显示",
+        "Show in File Manager": "在文件管理器中显示",
+        "Fork in Current Workspace": "在当前工作区中分叉",
+        "Fork in Shared Workspace": "在共享工作区中分叉",
+        "Fork in New Workspace": "在新工作区中分叉",
         "Move to Group": "移动到分组",
         "Move to New Group": "移动到新分组",
-        "Built-in Browser (Default)": "内置浏览器 (默认)",
+        "New Group": "新建分组",
+        "Remove from Group": "从分组中移除",
+        "Sort By": "排序方式",
+        "Last Updated": "最近更新",
+        "Last Prompt": "最近提问",
+        "Custom Order": "自定义排序",
+        "Manual Order": "手动排序",
+        "Move Up": "上移",
+        "Move Down": "下移",
+        "Built-in Browser (Default)": "内置浏览器（默认）",
         "External Browser": "外部浏览器",
         "Settings": "设置",
+        "Project Settings": "项目设置",
+        "Open project settings": "打开项目设置",
+        "Open Preferences": "打开偏好设置",
         "Copy Message": "复制消息",
-        "Undo to Here": "撤销至此处",
+        "Undo to Here": "撤回至此处",
         "Copy Link": "复制链接",
         "Reopen Closed Tab": "重新打开关闭的标签页",
-        "Move Conversation Up": "向上移动会话",
-        "Move Conversation Down": "向下移动会话",
+        "Move Conversation Up": "向上移动对话",
+        "Move Conversation Down": "向下移动对话",
         "Background Commands": "后台命令",
-        "Background Tasks": "后台任务"
+        "Background Tasks": "后台任务",
+        "Send Message": "发送消息",
+        "Queue Message": "加入队列发送",
+        "Send Immediately": "立即发送",
+        "Split Terminal": "拆分终端",
+        "Kill Terminal": "终止终端",
+        "Edit": "编辑",
+        "Edit Shortcut": "编辑快捷键",
+        "Add Shortcut": "添加快捷键",
+        "Remove Shortcut": "移除快捷键",
+        "Reset to Default": "恢复默认",
+        "New Conversation": "新建对话",
+        "New Project": "新建项目",
+        "New Workspace": "新建工作区",
+        "Search Conversations": "搜索对话",
+        "Find in Pane": "在面板中查找",
+        "Find References": "查找引用",
+        "Zoom In": "放大",
+        "Zoom Out": "缩小",
+        "Reset Zoom": "重置缩放",
+        "Zoom in (+)": "放大 (+)",
+        "Zoom out (-)": "缩小 (-)",
+        "Allow": "允许",
+        "Block": "阻止",
+        "Configure": "配置",
+        "Connect": "连接",
+        "Disconnect": "断开连接",
+        "Dismiss": "忽略",
+        "Hide": "隐藏",
+        "Inspect": "检查元素",
+        "Inspect Element": "检查元素"
     };
 
     function translateContextMenuLabel(label, id) {
@@ -7686,7 +7793,64 @@ function getDynamicProductUiTranslation(value, node = null) {
         const trimmed = norm(label);
         if (!trimmed) return label;
         if (CONTEXT_MENU_EXACT_MAP[trimmed]) return CONTEXT_MENU_EXACT_MAP[trimmed];
+        let m = trimmed.match(/^Pin Entire (.+)$/i);
+        if (m) {
+            const noun = /^workspace$/i.test(m[1]) ? '工作区' : /^project$/i.test(m[1]) ? '项目' : m[1];
+            return '置顶整个' + noun;
+        }
+        m = trimmed.match(/^Unpin (.+)$/i);
+        if (m) {
+            const noun = /^workspace$/i.test(m[1]) ? '工作区' : /^project$/i.test(m[1]) ? '项目' : m[1];
+            return '取消置顶' + noun;
+        }
+        m = trimmed.match(/^Move to Group:\\s*(.+)$/i);
+        if (m) return '移动到分组: ' + m[1];
+        m = trimmed.match(/^(.+?)\\s*\\(Default\\)$/i);
+        if (m && CONTEXT_MENU_EXACT_MAP[m[1].trim()]) {
+            return CONTEXT_MENU_EXACT_MAP[m[1].trim()] + '（默认）';
+        }
         return label;
+    }
+
+    function isProtectedContextMenuUserItem(node) {
+        if (!node) return false;
+        let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        let inMenu = false;
+        let itemTestId = '';
+        for (let depth = 0; curr && depth < 6; depth++) {
+            const role = curr.getAttribute ? curr.getAttribute('role') : null;
+            const tid = curr.getAttribute ? (curr.getAttribute('data-testid') || '') : '';
+            if (tid && !itemTestId) itemTestId = tid;
+            if (role === 'menu' || role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox') {
+                inMenu = true;
+                break;
+            }
+            curr = curr.parentElement;
+        }
+        return inMenu && Boolean(itemTestId && /^conversation-group-(?!s-|new$|remove$|create$)/i.test(itemTestId));
+    }
+
+    function getContextMenuDomTranslation(node, valNorm) {
+        if (!node || !valNorm) return null;
+        let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        let inMenu = false;
+        let itemTestId = '';
+        for (let depth = 0; curr && depth < 6; depth++) {
+            const role = curr.getAttribute ? curr.getAttribute('role') : null;
+            const tid = curr.getAttribute ? (curr.getAttribute('data-testid') || '') : '';
+            if (tid && !itemTestId) itemTestId = tid;
+            if (role === 'menu' || role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox') {
+                inMenu = true;
+                break;
+            }
+            curr = curr.parentElement;
+        }
+        if (!inMenu) return null;
+        if (itemTestId && /^conversation-group-(?!s-|new$|remove$|create$)/i.test(itemTestId)) {
+            return null;
+        }
+        const translated = translateContextMenuLabel(valNorm, '');
+        return translated !== valNorm ? translated : null;
     }
 
     function translateContextMenuItems(items) {
@@ -7709,6 +7873,140 @@ function getDynamicProductUiTranslation(value, node = null) {
 
     globalThis.__agTranslateContextMenuItems = translateContextMenuItems;
 
+    // 免改 app.asar 将 Antigravity 内置右键菜单切至官方网页 DOM 渲染模式（带图标、子菜单与主题自适应），
+    // 使全应用所有右键菜单均可被汉化引擎实时翻译；销毁或关闭汉化时完整还原。
+    let patchedFeatureRegistry = null;
+    let origFeatureRegistryGet = null;
+    let origUseNativeMenu = null;
+    let cmsRetryTimer = null;
+
+    function findFeatureRegistryFromRoot() {
+        try {
+            const rootEl = document.getElementById('root');
+            if (!rootEl) return null;
+            const rk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer$'));
+            if (!rk || !rootEl[rk]) return null;
+            const queue = [rootEl[rk]];
+            const seen = new Set();
+            while (queue.length && seen.size < 2500) {
+                const f = queue.shift();
+                if (!f || seen.has(f)) continue;
+                seen.add(f);
+                const val = f.memoizedProps && f.memoizedProps.value;
+                if (val && typeof val === 'object' && typeof val.get === 'function') {
+                    try {
+                        const cms = val.get('contextMenuSystem');
+                        if (cms && typeof cms === 'object' && 'useNativeMenu' in cms) {
+                            return val;
+                        }
+                    } catch (e) {}
+                }
+                if (f.child) queue.push(f.child);
+                if (f.sibling) queue.push(f.sibling);
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function refreshMountedContextMenuWrappers() {
+        try {
+            const rootEl = document.getElementById('root');
+            if (!rootEl) return 0;
+            const rk = Object.keys(rootEl).find(k => k.startsWith('__reactContainer$'));
+            if (!rk || !rootEl[rk]) return 0;
+            const queue = [rootEl[rk]];
+            const seen = new Set();
+            let refreshed = 0;
+            while (queue.length && seen.size < 35000) {
+                const f = queue.shift();
+                if (!f || seen.has(f)) continue;
+                seen.add(f);
+                if (typeof f.type === 'function') {
+                    const src = Function.prototype.toString.call(f.type);
+                    if (src.includes('contextMenuSystem') && src.includes('useNativeMenu') && !(f.memoizedProps && f.memoizedProps.nativeOnly)) {
+                        let prev2Bool = false;
+                        let prev1Bool = false;
+                        for (let h = f.memoizedState, steps = 0; h && steps < 18; h = h.next, steps++) {
+                            const hasDispatch = Boolean(h.queue && typeof h.queue.dispatch === 'function');
+                            const isBool = typeof h.memoizedState === 'boolean' && hasDispatch;
+                            const isEmptyArr = Array.isArray(h.memoizedState) && h.memoizedState.length === 0 && hasDispatch;
+                            if (prev2Bool && prev1Bool && isEmptyArr) {
+                                try {
+                                    h.queue.dispatch([]);
+                                    refreshed++;
+                                } catch (e) {}
+                                break;
+                            }
+                            prev2Bool = prev1Bool;
+                            prev1Bool = isBool;
+                        }
+                    }
+                }
+                if (f.child) queue.push(f.child);
+                if (f.sibling) queue.push(f.sibling);
+            }
+            return refreshed;
+        } catch (e) {}
+        return 0;
+    }
+
+    function enableDomContextMenuOverride(attempt = 0) {
+        if (patchedFeatureRegistry) return true;
+        const reg = findFeatureRegistryFromRoot();
+        if (!reg) {
+            if (attempt < 15) {
+                clearTimeout(cmsRetryTimer);
+                cmsRetryTimer = setTimeout(() => enableDomContextMenuOverride(attempt + 1), 350);
+            }
+            return false;
+        }
+        try {
+            const cms = reg.get('contextMenuSystem');
+            if (!cms || typeof cms !== 'object') return false;
+            origUseNativeMenu = cms.useNativeMenu;
+            origFeatureRegistryGet = reg.get;
+            patchedFeatureRegistry = reg;
+            try { cms.useNativeMenu = false; } catch (e) {}
+            reg.get = function(key) {
+                const res = origFeatureRegistryGet.apply(this, arguments);
+                if (key === 'contextMenuSystem' && res && typeof res === 'object') {
+                    if (res.useNativeMenu !== false) {
+                        try {
+                            res.useNativeMenu = false;
+                        } catch (e) {
+                            return Object.assign({}, res, { useNativeMenu: false });
+                        }
+                    }
+                }
+                return res;
+            };
+            refreshMountedContextMenuWrappers();
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function restoreNativeContextMenuOverride() {
+        clearTimeout(cmsRetryTimer);
+        cmsRetryTimer = null;
+        if (!patchedFeatureRegistry) return;
+        try {
+            const reg = patchedFeatureRegistry;
+            if (typeof origFeatureRegistryGet === 'function') {
+                reg.get = origFeatureRegistryGet;
+            }
+            const cms = reg.get('contextMenuSystem');
+            if (cms && typeof cms === 'object' && origUseNativeMenu !== null) {
+                try { cms.useNativeMenu = origUseNativeMenu; } catch (e) {}
+            }
+            patchedFeatureRegistry = null;
+            origFeatureRegistryGet = null;
+            origUseNativeMenu = null;
+            refreshMountedContextMenuWrappers();
+        } catch (e) {}
+    }
+
     if (typeof globalThis.__agCnLocalizationDestroy === 'function') {
         try { globalThis.__agCnLocalizationDestroy(); } catch (e) {}
     }
@@ -7722,6 +8020,7 @@ function getDynamicProductUiTranslation(value, node = null) {
     Element.prototype.attachShadow = patchedAttachShadow;
 
     globalThis.__agCnLocalizationDestroy = () => {
+        try { restoreNativeContextMenuOverride(); } catch (e) {}
         try { observer.disconnect(); } catch (e) {}
         try { document.removeEventListener('DOMContentLoaded', startEngine); } catch (e) {}
         try { window.removeEventListener('load', startEngine); } catch (e) {}

@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.2",
-  "tag": "v2.3.2",
-  "publishedAt": "2026-11-30T11:07:07.758Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.2/kupa-cn-toolkit-v2.3.2.zip",
-  "sha256": "d34f10c02cc3b93df0e2adadf04a589a39dcedc9772b5f22505327c79006b18c",
-  "size": 578089,
+  "version": "2.3.3",
+  "tag": "v2.3.3",
+  "publishedAt": "2026-11-30T11:35:10.007Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.3/kupa-cn-toolkit-v2.3.3.zip",
+  "sha256": "557f4f626d6b53b7088c50308e87c8fced3d064c32cd8c781a4beb2e647fb235",
+  "size": 582039,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.2：修复免改包 CDP 模式下对话「相关文件」与文件胶囊右键无法弹出「打开存放位置 / 复制完整路径」菜单的问题（Electron contextBridge 冻结 electronNative 时改在捕获阶段精准接管文件链接右键，并兼容 file:///c%3A/ 编码盘符与热开关卸载）。"
+  "changelog": "Kupa CN Toolkit v2.3.3：零改包实现 Antigravity 2.36 全应用右键菜单全量汉化（对话、项目、分组、编辑框剪切/复制/粘贴、消息与分屏/复制子菜单），自动切换至官方带图标主题适配 DOM 菜单并保护用户自定义分组名不被误译，关闭汉化时完整还原原生菜单。"
 }
