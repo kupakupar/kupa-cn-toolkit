@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.2.1';
+  const PANEL_CTRL_VERSION = '2.2.2';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -483,7 +483,7 @@
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
       const dictVer = cn.bundledCnVersion || '2.35.2';
-      const toolVer = d.pluginVersion || '2.2.1';
+      const toolVer = d.pluginVersion || '2.2.2';
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
       const showMeta = Boolean(!cdp.connected || hasInjectError);
@@ -822,6 +822,7 @@
       }
 
       $('cn-lang-rule').checked = ruleOk;
+      $('cn-clean-reply-rule').checked = Boolean(cn.hasCleanReplyRule && st.cleanReplyRule !== false);
       const isWin = (cn.platform || shortcuts.platform || 'win32') === 'win32';
       $('cn-pwsh-guard-row').classList.toggle('hidden', !isWin);
       const guardOk = Boolean(cn.hasPwshGuardRule && st.pwshCommandGuard !== false);
@@ -1065,6 +1066,7 @@
           toast(msg, 'success');
         }
       } catch (err) {
+        if (ui.data) renderClientView();
         pulseSwitchError(inputEl);
         toast(`保存失败：${err.message}`, 'error');
         void loadState({ force: true });
@@ -1340,6 +1342,13 @@
       saveCnSetting(
         { cnLanguageRule: e.target.checked },
         e.target.checked ? '已开启强制简体中文回复' : '已关闭强制简体中文回复',
+        e.target
+      )
+    );
+    $('cn-clean-reply-rule').addEventListener('change', (e) =>
+      saveCnSetting(
+        { cleanReplyRule: e.target.checked },
+        e.target.checked ? '已开启简洁排版防刷屏规则' : '已关闭简洁排版防刷屏规则',
         e.target
       )
     );

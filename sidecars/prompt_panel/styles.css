@@ -1034,8 +1034,14 @@ button { cursor: pointer; }
 
 /* Embedded Floating-Window Refinements */
 .kd-embedded .app-title { display: none; }
-.kd-embedded .shell-header { padding: 8px var(--inline) 9px; }
-.kd-embedded .main { padding: 10px var(--inline) 18px; }
+.kd-embedded .shell-header { padding: 7px var(--inline) 8px; }
+.kd-embedded .main { padding: 8px var(--inline) 10px; }
+.kd-embedded .stack { gap: 8px; }
+.kd-embedded .card-compact { padding: 8px 12px; }
+.kd-embedded .option-list.divided > .option-row,
+.kd-embedded .option-list.divided > .option-group { padding: 6px 0; }
+.kd-embedded .option-title { line-height: 16.5px; }
+.kd-embedded .option-desc { line-height: 15px; }
 .kd-embedded .model-select-panel { max-height: 176px; }
 @media (max-height: 620px) {
   .model-select-panel { max-height: 168px; }

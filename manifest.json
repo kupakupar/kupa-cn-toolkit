@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.1",
-  "tag": "v2.2.1",
-  "publishedAt": "2026-11-30T04:28:29.312Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.1/kupa-cn-toolkit-v2.2.1.zip",
-  "sha256": "8b228b3d9bab3d81ff9c8fc97316d5c6144bf2ad6caa28ae3efe7e73d4bf2767",
-  "size": 546512,
+  "version": "2.2.2",
+  "tag": "v2.2.2",
+  "publishedAt": "2026-11-30T05:07:58.466Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.2/kupa-cn-toolkit-v2.2.2.zip",
+  "sha256": "d3f13cf09a6fc6444b407f27d44f02abe6442f6ec354f13d809ee1bbdb040040",
+  "size": 550152,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.1：面板重构为零滑动「设置 | 工具」双分页；底栏微徽标新增每周 + 5 小时双维度配额余量与 Antigravity 原生毛玻璃细环浮层；全面重构上下文窗口显示适配 Antigravity 2.36 原生设计语言；修复长任务提醒在阶段交接/子智能体/后台任务等待期间提前误弹的问题，并修复独立审查全部 P1/P2 细节。"
+  "changelog": "Kupa CN Toolkit v2.2.2：新增内置全局规则「简洁排版防刷屏」（rules/clean-reply-rule.md，默认开启并支持面板零刷新热开关），围绕结论先行、短段留白、禁用多层嵌套粘连、正文去路径胶囊并文末归集参考来源与相关文件优化 Antigravity 回复可读性；保持 404×542 悬浮设置页严格零滑动；加固升级后禁用规则同步、多规则批量原子回滚与异常瞬间回弹。"
 }
