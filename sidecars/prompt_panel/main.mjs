@@ -703,6 +703,7 @@ try {
 const CDP_BUNDLE_SETTING_KEYS = [
   'enableCn',
   'enableContextMonitor',
+  'enableQuotaBadge',
   'enableFileReveal',
   'enableTopbarWidget',
   'enablePromptPredict',

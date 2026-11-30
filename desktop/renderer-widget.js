@@ -1077,9 +1077,14 @@
       return floatAssetsPromise;
     }
 
+    let floatPanelCtrlVersion = '';
     async function ensureFloatingWindow(initialView = 'main') {
-      if (floatHost && floatHost.isConnected && floatPanelCtrl) {
+      const latestCtrlVer = String(window.__kupadeskMountPanelVersion || '');
+      if (floatHost && floatHost.isConnected && floatPanelCtrl && floatPanelCtrlVersion === latestCtrlVer) {
         return floatPanelCtrl;
+      }
+      if (floatPanelCtrlVersion !== latestCtrlVer) {
+        floatAssetsCache = null;
       }
       const assets = await loadFloatPanelAssets();
       if (!assets || typeof assets.bodyHtml !== 'string' || typeof assets.css !== 'string') {
@@ -1242,6 +1247,7 @@
           applyThoughtAutoTranslateState();
         },
       });
+      floatPanelCtrlVersion = latestCtrlVer;
       return floatPanelCtrl;
     }
 

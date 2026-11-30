@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.0",
-  "tag": "v2.2.0",
-  "publishedAt": "2026-11-28T16:28:23.871Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.0/kupa-cn-toolkit-v2.2.0.zip",
-  "sha256": "0f417ee2a47696bbefce7d88f8d31896ed6e4c1f2c70eddb3fa0dc589396c4cc",
-  "size": 528565,
+  "version": "2.2.1",
+  "tag": "v2.2.1",
+  "publishedAt": "2026-11-30T04:28:29.312Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.1/kupa-cn-toolkit-v2.2.1.zip",
+  "sha256": "8b228b3d9bab3d81ff9c8fc97316d5c6144bf2ad6caa28ae3efe7e73d4bf2767",
+  "size": 546512,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.0：重磅上线五大效率能力——模型配额池与重置倒计时、本机 12 周用量热力图与缓存掉命告警、后台长任务完成与等待确认提醒（苹果风合成提示音+系统通知）、对话一键导出 Markdown 与脑区临时缓存安全瘦身、以及内置零依赖本地复合加速 MCP（kupa-fast-tools）；同步修复提示词预知与原生 Lexical 占位文案重叠问题。"
+  "changelog": "Kupa CN Toolkit v2.2.1：面板重构为零滑动「设置 | 工具」双分页；底栏微徽标新增每周 + 5 小时双维度配额余量与 Antigravity 原生毛玻璃细环浮层；全面重构上下文窗口显示适配 Antigravity 2.36 原生设计语言；修复长任务提醒在阶段交接/子智能体/后台任务等待期间提前误弹的问题，并修复独立审查全部 P1/P2 细节。"
 }
