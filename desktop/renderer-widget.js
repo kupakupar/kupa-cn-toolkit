@@ -11,20 +11,8 @@
     const TOAST_HOST_ID = 'kupadesk-toast-host';
     const FLOAT_HOST_ID = 'kupadesk-float-host';
     const FLOAT_STORAGE_KEY = 'kd_float_win_v1';
-    const WS_ENDPOINT_RE = /\/connect-websocket(?:\?|$)/i;
-    const LS_ANY_HTTP_RE = /\/exa\.language_server_pb\.LanguageServerService\/([A-Za-z0-9_]+)(?:\?|$)/i;
-    const TRUSTED_LOOPBACK_ORIGIN_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
-    const lsRpcEnv = {
-      origin: '',
-      csrfToken: '',
-      tokensByOrigin: new Map(),
-      useGrpcWeb: false,
-      lastModel: '',
-      origFetch: null,
-      modelCatalog: null,
-      catalogFetchedAt: 0,
-      catalogPending: null,
-    };
+    const LOCALIZATION_SKIP_ATTR = 'data-ag-localization-skip';
+    let destroyed = false;
 
     const topbarInstances = new Map(); // toolbar -> { host, root }
     let fallbackTopbarHost = null;
@@ -84,7 +72,9 @@
     let themeProbeEl = null;
     let lastThemeDetectAt = 0;
     const prefersReducedMotion = () =>
-      Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      window.__kupaRuntime?.prefersReducedMotion
+        ? window.__kupaRuntime.prefersReducedMotion()
+        : Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     function isTopbarWidgetEnabled() {
       if (pluginDisabled) return false;
       if (window.__kupaFeatures && typeof window.__kupaFeatures.topbarWidget === 'boolean') {
@@ -101,20 +91,28 @@
     }
 
     const esc = (s) =>
-      String(s ?? '').replace(/[&<>"']/g, (c) => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;',
-      }[c]));
+      window.__kupaRuntime?.esc
+        ? window.__kupaRuntime.esc(s)
+        : String(s ?? '').replace(/[&<>"']/g, (c) => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;',
+          }[c]));
 
-    function shortId(id) {
-      if (!id) return '';
-      return id.length > 14 ? `${id.slice(0, 6)}…${id.slice(-4)}` : id;
+    function markOwnHost(el) {
+      if (!el || typeof el.setAttribute !== 'function') return el;
+      if (window.__kupaRuntime?.markOwnHost) return window.__kupaRuntime.markOwnHost(el);
+      el.setAttribute('data-kupa-own', '1');
+      el.setAttribute(LOCALIZATION_SKIP_ATTR, 'true');
+      return el;
     }
 
     function resolveColorToSrgb(cssColor) {
+      if (window.__kupaRuntime?.resolveColorToSrgb) {
+        return window.__kupaRuntime.resolveColorToSrgb(cssColor);
+      }
       try {
         const str = String(cssColor || '').trim();
         if (!str) return null;
@@ -153,7 +151,9 @@
       }
       lastThemeDetectAt = now;
       let nextTheme = currentTheme;
-      try {
+      if (window.__kupaRuntime?.theme?.get) {
+        nextTheme = window.__kupaRuntime.theme.get({ force });
+      } else try {
         const htmlEl = document.documentElement;
         const explicit = String(htmlEl?.dataset?.theme || htmlEl?.getAttribute?.('data-color-mode') || '').toLowerCase();
         if (explicit === 'dark' || explicit === 'light') {
@@ -273,12 +273,13 @@
     `;
 
     function showToast(msg, variant = 'info') {
+      if (destroyed) return;
       if (!toastHost || !toastHost.isConnected) {
         toastHost = document.createElement('div');
         toastHost.id = TOAST_HOST_ID;
-        toastHost.setAttribute(LOCALIZATION_SKIP_ATTR, 'true');
+        markOwnHost(toastHost);
         toastHost.dataset.theme = currentTheme;
-        toastHost.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483000;';
+        toastHost.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:${window.__kupaRuntime?.Z_INDEX?.TOAST || 2147483000};`;
         (document.body || document.documentElement).appendChild(toastHost);
         toastRoot = toastHost.attachShadow({ mode: 'open' });
         const st = document.createElement('style');
@@ -657,10 +658,10 @@
     function createTopbarTriggerHost({ fallback = false } = {}) {
       const host = document.createElement('div');
       host.setAttribute(TOPBAR_HOST_ATTR, fallback ? 'fallback' : '1');
-      host.setAttribute(LOCALIZATION_SKIP_ATTR, 'true');
+      markOwnHost(host);
       host.dataset.theme = currentTheme;
       host.style.cssText = fallback
-        ? 'position:fixed;top:38px;right:14px;z-index:2147482500;height:28px;display:inline-flex;align-items:center;-webkit-app-region:no-drag;app-region:no-drag;pointer-events:auto;'
+        ? `position:fixed;top:38px;right:14px;z-index:${window.__kupaRuntime?.Z_INDEX?.TOPBAR_FALLBACK || 2147482500};height:28px;display:inline-flex;align-items:center;-webkit-app-region:no-drag;app-region:no-drag;pointer-events:auto;`
         : 'position:relative;z-index:2;height:28px;display:inline-flex;align-items:center;flex:none;margin-right:4px;-webkit-app-region:no-drag;app-region:no-drag;pointer-events:auto;';
       const root = host.attachShadow({ mode: 'open' });
       const st = document.createElement('style');
@@ -709,6 +710,7 @@
     }
 
     function syncTopbarTriggers() {
+      if (destroyed) return;
       if (!isTopbarWidgetEnabled()) {
         if (fallbackTopbarHost && fallbackTopbarHost.style.display !== 'none') fallbackTopbarHost.style.display = 'none';
         for (const tInst of topbarInstances.values()) {
@@ -756,7 +758,7 @@
     }
 
     async function loadState({ force = false } = {}) {
-      if (pollInFlight && !force) return;
+      if (destroyed || (pollInFlight && !force)) return;
       pollInFlight = true;
       lastFetchAt = Date.now();
       try {
@@ -764,21 +766,23 @@
           etag: force ? '' : stateEtag,
           force: Boolean(force),
         });
+        if (destroyed) return;
         pluginDisabled = false;
         stateLoadedOnce = true;
         if (!data.unchanged) {
           stateEtag = data.etag || '';
-          syncServerThoughtPrefs(data);
+          window.__kupaThoughtTranslate?.syncServerPrefs(data);
           stateData = data;
           syncTopbarTriggers();
-          applyThoughtAutoTranslateState();
+          window.__kupaThoughtTranslate?.applyAutoTranslateState();
         }
       } catch (err) {
+        if (destroyed) return;
         if (err.disabled) {
           pluginDisabled = true;
           closeFloatingPanel();
           renderAllTopbars();
-          applyThoughtAutoTranslateState();
+          window.__kupaThoughtTranslate?.applyAutoTranslateState();
         }
       } finally {
         pollInFlight = false;
@@ -824,7 +828,6 @@
     function applyFloatGeo(anchorEl = floatLastAnchor, { animateFlip = false } = {}) {
       if (!floatRoot) return;
       const win = floatRoot.getElementById('kd-fw-win');
-      const bodyEl = floatRoot.getElementById('kd-fw-panel-body');
       const pinBtn = floatRoot.getElementById('kd-fw-pin-btn');
       if (!win) return;
 
@@ -857,9 +860,6 @@
         }, 280);
       }
 
-      if (bodyEl) {
-        bodyEl.classList.toggle('kd-narrow', floatGeo.width <= 380);
-      }
       if (pinBtn) {
         pinBtn.classList.toggle('on', Boolean(floatGeo.pinned));
         pinBtn.setAttribute('aria-pressed', String(Boolean(floatGeo.pinned)));
@@ -1069,10 +1069,12 @@
     }
 
     async function loadFloatPanelAssets() {
+      if (destroyed) return null;
       if (floatAssetsCache) return floatAssetsCache;
       if (floatAssetsPromise) return floatAssetsPromise;
       floatAssetsPromise = bridgeCall('panel.assets', {})
         .then((res) => {
+          if (destroyed) return null;
           floatAssetsCache = res;
           if (res?.logoDataUrl) renderAllTopbars();
           return res;
@@ -1085,6 +1087,7 @@
 
     let floatPanelCtrlVersion = '';
     async function ensureFloatingWindow(initialView = 'main') {
+      if (destroyed) return null;
       const latestCtrlVer = String(window.__kupadeskMountPanelVersion || '');
       if (floatHost && floatHost.isConnected && floatPanelCtrl && floatPanelCtrlVersion === latestCtrlVer) {
         return floatPanelCtrl;
@@ -1093,6 +1096,7 @@
         floatAssetsCache = null;
       }
       const assets = await loadFloatPanelAssets();
+      if (destroyed) return null;
       if (!assets || typeof assets.bodyHtml !== 'string' || typeof assets.css !== 'string') {
         throw new Error('面板静态资源缺失');
       }
@@ -1113,9 +1117,9 @@
 
       floatHost = document.createElement('div');
       floatHost.id = FLOAT_HOST_ID;
-      floatHost.setAttribute(LOCALIZATION_SKIP_ATTR, 'true');
+      markOwnHost(floatHost);
       floatHost.dataset.theme = currentTheme;
-      floatHost.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147482900;';
+      floatHost.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:${window.__kupaRuntime?.Z_INDEX?.FLOAT_WINDOW || 2147482900};`;
       (document.body || document.documentElement).appendChild(floatHost);
 
       floatRoot = floatHost.attachShadow({ mode: 'open' });
@@ -1190,12 +1194,15 @@
       const floatBridgeCall = async (action, payload) => {
         try {
           const res = await bridgeCall(action, payload);
+          if (action === 'state') {
+            lastFetchAt = Date.now();
+          }
           if (action === 'cn.models') {
             const baseModels = Array.isArray(res?.models) ? res.models : [];
             const hasAccount = baseModels.some((m) => m && m.group === 'account');
             if (!hasAccount) {
               try {
-                const localModels = await listRendererTranslationModels();
+                const localModels = await (window.__kupaRendererLsRpc ? window.__kupaRendererLsRpc.listTranslationModels() : Promise.resolve([]));
                 if (Array.isArray(localModels) && localModels.length > 0) {
                   const merged = [];
                   const seen = new Set();
@@ -1215,7 +1222,7 @@
             pluginDisabled = true;
             closeFloatingPanel();
             renderAllTopbars();
-            applyThoughtAutoTranslateState();
+            window.__kupaThoughtTranslate?.applyAutoTranslateState();
           }
           throw err;
         }
@@ -1242,15 +1249,17 @@
         embedded: true,
         initialTheme: currentTheme,
         invoke: floatBridgeCall,
-        isVisible: () => floatOpen,
+        isVisible: () => floatOpen && !document.hidden,
         getConversationId: detectActiveConversationId,
         onStateUpdate: (nextData) => {
-          if (!nextData || nextData.unchanged) return;
+          if (destroyed || !nextData || nextData.unchanged) return;
+          lastFetchAt = Date.now();
+          stateLoadedOnce = true;
           stateEtag = nextData.etag || stateEtag;
-          syncServerThoughtPrefs(nextData);
+          window.__kupaThoughtTranslate?.syncServerPrefs(nextData);
           stateData = nextData;
           renderAllTopbars();
-          applyThoughtAutoTranslateState();
+          window.__kupaThoughtTranslate?.applyAutoTranslateState();
         },
       });
       floatPanelCtrlVersion = latestCtrlVer;
@@ -1288,13 +1297,14 @@
     }
 
     async function openFloatingPanel({ anchorEl = null } = {}) {
+      if (destroyed) return false;
       floatDesiredOpen = true;
       if (anchorEl) floatLastAnchor = anchorEl;
       if (floatOpeningPromise) return floatOpeningPromise;
       floatOpeningPromise = (async () => {
         try {
           const ctrl = await ensureFloatingWindow();
-          if (!floatDesiredOpen) {
+          if (destroyed || !ctrl || !floatDesiredOpen) {
             return false;
           }
           clearTimeout(floatCloseTimer);
@@ -1307,7 +1317,7 @@
               win.setAttribute('data-state', 'open');
             } else {
               requestAnimationFrame(() => {
-                if (floatOpen) win.setAttribute('data-state', 'open');
+                if (!destroyed && floatOpen) win.setAttribute('data-state', 'open');
               });
             }
           }
@@ -1318,7 +1328,9 @@
           return true;
         } catch (err) {
           floatDesiredOpen = false;
-          showToast(err?.message || '打开 Kupa CN Toolkit 快捷悬浮窗失败', 'error');
+          if (!destroyed) {
+            showToast(err?.message || '打开 Kupa CN Toolkit 快捷悬浮窗失败', 'error');
+          }
           return false;
         } finally {
           floatOpeningPromise = null;
@@ -1345,199 +1357,9 @@
       await openFloatingPanel(opts);
     }
 
-    // ---------- 本地 Language Server 只读观测器（零改写、零阻塞，仅为思考译中捕获 CSRF 与模型列表） ----------
-    function extractHeaderCI(headers, targetName) {
-      if (!headers) return '';
-      const lower = targetName.toLowerCase();
-      try {
-        if (typeof headers.get === 'function') {
-          return String(headers.get(targetName) || headers.get(lower) || '').trim();
-        }
-        if (Array.isArray(headers)) {
-          for (const pair of headers) {
-            if (Array.isArray(pair) && String(pair[0] || '').toLowerCase() === lower) {
-              return String(pair[1] || '').trim();
-            }
-          }
-          return '';
-        }
-        if (typeof headers === 'object') {
-          for (const k of Object.keys(headers)) {
-            if (k.toLowerCase() === lower) return String(headers[k] || '').trim();
-          }
-        }
-      } catch (_e) {}
-      return '';
-    }
-
-    function isTrustedLoopbackOrigin(origin) {
-      return typeof origin === 'string' && TRUSTED_LOOPBACK_ORIGIN_RE.test(origin.trim());
-    }
-
-    function getHostLoopbackOrigin() {
-      try {
-        const locOrigin = typeof location !== 'undefined' && location.origin && location.origin !== 'null' ? location.origin : '';
-        if (isTrustedLoopbackOrigin(locOrigin)) return locOrigin;
-      } catch (_e) {}
-      return '';
-    }
-
-    function bindCsrfTokenToOrigin(origin, token) {
-      const tk = String(token || '').trim();
-      const orig = String(origin || '').trim();
-      if (!tk || !isTrustedLoopbackOrigin(orig)) return;
-      lsRpcEnv.tokensByOrigin.set(orig, tk);
-      if (!lsRpcEnv.origin || lsRpcEnv.origin === orig) {
-        lsRpcEnv.csrfToken = tk;
-      }
-    }
-
-    function resolveRendererCsrfToken(targetOrigin = '') {
-      const desiredOrigin = String(targetOrigin || lsRpcEnv.origin || getHostLoopbackOrigin() || '').trim();
-      if (desiredOrigin) {
-        if (!isTrustedLoopbackOrigin(desiredOrigin)) return '';
-        const bound = lsRpcEnv.tokensByOrigin.get(desiredOrigin);
-        if (bound) return bound;
-        // 仅当目标就是当前同源宿主时，才允许回退读取页面全局配置或 localStorage 中的会话令牌
-        const hostOrigin = getHostLoopbackOrigin();
-        if (hostOrigin && desiredOrigin !== hostOrigin) {
-          return '';
-        }
-      }
-      if (lsRpcEnv.csrfToken && (!desiredOrigin || !lsRpcEnv.origin || lsRpcEnv.origin === desiredOrigin)) {
-        return lsRpcEnv.csrfToken;
-      }
-      try {
-        const cfgToken = typeof window !== 'undefined' ? window.__APP_CONFIG__?.csrfToken : '';
-        if (typeof cfgToken === 'string' && cfgToken.trim()) {
-          const hostOrigin = getHostLoopbackOrigin();
-          if (hostOrigin) bindCsrfTokenToOrigin(hostOrigin, cfgToken);
-          else lsRpcEnv.csrfToken = cfgToken.trim();
-          return cfgToken.trim();
-        }
-      } catch (_e) {}
-      try {
-        const ls = typeof window !== 'undefined' ? window.localStorage : null;
-        const stored = ls && typeof ls.getItem === 'function' ? ls.getItem('agy_session_csrf_token') : '';
-        if (typeof stored === 'string' && stored.trim()) {
-          const hostOrigin = getHostLoopbackOrigin();
-          if (hostOrigin) bindCsrfTokenToOrigin(hostOrigin, stored);
-          else lsRpcEnv.csrfToken = stored.trim();
-          return stored.trim();
-        }
-      } catch (_e) {}
-      return '';
-    }
-
-    function captureLsRpcMeta(rawUrl, input, init) {
-      try {
-        let parsedOrigin = '';
-        if (rawUrl) {
-          const base = getHostLoopbackOrigin() || undefined;
-          const u = new URL(rawUrl, base);
-          if (!isTrustedLoopbackOrigin(u.origin)) {
-            return;
-          }
-          parsedOrigin = u.origin;
-        }
-        const hdrSources = [init && init.headers, input && typeof input === 'object' ? input.headers : null];
-        let capturedCsrf = '';
-        for (const hs of hdrSources) {
-          if (!hs) continue;
-          const csrf = extractHeaderCI(hs, 'x-codeium-csrf-token');
-          if (csrf) capturedCsrf = csrf;
-          const ct = extractHeaderCI(hs, 'content-type').toLowerCase();
-          if (ct.includes('grpc-web')) lsRpcEnv.useGrpcWeb = true;
-        }
-        // 仅在捕获到合法本地 loopback 源且（含 CSRF 令牌或与当前宿主同源）时才采信该源，避免被无关本地预览接口劫持
-        const hostOrigin = getHostLoopbackOrigin();
-        if (parsedOrigin && (capturedCsrf || (hostOrigin && parsedOrigin === hostOrigin))) {
-          lsRpcEnv.origin = parsedOrigin;
-          if (capturedCsrf) {
-            bindCsrfTokenToOrigin(parsedOrigin, capturedCsrf);
-          }
-        }
-        if (init && typeof init.body === 'string' && init.body.includes('requestedModel')) {
-          const parsed = JSON.parse(init.body);
-          const m =
-            parsed?.cascadeConfig?.plannerConfig?.requestedModel?.model ||
-            parsed?.request?.cascadeConfig?.plannerConfig?.requestedModel?.model ||
-            '';
-          if (typeof m === 'string' && m.trim()) lsRpcEnv.lastModel = m.trim();
-        }
-      } catch (_e) {}
-    }
-
-    function installLsRpcObserver() {
-      if (window.__kupadeskLsObserverInstalled) return;
-      window.__kupadeskLsObserverInstalled = true;
-
-      if (typeof WebSocket === 'function' && WebSocket.prototype && typeof WebSocket.prototype.send === 'function') {
-        const origWsSend = WebSocket.prototype.send;
-        WebSocket.prototype.send = function observedKupaWsSend(data) {
-          try {
-            const wsUrl = String(this && this.url ? this.url : '');
-            if (
-              typeof data === 'string' &&
-              WS_ENDPOINT_RE.test(wsUrl) &&
-              (data.includes('x-codeium-csrf-token') || data.includes('requestedModel'))
-            ) {
-              const parsed = JSON.parse(data);
-              if (parsed && typeof parsed === 'object') {
-                if (!lsRpcEnv.csrfToken && parsed.headers && typeof parsed.headers === 'object') {
-                  const rawTk = parsed.headers['x-codeium-csrf-token'] ?? parsed.headers['X-Codeium-Csrf-Token'];
-                  const tk = Array.isArray(rawTk) ? rawTk[0] : rawTk;
-                  if (typeof tk === 'string' && tk.trim()) {
-                    lsRpcEnv.csrfToken = tk.trim();
-                  }
-                }
-                const wsModel =
-                  parsed.payload?.cascadeConfig?.plannerConfig?.requestedModel?.model ||
-                  parsed.payload?.request?.cascadeConfig?.plannerConfig?.requestedModel?.model ||
-                  '';
-                if (typeof wsModel === 'string' && wsModel.trim()) {
-                  lsRpcEnv.lastModel = wsModel.trim();
-                }
-              }
-            }
-          } catch (_e) {}
-          return origWsSend.call(this, data);
-        };
-      }
-
-      const fetchTarget =
-        typeof globalThis !== 'undefined' && typeof globalThis.fetch === 'function'
-          ? globalThis.fetch
-          : typeof window.fetch === 'function'
-          ? window.fetch
-          : null;
-      if (fetchTarget) {
-        const origFetch = fetchTarget.bind(typeof globalThis !== 'undefined' ? globalThis : window);
-        lsRpcEnv.origFetch = origFetch;
-        const observedKupaFetch = function observedKupaFetch(input, init) {
-          try {
-            const rawUrl =
-              typeof input === 'string'
-                ? input
-                : input && typeof input === 'object' && typeof input.url === 'string'
-                ? input.url
-                : '';
-            if (rawUrl && LS_ANY_HTTP_RE.test(rawUrl)) {
-              captureLsRpcMeta(rawUrl, input, init);
-            }
-          } catch (_e) {}
-          return origFetch(input, init);
-        };
-        window.fetch = observedKupaFetch;
-        if (typeof globalThis !== 'undefined') {
-          globalThis.fetch = observedKupaFetch;
-        }
-      }
-    }
-
-    installLsRpcObserver();
 
     function syncUi() {
+      if (destroyed) return;
       detectTheme();
       syncTopbarTriggers();
       const curComposer = document.querySelector('[data-testid="agent-input-box"]') || null;
@@ -1554,7 +1376,7 @@
     }
 
     function scheduleSync() {
-      if (syncScheduled) return;
+      if (destroyed || syncScheduled) return;
       syncScheduled = true;
       requestAnimationFrame(() => {
         syncScheduled = false;
@@ -1564,12 +1386,14 @@
 
     function isOwnNode(target) {
       if (!target) return false;
+      if (window.__kupaRuntime?.isOwnNode && window.__kupaRuntime.isOwnNode(target)) return true;
       if (themeProbeEl && (target === themeProbeEl || (themeProbeEl.contains && themeProbeEl.contains(target)))) {
         return true;
       }
       if (
         target.getAttribute &&
-        (target.getAttribute(THEME_PROBE_ATTR) === '1' ||
+        (target.getAttribute('data-kupa-own') === '1' ||
+          target.getAttribute(THEME_PROBE_ATTR) === '1' ||
           target.getAttribute('data-kd-thought-trans') === '1' ||
           target.getAttribute('data-kd-thought-ctrl') === '1' ||
           target.getAttribute('data-kd-thought-menu') === '1' ||
@@ -1579,7 +1403,7 @@
       }
       if (
         target.closest &&
-        target.closest('[data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], [data-kd-thought-menu="1"], [data-kupa-prompt-ghost="1"]')
+        target.closest('[data-kupa-own="1"], [data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], [data-kd-thought-menu="1"], [data-kupa-prompt-ghost="1"]')
       ) {
         return true;
       }
@@ -1594,2326 +1418,18 @@
       return false;
     }
 
-    // ---------- 思考内容「按需展开自动译中」（支持内置大模型极速并发流式 & 自选模型 & 免费网页翻译） ----------
-    const THOUGHT_STYLE_ID = 'kd-thought-translate-style';
-    const THOUGHT_ATTR = 'data-kd-thought-trans';
-    const THOUGHT_CTRL_ATTR = 'data-kd-thought-ctrl';
-    const THOUGHT_MENU_ATTR = 'data-kd-thought-menu';
-    const THOUGHT_ORIG_HIDDEN_CLS = 'kd-thought-orig-hidden';
-    const LOCALIZATION_SKIP_ATTR = 'data-ag-localization-skip';
-    const THOUGHT_PREFS_STORAGE_KEY = 'kd_thought_prefs_v1';
-    const THOUGHT_LABEL_RE = /^(Thought\s+for\s+\S+|Thought\s+Process|Thinking(?:\s+for\s+\S+|\s*\.{1,3}|\s*…)?|思考了\s*\S+|已思考\s*\S+|思考过程|思维过程|正在思考|思考中)/i;
-    const THOUGHT_STREAMING_RE = /^(?:Thinking(?:\s*\.{1,3}|\s*…|\s+for\s+\S.*)?$|正在思考|思考中|已思考\s*\S)/i;
-    const BUILTIN_FAST_TRANSLATE_MODELS = [
-      { model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', label: 'Gemini 2.5 Flash (极速)' },
-      { model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE', label: 'Gemini 2.5 Flash Lite (超极速)' },
-    ];
-    const THOUGHT_BLOCK_CACHE_MAX = 500;
-    const thoughtBlockCache = new Map();
-    const thoughtPanelStates = typeof WeakMap === 'function' ? new WeakMap() : null;
-    const activeThoughtScrolls = new Set();
-    let thoughtScanTimer = null;
-    let lastThoughtScopeKey = '';
-    let activeThoughtMenuEl = null;
-    let activeThoughtMenuAnchor = null;
-
-    function readLocalThoughtPrefs() {
-      try {
-        const ls = typeof window !== 'undefined' ? window.localStorage : null;
-        if (!ls || typeof ls.getItem !== 'function') return {};
-        const raw = ls.getItem(THOUGHT_PREFS_STORAGE_KEY);
-        if (!raw) return {};
-        const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' ? parsed : {};
-      } catch (_e) {
-        return {};
-      }
-    }
-
-    function writeLocalThoughtPrefs(next) {
-      try {
-        const ls = typeof window !== 'undefined' ? window.localStorage : null;
-        if (!ls || typeof ls.setItem !== 'function') return;
-        ls.setItem(THOUGHT_PREFS_STORAGE_KEY, JSON.stringify(next || {}));
-      } catch (_e) {}
-    }
-
-    let thoughtPrefOverrides = readLocalThoughtPrefs();
-    let activeThoughtPrefSaves = 0;
-
-    function syncServerThoughtPrefs(nextData) {
-      if (activeThoughtPrefSaves > 0) return;
-      const s = nextData?.cnToolkit?.state;
-      if (!s || typeof s !== 'object') return;
-      const next = { ...thoughtPrefOverrides };
-      let changedLocal = false;
-      if (typeof s.thoughtTranslateEngine === 'string' && s.thoughtTranslateEngine !== next.engine) {
-        next.engine = s.thoughtTranslateEngine;
-        changedLocal = true;
-      }
-      const srvModelId =
-        typeof s.thoughtTranslateModelId === 'string' && s.thoughtTranslateModelId.trim()
-          ? s.thoughtTranslateModelId.trim()
-          : s.thoughtTranslateModel === 'current'
-          ? 'current'
-          : undefined;
-      if (srvModelId !== undefined && srvModelId !== next.modelId) {
-        next.modelId = srvModelId;
-        changedLocal = true;
-      }
-      if (typeof s.autoTranslateThinking === 'boolean' && s.autoTranslateThinking !== next.autoTranslateThinking) {
-        next.autoTranslateThinking = s.autoTranslateThinking;
-        changedLocal = true;
-      }
-      if (typeof s.thoughtTranslateTrigger === 'string' && s.thoughtTranslateTrigger !== next.trigger) {
-        next.trigger = s.thoughtTranslateTrigger;
-        changedLocal = true;
-      }
-      thoughtPrefOverrides = next;
-      if (changedLocal) writeLocalThoughtPrefs(next);
-    }
-
-    function getThoughtTranslateEngine() {
-      const raw = thoughtPrefOverrides.engine || stateData?.cnToolkit?.state?.thoughtTranslateEngine;
-      return raw === 'google' ? 'google' : 'model';
-    }
-
-    function getThoughtTranslateModelId() {
-      const ov = String(thoughtPrefOverrides.modelId || '').trim();
-      if (ov === 'auto' || ov === 'current' || /^MODEL_[A-Z0-9_]{2,80}$/.test(ov)) return ov;
-      const s = stateData?.cnToolkit?.state;
-      const srvId = String(s?.thoughtTranslateModelId || '').trim();
-      if (srvId === 'auto' || srvId === 'current' || /^MODEL_[A-Z0-9_]{2,80}$/.test(srvId)) return srvId;
-      if (s?.thoughtTranslateModel === 'current') return 'current';
-      return 'auto';
-    }
-
-    function getThoughtTranslateTrigger() {
-      return 'auto-expanded';
-    }
-
-    function getThoughtCacheScope(engine = getThoughtTranslateEngine()) {
-      if (engine === 'google') return 'google';
-      const mid = getThoughtTranslateModelId();
-      if (mid === 'current') return `model:${lsRpcEnv.lastModel || 'current'}`;
-      return `model:${mid || 'auto'}`;
-    }
-
-    function saveThoughtPref(patch) {
-      const next = { ...thoughtPrefOverrides };
-      if (patch.thoughtTranslateEngine === 'model' || patch.thoughtTranslateEngine === 'google') {
-        next.engine = patch.thoughtTranslateEngine;
-      }
-      if (typeof patch.thoughtTranslateModelId === 'string' && patch.thoughtTranslateModelId.trim()) {
-        next.modelId = patch.thoughtTranslateModelId.trim();
-      }
-      if (
-        patch.thoughtTranslateTrigger === 'manual-expand' ||
-        patch.thoughtTranslateTrigger === 'auto-expanded'
-      ) {
-        next.trigger = patch.thoughtTranslateTrigger;
-      }
-      thoughtPrefOverrides = next;
-      writeLocalThoughtPrefs(next);
-      applyThoughtAutoTranslateState();
-      activeThoughtPrefSaves += 1;
-      void bridgeCall('cn.settings', patch)
-        .then((res) => {
-          if (res && typeof res === 'object' && !res.unchanged) {
-            stateEtag = res.etag || stateEtag;
-            stateData = res;
-            renderAllTopbars();
-          }
-          if (floatOpen && floatPanelCtrl && typeof floatPanelCtrl.reload === 'function') {
-            void floatPanelCtrl.reload(true);
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          activeThoughtPrefSaves = Math.max(0, activeThoughtPrefSaves - 1);
-        });
-    }
-
-    function getCachedThoughtBlock(text, engine = getThoughtTranslateEngine(), scopeOverride = '') {
-      const scope = scopeOverride || getThoughtCacheScope(engine);
-      const key = `${scope}:${text}`;
-      if (!thoughtBlockCache.has(key)) return null;
-      const val = thoughtBlockCache.get(key);
-      thoughtBlockCache.delete(key);
-      thoughtBlockCache.set(key, val);
-      return val;
-    }
-
-    function setCachedThoughtBlock(text, val, engine = getThoughtTranslateEngine(), scopeOverride = '') {
-      if (!text || typeof val !== 'string') return;
-      const scope = scopeOverride || getThoughtCacheScope(engine);
-      const key = `${scope}:${text}`;
-      if (thoughtBlockCache.has(key)) {
-        thoughtBlockCache.delete(key);
-      } else if (thoughtBlockCache.size >= THOUGHT_BLOCK_CACHE_MAX) {
-        const oldest = thoughtBlockCache.keys().next().value;
-        if (oldest !== undefined) thoughtBlockCache.delete(oldest);
-      }
-      thoughtBlockCache.set(key, val);
-    }
-
-    function encodeGrpcWebJsonFrame(bodyObj) {
-      const encoded = new TextEncoder().encode(JSON.stringify(bodyObj || {}));
-      const out = new Uint8Array(5 + encoded.byteLength);
-      const view = new DataView(out.buffer);
-      view.setUint8(0, 0);
-      view.setUint32(1, encoded.byteLength, false);
-      out.set(encoded, 5);
-      return out;
-    }
-
-    function decodeGrpcWebJsonResponse(arrayBuffer) {
-      const bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer || 0);
-      const decoder = new TextDecoder('utf-8');
-      let offset = 0;
-      let dataObj = null;
-      let grpcStatus = 0;
-      let grpcMessage = '';
-
-      while (offset + 5 <= bytes.byteLength) {
-        const flags = bytes[offset];
-        const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 5);
-        const len = view.getUint32(1, false);
-        offset += 5;
-        if (offset + len > bytes.byteLength) break;
-        const frameText = decoder.decode(bytes.subarray(offset, offset + len));
-        offset += len;
-        if ((flags & 0x80) !== 0) {
-          for (const line of frameText.split(/\r?\n/)) {
-            const colon = line.indexOf(':');
-            if (colon <= 0) continue;
-            const k = line.slice(0, colon).trim().toLowerCase();
-            const v = line.slice(colon + 1).trim();
-            if (k === 'grpc-status') grpcStatus = Number(v) || 0;
-            else if (k === 'grpc-message') {
-              try {
-                grpcMessage = decodeURIComponent(v);
-              } catch (_e) {
-                grpcMessage = v;
-              }
-            }
-          }
-        } else if (flags === 0) {
-          if (frameText.trim()) dataObj = JSON.parse(frameText);
-        }
-      }
-      if (grpcStatus !== 0) {
-        throw Object.assign(new Error(grpcMessage || `gRPC 错误 (${grpcStatus})`), {
-          status: grpcStatus === 3 ? 400 : grpcStatus === 5 ? 404 : 500,
-          grpcStatus,
-        });
-      }
-      return dataObj || {};
-    }
-
-    async function sendSameOriginLsFormat(url, method, payloadObj, asGrpcWeb, { signal = null } = {}) {
-      let targetOrigin = '';
-      try {
-        targetOrigin = new URL(url).origin;
-      } catch (_e) {
-        throw new Error('无效的语言服务地址');
-      }
-      if (!isTrustedLoopbackOrigin(targetOrigin)) {
-        throw new Error('拒绝向非本机回环服务发送会话凭证');
-      }
-      if (signal && signal.aborted) {
-        throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
-      }
-      const headers = {
-        'Content-Type': asGrpcWeb ? 'application/grpc-web+json' : 'application/json',
-      };
-      if (asGrpcWeb) {
-        headers['X-Grpc-Web'] = '1';
-        headers['X-User-Agent'] = 'CONNECT_ES_USER_AGENT';
-      } else {
-        headers['Connect-Protocol-Version'] = '1';
-      }
-      const csrf = resolveRendererCsrfToken(targetOrigin);
-      if (csrf) {
-        headers['x-codeium-csrf-token'] = csrf;
-      }
-      const body = asGrpcWeb ? encodeGrpcWebJsonFrame(payloadObj || {}) : JSON.stringify(payloadObj || {});
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const onExternalAbort = () => {
-        try {
-          controller?.abort();
-        } catch (_e) {}
-      };
-      if (signal && controller) {
-        if (signal.aborted) controller.abort();
-        else signal.addEventListener('abort', onExternalAbort, { once: true });
-      }
-      const timer = controller ? setTimeout(() => controller.abort(), 45000) : null;
-      try {
-        const res = await lsRpcEnv.origFetch(url, {
-          method: 'POST',
-          headers,
-          body,
-          ...(controller ? { signal: controller.signal } : {}),
-        });
-        const ct = String(
-          res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') || '' : ''
-        ).toLowerCase();
-        if (!res.ok) {
-          let errMsg = `RPC ${method} HTTP ${res.status}`;
-          try {
-            const txt = await res.text();
-            const j = JSON.parse(txt);
-            if (j?.message) errMsg = String(j.message);
-          } catch (_e) {}
-          if (res.status === 401 || res.status === 403) {
-            errMsg = `会话鉴权失败 (HTTP ${res.status})，请先发一条消息或刷新重试`;
-          }
-          throw Object.assign(new Error(errMsg), { status: res.status });
-        }
-        if (asGrpcWeb || ct.includes('grpc-web')) {
-          const buf = await res.arrayBuffer();
-          return decodeGrpcWebJsonResponse(buf);
-        }
-        const txt = await res.text();
-        return txt ? JSON.parse(txt) : {};
-      } finally {
-        if (timer) clearTimeout(timer);
-        if (signal && controller) {
-          signal.removeEventListener('abort', onExternalAbort);
-        }
-      }
-    }
-
-    async function callSameOriginLsRpc(method, payloadObj, { signal = null } = {}) {
-      if (typeof lsRpcEnv.origFetch !== 'function') {
-        throw new Error('同源 RPC 通道未就绪');
-      }
-      const candidateBase =
-        (lsRpcEnv.origin && isTrustedLoopbackOrigin(lsRpcEnv.origin) ? lsRpcEnv.origin : '') ||
-        getHostLoopbackOrigin();
-      if (!candidateBase) {
-        throw new Error('等待会话就绪，请先操作一下页面后点击重试');
-      }
-      const url = `${candidateBase}/exa.language_server_pb.LanguageServerService/${method}`;
-      try {
-        return await sendSameOriginLsFormat(url, method, payloadObj, false, { signal });
-      } catch (err) {
-        if (err && (err.aborted || err.name === 'AbortError')) throw err;
-        if (err && (err.status === 415 || err.status === 400 || err.status === 404)) {
-          return await sendSameOriginLsFormat(url, method, payloadObj, true, { signal });
-        }
-        throw err;
-      }
-    }
-
-    function normalizeRendererModelCatalog(configs) {
-      if (!Array.isArray(configs)) return [];
-      const out = [];
-      const seen = new Set();
-      for (const cfg of configs) {
-        if (!cfg || typeof cfg !== 'object') continue;
-        const model = String(cfg.modelOrAlias?.model || '').trim();
-        if (!model || seen.has(model)) continue;
-        seen.add(model);
-        const label = String(cfg.label || cfg.modelId || model).trim() || model;
-        out.push({ model, label });
-      }
-      return out;
-    }
-
-    function rankRendererAccountModels(configs) {
-      const list = normalizeRendererModelCatalog(configs).filter((item) => {
-        const hay = `${item.model} ${item.label}`;
-        return !/image|audio|tts|embed|video/i.test(item.model) && !/orchestrator/i.test(hay);
-      });
-      const score = (item) => {
-        const hay = `${item.model} ${item.label}`;
-        const isThinking = /thinking/i.test(hay);
-        const isFlash = /flash/i.test(hay);
-        const isLite = /haiku|mini|lite/i.test(hay);
-        const isLow = /\blow\b|\bminimal\b/i.test(item.label) || !/\b(medium|high|xhigh)\b/i.test(item.label);
-        const isMed = /\bmedium\b/i.test(item.label);
-        if (!isThinking && isFlash) return isLow ? 8 : isMed ? 10 : 12;
-        if (!isThinking && isLite) return isLow ? 14 : 16;
-        if (/gpt-oss/i.test(hay)) return 18;
-        if (!isThinking && /claude/i.test(hay)) return isLow ? 20 : 22;
-        if (!isThinking) return isLow ? 26 : 30;
-        if (isFlash) return 40;
-        return 50;
-      };
-      return list
-        .map((item, idx) => ({ item, sc: score(item), idx }))
-        .sort((a, b) => a.sc - b.sc || a.idx - b.idx)
-        .map((x) => x.item);
-    }
-
-    function pickPreferredRendererModel(configs, { strategy = 'fast', modelId = 'auto', currentModel = '' } = {}) {
-      const list = normalizeRendererModelCatalog(configs);
-      const cur = String(currentModel || '').trim();
-      const wanted = String(modelId || '').trim();
-      if (wanted && /^MODEL_[A-Z0-9_]{2,80}$/.test(wanted)) {
-        const hitBuiltin = BUILTIN_FAST_TRANSLATE_MODELS.find((x) => x.model === wanted);
-        const hitAcct = list.find((x) => x.model === wanted);
-        return { model: wanted, label: hitBuiltin?.label || hitAcct?.label || wanted };
-      }
-      if (wanted === 'current' || (!wanted && strategy === 'current')) {
-        if (cur) return list.find((x) => x.model === cur) || { model: cur, label: cur };
-      }
-      return { ...BUILTIN_FAST_TRANSLATE_MODELS[0] };
-    }
-
-    function buildRendererModelPrompt(joinedText, count) {
-      const sepRule = count > 1 ? '；原样独立成行保留[[KDP_n]]分段标记' : '';
-      return `将以下AI思考过程逐段意译为自然流畅的简体中文。哪怕是极短的英文标题或短语也必须译为中文，禁止漏译或照抄英文句子；仅输出译文，禁止解释或代码块外壳；原样保留__KDC0__等占位符、代码标识符、路径与专有名词${sepRule}：\n${joinedText}`;
-    }
-
-    function splitRendererBatchTranslation(joined, count) {
-      const regex = /\s*\[\[\s*KDP_(\d+)\s*\]\]\s*/g;
-      const parts = [];
-      let lastEnd = 0;
-      let expectedIdx = 1;
-      let m;
-      while ((m = regex.exec(joined)) !== null) {
-        const idx = Number(m[1]);
-        if (idx !== expectedIdx) return null;
-        parts.push(joined.slice(lastEnd, m.index).trim());
-        lastEnd = m.index + m[0].length;
-        expectedIdx++;
-      }
-      parts.push(joined.slice(lastEnd).trim());
-      if (parts.length !== count || expectedIdx !== count) return null;
-      return parts;
-    }
-
-    function parseRendererModelResponse(raw, expectedCount) {
-      let cleaned = String(raw ?? '').trim();
-      const fenceMatch = cleaned.match(/^```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)\r?\n```\s*$/);
-      if (fenceMatch) cleaned = fenceMatch[1].trim();
-      if (!cleaned) return null;
-      if (expectedCount <= 1) return [cleaned];
-      return splitRendererBatchTranslation(cleaned, expectedCount);
-    }
-
-    async function getRendererModelCatalog() {
-      const age = Date.now() - lsRpcEnv.catalogFetchedAt;
-      if (
-        lsRpcEnv.catalogFetchedAt > 0 &&
-        age < 300000 &&
-        Array.isArray(lsRpcEnv.modelCatalog) &&
-        lsRpcEnv.modelCatalog.length > 0
-      ) {
-        return lsRpcEnv.modelCatalog;
-      }
-      if (lsRpcEnv.catalogPending) return lsRpcEnv.catalogPending;
-      lsRpcEnv.catalogPending = callSameOriginLsRpc('GetUserStatus', {})
-        .then((res) => {
-          const configs =
-            res?.userStatus?.cascadeModelConfigData?.clientModelConfigs ||
-            res?.cascadeModelConfigData?.clientModelConfigs ||
-            [];
-          if (Array.isArray(configs) && configs.length > 0) {
-            lsRpcEnv.modelCatalog = configs;
-            lsRpcEnv.catalogFetchedAt = Date.now();
-          } else {
-            lsRpcEnv.catalogFetchedAt = 0;
-          }
-          return lsRpcEnv.modelCatalog || [];
-        })
-        .catch(() => {
-          lsRpcEnv.catalogFetchedAt = 0;
-          return lsRpcEnv.modelCatalog || [];
-        })
-        .finally(() => {
-          lsRpcEnv.catalogPending = null;
-        });
-      return lsRpcEnv.catalogPending;
-    }
-
-    function planRendererProgressiveBatches(clean) {
-      if (!clean.length) return [];
-      if (clean.length === 1) return [[clean[0]]];
-      const batches = [[clean[0]], [clean[1]]];
-      let cur = [];
-      let curChars = 0;
-      for (let i = 2; i < clean.length; i++) {
-        const s = clean[i];
-        const sepCost = cur.length > 0 ? 16 : 0;
-        if (cur.length > 0 && (cur.length >= 2 || curChars + sepCost + s.length > 750)) {
-          batches.push(cur);
-          cur = [s];
-          curChars = s.length;
-        } else {
-          cur.push(s);
-          curChars += sepCost + s.length;
-        }
-      }
-      if (cur.length > 0) batches.push(cur);
-      return batches;
-    }
-
-    async function listRendererTranslationModels() {
-      let configs = Array.isArray(lsRpcEnv.modelCatalog) ? lsRpcEnv.modelCatalog : [];
-      if (!configs.length && resolveRendererCsrfToken() && typeof lsRpcEnv.origFetch === 'function') {
-        try {
-          configs = await getRendererModelCatalog();
-        } catch (_e) {}
-      }
-      const out = [];
-      const seen = new Set();
-      for (const b of BUILTIN_FAST_TRANSLATE_MODELS) {
-        seen.add(b.model);
-        out.push({ id: b.model, label: b.label, group: 'fast' });
-      }
-      for (const a of rankRendererAccountModels(configs)) {
-        if (seen.has(a.model)) continue;
-        seen.add(a.model);
-        out.push({ id: a.model, label: a.label, group: 'account' });
-      }
-      if (out.length === BUILTIN_FAST_TRANSLATE_MODELS.length) {
-        try {
-          const res = await bridgeCall('thought.listModels', {});
-          if (Array.isArray(res?.models)) {
-            for (const m of res.models) {
-              if (m?.id && !seen.has(m.id)) {
-                seen.add(m.id);
-                out.push(m);
-              }
-            }
-          }
-        } catch (_e) {}
-      }
-      return out;
-    }
-
-    function splitLongThoughtText(text, maxLen = 3600) {
-      const s = String(text || '').trim();
-      if (s.length <= maxLen) return [s];
-      const chunks = [];
-      let pos = 0;
-      while (pos < s.length) {
-        if (s.length - pos <= maxLen) {
-          chunks.push(s.slice(pos));
-          break;
-        }
-        const slice = s.slice(pos, pos + maxLen);
-        let cut = Math.max(
-          slice.lastIndexOf('\n'),
-          slice.lastIndexOf('。'),
-          slice.lastIndexOf('. '),
-          slice.lastIndexOf('! '),
-          slice.lastIndexOf('? ')
-        );
-        if (cut < Math.floor(maxLen * 0.45)) {
-          const sp = slice.lastIndexOf(' ');
-          cut = sp >= Math.floor(maxLen * 0.5) ? sp : maxLen;
-        } else if (slice[cut] === '.' || slice[cut] === '!' || slice[cut] === '?' || slice[cut] === '。') {
-          cut += 1;
-        }
-        const piece = s.slice(pos, pos + cut).trim();
-        if (piece) chunks.push(piece);
-        pos += Math.max(1, cut);
-        while (pos < s.length && /\s/.test(s[pos])) pos++;
-      }
-      return chunks.length ? chunks : [s];
-    }
-
-    async function translateTextsViaRendererModel(texts, { modelId = 'auto', onPartial, signal = null, isCancelled = null } = {}) {
-      const checkAborted = () => Boolean((signal && signal.aborted) || (typeof isCancelled === 'function' && isCancelled()));
-      if (checkAborted()) {
-        throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
-      }
-      let configs = Array.isArray(lsRpcEnv.modelCatalog) ? lsRpcEnv.modelCatalog : [];
-      const needCatalog = modelId === 'current' || !/^MODEL_[A-Z0-9_]{2,80}$/.test(modelId);
-      if (needCatalog && !configs.length) {
-        configs = await getRendererModelCatalog();
-      } else if (!configs.length) {
-        void getRendererModelCatalog();
-      }
-      if (checkAborted()) {
-        throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
-      }
-      const normalized = normalizeRendererModelCatalog(configs);
-      const rankedAccount = rankRendererAccountModels(configs);
-      const picked = pickPreferredRendererModel(configs, {
-        strategy: modelId === 'current' ? 'current' : 'fast',
-        modelId,
-        currentModel: lsRpcEnv.lastModel,
-      });
-
-      const candidates = [];
-      const seenCand = new Set();
-      const pushCand = (model, label) => {
-        const key = String(model || '').trim();
-        if (seenCand.has(key)) return;
-        seenCand.add(key);
-        candidates.push({ model: key, label: label || key });
-      };
-      if (picked.model) pushCand(picked.model, picked.label);
-      for (const b of BUILTIN_FAST_TRANSLATE_MODELS) pushCand(b.model, b.label);
-      for (const a of rankedAccount.slice(0, 3)) pushCand(a.model, a.label);
-      if (lsRpcEnv.lastModel) {
-        const hit = normalized.find((x) => x.model === lsRpcEnv.lastModel);
-        pushCand(lsRpcEnv.lastModel, hit?.label || lsRpcEnv.lastModel);
-      }
-      candidates.push({ model: '', label: '默认模型' });
-
-      let activeCandIdx = 0;
-      let activeModel = candidates[0].model;
-      let activeLabel = candidates[0].label;
-
-      const askModel = async (promptText) => {
-        let lastErr = null;
-        for (let i = activeCandIdx; i < candidates.length; i++) {
-          if (checkAborted()) {
-            throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
-          }
-          const cand = candidates[i];
-          const reqBody = cand.model ? { prompt: promptText, model: cand.model } : { prompt: promptText };
-          try {
-            const res = await callSameOriginLsRpc('GetModelResponse', reqBody, { signal });
-            const text = String(res?.response || '').trim();
-            if (!text) throw new Error('模型返回空翻译结果');
-            activeCandIdx = i;
-            activeModel = cand.model;
-            activeLabel = cand.label;
-            return text;
-          } catch (err) {
-            if (err && (err.aborted || err.name === 'AbortError')) throw err;
-            lastErr = err;
-            const retryable =
-              err &&
-              (err.status === 400 ||
-                err.status === 404 ||
-                err.status === 500 ||
-                /invalid|unknown|unsupported|not found|unrecognized|model/i.test(String(err.message || '')));
-            if (!retryable || i === candidates.length - 1) throw err;
-          }
-        }
-        throw lastErr || new Error('模型翻译失败');
-      };
-
-      // 对超长段落按句/行分块翻译并拼回完整段落，绝不静默丢弃尾部
-      const rawItems = texts.slice(0, 200).map((t) => String(t ?? '').trim());
-      const expandedChunks = [];
-      const itemChunkPlan = [];
-      const seenChunk = new Set();
-      for (const fullText of rawItems) {
-        if (!fullText) {
-          itemChunkPlan.push({ fullText: '', chunks: [] });
-          continue;
-        }
-        const parts = splitLongThoughtText(fullText, 3600);
-        itemChunkPlan.push({ fullText, chunks: parts });
-        for (const p of parts) {
-          if (p && !seenChunk.has(p)) {
-            seenChunk.add(p);
-            expandedChunks.push(p);
-          }
-        }
-      }
-
-      const batches = planRendererProgressiveBatches(expandedChunks);
-      const chunkMapOut = new Map();
-
-      let bCursor = 0;
-      let nextItemCommitIdx = 0;
-      async function runBatchWorker() {
-        while (bCursor < batches.length) {
-          if (checkAborted()) return;
-          const batchIdx = bCursor++;
-          const batch = batches[batchIdx];
-          let results;
-          if (batch.length === 1) {
-            const raw = await askModel(buildRendererModelPrompt(batch[0], 1));
-            const parsed = parseRendererModelResponse(raw, 1);
-            if (!parsed) throw new Error('模型返回空翻译结果');
-            results = parsed;
-          } else {
-            const combined = batch.map((t, idx) => (idx === 0 ? t : `\n\n[[KDP_${idx}]]\n\n${t}`)).join('');
-            const raw = await askModel(buildRendererModelPrompt(combined, batch.length));
-            const split = parseRendererModelResponse(raw, batch.length);
-            if (split) {
-              results = split;
-            } else {
-              results = new Array(batch.length);
-              let cursor = 0;
-              await Promise.all(
-                Array.from({ length: Math.min(2, batch.length) }, async () => {
-                  while (cursor < batch.length) {
-                    if (checkAborted()) return;
-                    const idx = cursor++;
-                    const singleRaw = await askModel(buildRendererModelPrompt(batch[idx], 1));
-                    const parsed = parseRendererModelResponse(singleRaw, 1);
-                    results[idx] = parsed ? parsed[0] : batch[idx];
-                  }
-                })
-              );
-            }
-          }
-          if (checkAborted()) return;
-          for (let i = 0; i < batch.length; i++) {
-            const src = batch[i];
-            const dst = results[i] ?? src;
-            chunkMapOut.set(src, dst);
-          }
-          // 严格按段落先后顺序连续提交（前面段落未齐前绝不跳贴后面段落）
-          const orderedPairs = [];
-          while (nextItemCommitIdx < itemChunkPlan.length) {
-            const plan = itemChunkPlan[nextItemCommitIdx];
-            if (!plan.fullText) {
-              nextItemCommitIdx++;
-              continue;
-            }
-            if (!plan.chunks.every((c) => chunkMapOut.has(c))) break;
-            const joined = plan.chunks.map((c) => chunkMapOut.get(c) ?? c).join('\n');
-            orderedPairs.push({ src: plan.fullText, dst: joined });
-            nextItemCommitIdx++;
-          }
-          if (orderedPairs.length > 0 && typeof onPartial === 'function' && !checkAborted()) {
-            onPartial(orderedPairs, { model: activeModel, modelLabel: activeLabel });
-          }
-        }
-      }
-
-      await Promise.all(Array.from({ length: Math.min(4, Math.max(1, batches.length)) }, () => runBatchWorker()));
-      if (checkAborted()) {
-        throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
-      }
-
-      return {
-        translations: itemChunkPlan.map((plan) => {
-          if (!plan.fullText) return '';
-          return plan.chunks.map((c) => chunkMapOut.get(c) ?? c).join('\n');
-        }),
-        engine: 'model',
-        model: activeModel,
-        modelLabel: activeLabel,
-      };
-    }
-
-    async function requestThoughtTranslation(texts, { onPartial, signal = null, isCancelled = null } = {}) {
-      const engine = getThoughtTranslateEngine();
-      const modelId = getThoughtTranslateModelId();
-      const modelStrategy = modelId === 'current' ? 'current' : 'fast';
-      if (engine === 'google') {
-        const res = await bridgeCall('thought.translate', { texts });
-        return { ...(res || {}), engine: 'google', modelLabel: '免费网页翻译' };
-      }
-
-      const targetOrigin =
-        (lsRpcEnv.origin && isTrustedLoopbackOrigin(lsRpcEnv.origin) ? lsRpcEnv.origin : '') ||
-        getHostLoopbackOrigin();
-      // 多段内容且渲染进程 CSRF 令牌就绪时优先走同源并发流水，享受首段秒出与逐段翻面
-      const canSameOriginStream =
-        texts.length > 1 &&
-        Boolean(targetOrigin) &&
-        Boolean(resolveRendererCsrfToken(targetOrigin)) &&
-        typeof lsRpcEnv.origFetch === 'function';
-      if (canSameOriginStream) {
-        try {
-          return await translateTextsViaRendererModel(texts, { modelId, onPartial, signal, isCancelled });
-        } catch (err) {
-          if (err && (err.aborted || err.name === 'AbortError')) throw err;
-          if (err && (err.status === 401 || err.status === 403)) {
-            // 若页面令牌暂时失效，交由主进程再试一次
-          } else {
-            throw err;
-          }
-        }
-      }
-
-      if ((signal && signal.aborted) || (typeof isCancelled === 'function' && isCancelled())) {
-        throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
-      }
-
-      try {
-        return await bridgeCall('thought.translateModel', {
-          texts,
-          modelStrategy,
-          modelId,
-          currentModel: lsRpcEnv.lastModel,
-        });
-      } catch (err) {
-        if ((signal && signal.aborted) || (typeof isCancelled === 'function' && isCancelled())) {
-          throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
-        }
-        const canFallbackToRenderer =
-          err &&
-          (err.code === 'unknown_action' ||
-            err.code === 'ls_unavailable' ||
-            /未知操作|未就绪|unknown_action/i.test(String(err.message || '')));
-        if (canFallbackToRenderer) {
-          return await translateTextsViaRendererModel(texts, { modelId, onPartial, signal, isCancelled });
-        }
-        throw err;
-      }
-    }
-
-    function isThoughtPrefsReady() {
-      return stateLoadedOnce || typeof thoughtPrefOverrides.autoTranslateThinking === 'boolean';
-    }
-
-    function isThoughtAutoTranslateEnabled() {
-      if (pluginDisabled) return false;
-      if (stateData && stateData.cnToolkit && stateData.cnToolkit.state) {
-        return stateData.cnToolkit.state.autoTranslateThinking !== false;
-      }
-      if (typeof thoughtPrefOverrides.autoTranslateThinking === 'boolean') {
-        return thoughtPrefOverrides.autoTranslateThinking;
-      }
-      return false;
-    }
-
-    function ensureThoughtTranslateStyles() {
-      try {
-        if (document.getElementById(THOUGHT_STYLE_ID)) return;
-        const style = document.createElement('style');
-        style.id = THOUGHT_STYLE_ID;
-        style.textContent = `
-          .${THOUGHT_ORIG_HIDDEN_CLS} { display: none !important; }
-          .kd-thought-ctrl {
-            position: absolute;
-            top: 2px;
-            right: 4px;
-            z-index: 2;
-            display: inline-flex;
-            align-items: center;
-            gap: 2px;
-            padding: 2px 4px;
-            border-radius: 7px;
-            border: 1px solid transparent;
-            font-size: 11px;
-            line-height: 1.2;
-            color: var(--muted-foreground, #888);
-            opacity: 0.72;
-            transition:
-              opacity 150ms cubic-bezier(0.2, 0, 0, 1),
-              background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-              border-color 150ms cubic-bezier(0.2, 0, 0, 1);
-            user-select: none;
-            pointer-events: auto;
-          }
-          .kd-thought-ctrl.kd-has-trailing {
-            right: 28px;
-          }
-          .kd-thought-ctrl:hover,
-          .kd-thought-ctrl:focus-within {
-            opacity: 1;
-            background: color-mix(in srgb, var(--card, #222327) 84%, transparent);
-            border-color: var(--border, rgba(128, 128, 128, 0.22));
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-          }
-          .kd-thought-ctrl[data-theme="light"]:hover,
-          .kd-thought-ctrl[data-theme="light"]:focus-within {
-            background: color-mix(in srgb, var(--card, #ffffff) 88%, transparent);
-            border-color: rgba(15, 23, 42, 0.12);
-          }
-          .kd-thought-ctrl-state {
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-            font-size: 11px;
-            color: var(--muted-foreground, #888);
-            padding: 1px 4px;
-            white-space: nowrap;
-            font-variant-numeric: tabular-nums;
-          }
-          .kd-thought-ctrl-state.err { color: #e56b6f; }
-          .kd-thought-ctrl-state.loading::before {
-            content: "";
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: var(--primary, #38bdf8);
-            animation: kdThPulse 1.6s ease-in-out infinite;
-          }
-          @keyframes kdThPulse {
-            0%, 100% { opacity: 1; transform: scale(1); }
-            50% { opacity: 0.35; transform: scale(0.8); }
-          }
-          .kd-thought-tab {
-            border: 1px solid transparent;
-            background: transparent;
-            color: var(--muted-foreground, #888);
-            font: inherit;
-            font-size: 11px;
-            line-height: 1.2;
-            padding: 2px 5px;
-            border-radius: 5px;
-            cursor: pointer;
-            transition:
-              background-color 140ms cubic-bezier(0.2, 0, 0, 1),
-              color 140ms cubic-bezier(0.2, 0, 0, 1),
-              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
-              transform 90ms cubic-bezier(0.2, 0, 0, 1);
-          }
-          .kd-thought-tab:hover {
-            background: var(--muted, rgba(128, 128, 128, 0.14));
-            color: var(--secondary-foreground, inherit);
-          }
-          .kd-thought-tab:active { transform: scale(0.95); }
-          .kd-thought-tab.on {
-            background: var(--muted, rgba(128, 128, 128, 0.18));
-            border-color: var(--border, rgba(128, 128, 128, 0.25));
-            color: var(--secondary-foreground, inherit);
-            font-weight: 500;
-          }
-          .kd-thought-tab.err { color: #e56b6f; }
-          .kd-thought-model-btn { max-width: 116px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.92; font-weight: 500; }
-          .kd-th-pending {
-            opacity: 0.56;
-            animation: kdThPending 1.8s ease-in-out infinite;
-          }
-          @keyframes kdThPending {
-            0%, 100% { opacity: 0.48; }
-            50% { opacity: 0.72; }
-          }
-          .kd-th-reveal {
-            animation: kdThReveal 190ms cubic-bezier(0.22, 1, 0.36, 1);
-          }
-          @keyframes kdThReveal {
-            from { opacity: 0.54; transform: translate3d(0, 2px, 0); }
-            to { opacity: 1; transform: translate3d(0, 0, 0); }
-          }
-          .kd-thought-menu {
-            position: fixed;
-            z-index: 2147483001;
-            min-width: 224px;
-            max-width: 280px;
-            max-height: min(360px, calc(100vh - 32px));
-            overflow-y: auto;
-            padding: 6px;
-            border-radius: 10px;
-            border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
-            background: color-mix(in srgb, var(--card, #1e2024) 92%, transparent);
-            backdrop-filter: blur(14px);
-            -webkit-backdrop-filter: blur(14px);
-            color: var(--foreground, #f4f4f5);
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-            font-size: 12px;
-            line-height: 1.35;
-            user-select: none;
-            scrollbar-width: thin;
-            transform-origin: top right;
-            opacity: 0;
-            transform: translate3d(0, -4px, 0) scale(0.97);
-            transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
-          }
-          .kd-thought-menu.open {
-            opacity: 1;
-            transform: translate3d(0, 0, 0) scale(1);
-          }
-          .kd-thought-menu.closing {
-            pointer-events: none;
-            opacity: 0;
-            transform: scale(0.985);
-            transition: opacity 120ms cubic-bezier(0.4, 0, 1, 1), transform 120ms cubic-bezier(0.4, 0, 1, 1);
-          }
-          .kd-thought-menu[data-theme="light"] {
-            background: color-mix(in srgb, #ffffff 94%, transparent);
-            color: #1d1f21;
-            border-color: rgba(15, 23, 42, 0.11);
-            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.11), 0 1px 4px rgba(0, 0, 0, 0.06);
-          }
-          .kd-thought-menu-hd {
-            padding: 5px 8px 3px;
-            font-size: 10.5px;
-            font-weight: 600;
-            color: var(--muted-foreground, #888);
-          }
-          .kd-thought-menu-item {
-            width: 100%;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            padding: 6px 8px;
-            border: 1px solid transparent;
-            border-radius: 6px;
-            background: transparent;
-            color: inherit;
-            font: inherit;
-            text-align: left;
-            cursor: pointer;
-            transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), border-color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
-          }
-          .kd-thought-menu-item:hover { background: var(--muted, rgba(128, 128, 128, 0.14)); }
-          .kd-thought-menu-item:active { transform: scale(0.98); }
-          .kd-thought-menu-item.on {
-            background: color-mix(in srgb, var(--primary, #3b82f6) 16%, transparent);
-            border-color: color-mix(in srgb, var(--primary, #3b82f6) 34%, transparent);
-            color: var(--primary, #60a5fa);
-            font-weight: 500;
-          }
-          .kd-thought-menu[data-theme="light"] .kd-thought-menu-item.on {
-            color: var(--primary, #007acc);
-          }
-          .kd-thought-menu-sep {
-            height: 1px;
-            margin: 5px 4px;
-            background: var(--border, rgba(128, 128, 128, 0.18));
-          }
-          .kd-thought-trans-wrap {
-            margin: 0;
-            padding: 0 4px 0 8px;
-            box-sizing: border-box;
-            color: inherit;
-            font-size: inherit;
-            line-height: 1.55;
-            word-break: break-word;
-          }
-          .kd-thought-trans-wrap.kd-bilingual {
-            margin-top: 8px;
-            padding-top: 8px;
-            border-top: 1px dashed var(--border, rgba(128, 128, 128, 0.25));
-          }
-          .kd-thought-body.hidden { display: none; }
-          .kd-th-p { margin: 0 0 8px 0; }
-          .kd-th-p:last-child { margin-bottom: 0; }
-          .kd-th-h { margin: 8px 0 4px 0; font-weight: 600; font-size: 13px; }
-          .kd-th-h:first-child { margin-top: 0; }
-          .kd-th-li { margin: 0 0 4px 0; padding-left: 14px; position: relative; }
-          .kd-th-li::before { content: "•"; position: absolute; left: 3px; opacity: 0.7; }
-          .kd-th-quote {
-            margin: 4px 0 6px 0;
-            padding-left: 8px;
-            border-left: 2px solid var(--border, rgba(128, 128, 128, 0.35));
-            opacity: 0.92;
-          }
-          .kd-th-code {
-            font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-            font-size: 12px;
-            padding: 1px 4px;
-            border-radius: 4px;
-            background: var(--muted, rgba(128, 128, 128, 0.16));
-          }
-          .kd-th-pre {
-            margin: 6px 0;
-            padding: 6px 8px;
-            border-radius: 6px;
-            background: var(--muted, rgba(128, 128, 128, 0.14));
-            font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-            font-size: 12px;
-            white-space: pre-wrap;
-            overflow-x: auto;
-          }
-          @media (prefers-reduced-motion: reduce) {
-            .kd-thought-ctrl, .kd-thought-tab, .kd-thought-menu, .kd-thought-menu-item {
-              transition-duration: 0.01ms !important;
-            }
-            .kd-thought-ctrl-state.loading::before, .kd-th-pending, .kd-th-reveal {
-              animation: none !important;
-            }
-          }
-        `;
-        const host = document.head || document.documentElement;
-        if (host && typeof host.appendChild === 'function') host.appendChild(style);
-      } catch (_e) {}
-    }
-
-    function getThoughtTriggerLabel(btn) {
-      if (!btn) return '';
-      const aria = String(btn.getAttribute?.('aria-label') || '').trim();
-      if (aria) return aria;
-      const collect = (node) => {
-        if (!node) return '';
-        if (node.nodeType === 3) return String(node.nodeValue || '');
-        if (node.nodeType !== 1) return '';
-        if (node.hasAttribute?.('data-slot-out') || node.getAttribute?.('aria-hidden') === 'true') return '';
-        if (isNonContentOwnEl(node)) return '';
-        let out = '';
-        for (const ch of Array.from(node.childNodes || [])) out += collect(ch);
-        return out;
-      };
-      return collect(btn).replace(/\s+/g, ' ').trim() || String(btn.textContent || '').trim();
-    }
-
-    function isUntranslatedThoughtEcho(src, dst) {
-      const a = String(src || '').replace(/\s+/g, ' ').trim();
-      const b = String(dst || '').replace(/\s+/g, ' ').trim();
-      if (!a || !b) return true;
-      if (!blockNeedsTranslation(a)) return false;
-      const zhInDst = (b.match(/[\u4e00-\u9fff]/g) || []).length;
-      if (zhInDst > 0) return false;
-      if (a.toLowerCase() === b.toLowerCase()) {
-        const enWords = a.replace(/__KDC\d+__/g, ' ').match(/[A-Za-z]{2,}/g) || [];
-        return enWords.length >= 4;
-      }
-      return false;
-    }
-
-    function isThoughtTriggerButton(btn) {
-      if (!btn || isOwnNode(btn)) return false;
-      const testId = btn.getAttribute ? btn.getAttribute('data-testid') : '';
-      if (testId === 'thinking-collapsible-trigger') return true;
-      const ariaLabel = String(btn.getAttribute?.('aria-label') || '').trim();
-      if (ariaLabel && THOUGHT_LABEL_RE.test(ariaLabel)) return true;
-      const text = getThoughtTriggerLabel(btn);
-      return Boolean(text && THOUGHT_LABEL_RE.test(text));
-    }
-
-    function isNonContentOwnEl(el) {
-      if (!el) return false;
-      if (isOwnNode(el)) return true;
-      if (el.getAttribute) {
-        if (
-          el.getAttribute(THOUGHT_ATTR) === '1' ||
-          el.getAttribute(THOUGHT_CTRL_ATTR) === '1' ||
-          el.getAttribute(THOUGHT_MENU_ATTR) === '1'
-        ) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    function isSkippableThoughtSourceNode(node) {
-      if (!node || node.nodeType !== 1) return false;
-      if (isNonContentOwnEl(node)) return true;
-      const tag = String(node.tagName || '').toUpperCase();
-      if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'BUTTON' || tag === 'SVG' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
-        return true;
-      }
-      if (node.getAttribute?.('aria-hidden') === 'true') return true;
-      if (
-        node.classList?.contains?.('kd-thought-ctrl') ||
-        node.classList?.contains?.('kd-thought-trans-wrap') ||
-        node.classList?.contains?.('kd-thought-menu')
-      ) {
-        return true;
-      }
-      return false;
-    }
-
-    function containsNestedThoughtTrigger(el, selfBtn) {
-      if (!el || typeof el.querySelectorAll !== 'function') return false;
-      const triggers = el.querySelectorAll('[data-testid="thinking-collapsible-trigger"]');
-      for (const b of triggers) {
-        if (b && b !== selfBtn) return true;
-      }
-      const buttons = el.querySelectorAll('button');
-      for (const b of buttons) {
-        if (!b || b === selfBtn || isNonContentOwnEl(b)) continue;
-        if (b.hasAttribute?.('aria-expanded') && isThoughtTriggerButton(b)) return true;
-      }
-      return false;
-    }
-
-    function findScrollDivForButton(container, btn) {
-      if (!container || !container.children) return null;
-      const children = Array.from(container.children);
-      const anchorIdx = children.findIndex((c) => c === btn || (typeof c?.contains === 'function' && c.contains(btn)));
-      const candidates = anchorIdx >= 0 ? children.slice(anchorIdx + 1) : children;
-      let fallback = null;
-      for (const el of candidates) {
-        if (!el || el === btn || (typeof el.contains === 'function' && el.contains(btn))) continue;
-        if (isNonContentOwnEl(el)) continue;
-        if (containsNestedThoughtTrigger(el, btn)) continue;
-        const cls = String(el.className || '');
-        if (cls.includes('overflow-y-auto')) return el;
-        if (
-          !fallback &&
-          (el.tagName === 'DIV' || el.tagName === 'SECTION') &&
-          ((el.children && el.children.length > 0) || Boolean(String(el.textContent || '').trim()))
-        ) {
-          fallback = el;
-        }
-      }
-      return fallback;
-    }
-
-    function getThoughtOrigNodes(scrollDiv) {
-      if (!scrollDiv || !scrollDiv.children) return [];
-      return Array.from(scrollDiv.children).filter((c) => c && !isNonContentOwnEl(c));
-    }
-
-    function resolveThoughtContainerAndScroll(btn) {
-      let cur = btn?.parentElement || null;
-      for (let depth = 0; cur && depth < 4; depth++) {
-        if (
-          cur === document.body ||
-          cur === document.documentElement ||
-          isNonContentOwnEl(cur) ||
-          cur.getAttribute?.('data-testid') === 'conversation-view'
-        ) {
-          break;
-        }
-        const scrollDiv = findScrollDivForButton(cur, btn);
-        if (scrollDiv) {
-          return { container: cur, scrollDiv };
-        }
-        cur = cur.parentElement;
-      }
-      return null;
-    }
-
-    function findExpandedThoughtPanels() {
-      const buttons = Array.from(document.querySelectorAll('button[aria-expanded="true"]'));
-      const seen = new Set();
-      const panels = [];
-      for (const btn of buttons) {
-        if (!isThoughtTriggerButton(btn)) continue;
-        const hit = resolveThoughtContainerAndScroll(btn);
-        if (!hit) continue;
-        const { container, scrollDiv } = hit;
-        if (seen.has(scrollDiv)) continue;
-        if (scrollDiv.hidden || scrollDiv.style?.display === 'none') continue;
-        const origNodes = getThoughtOrigNodes(scrollDiv);
-        if (!origNodes.length) continue;
-        const innerBox = origNodes.length === 1 ? origNodes[0] : origNodes;
-        seen.add(scrollDiv);
-        const btnText = getThoughtTriggerLabel(btn);
-        panels.push({
-          container,
-          btn,
-          scrollDiv,
-          innerBox,
-          isStreaming: THOUGHT_STREAMING_RE.test(btnText),
-        });
-      }
-      return panels;
-    }
-
-    const BLOCK_TAGS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE']);
-    const NESTED_BLOCK_RE = /^(P|H[1-6]|LI|PRE|UL|OL|BLOCKQUOTE|DIV)$/;
-
-    function hasChildBlockElement(el) {
-      if (!el || !el.children) return false;
-      for (const ch of el.children) {
-        if (isSkippableThoughtSourceNode(ch)) continue;
-        if (NESTED_BLOCK_RE.test(String(ch.tagName || '').toUpperCase())) return true;
-        if (hasChildBlockElement(ch)) return true;
-      }
-      return false;
-    }
-
-    function normalizePreservingLineBreaks(str) {
-      return String(str ?? '')
-        .replace(/\r\n?/g, '\n')
-        .replace(/[^\S\n]+/g, ' ')
-        .replace(/ *\n */g, '\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
-    }
-
-    function remapCodeTokensForSegment(segText, allCodes) {
-      const localCodes = [];
-      const indexMap = new Map();
-      const mappedText = String(segText || '').replace(/__KDC(\d+)__/g, (m, nStr) => {
-        const origIdx = Number(nStr);
-        if (!Array.isArray(allCodes) || origIdx < 0 || origIdx >= allCodes.length) return m;
-        let localIdx = indexMap.get(origIdx);
-        if (localIdx === undefined) {
-          localIdx = localCodes.length;
-          localCodes.push(allCodes[origIdx]);
-          indexMap.set(origIdx, localIdx);
-        }
-        return `__KDC${localIdx}__`;
-      });
-      return { text: mappedText, codes: localCodes };
-    }
-
-    function extractInlineWithCodeTokens(root) {
-      const codes = [];
-      function walkInline(node) {
-        if (!node || isSkippableThoughtSourceNode(node)) return '';
-        if (node.nodeType === 3) {
-          return String(node.nodeValue ?? '');
-        }
-        const tag = String(node.tagName || '').toUpperCase();
-        if (tag === 'BR') return '\n';
-        if (tag === 'CODE') {
-          const idx = codes.length;
-          codes.push(String(node.textContent ?? ''));
-          return `__KDC${idx}__`;
-        }
-        let out = '';
-        for (const ch of Array.from(node.childNodes || [])) {
-          out += walkInline(ch);
-        }
-        return out;
-      }
-      const raw = normalizePreservingLineBreaks(walkInline(root));
-      return { text: raw, codes };
-    }
-
-    function extractThoughtBlocks(origRootOrNodes) {
-      const roots = Array.isArray(origRootOrNodes) ? origRootOrNodes : origRootOrNodes ? [origRootOrNodes] : [];
-      const blocks = [];
-
-      function pushTextBlock(type, text, codes = []) {
-        const clean = String(text || '').trim();
-        if (!clean) return;
-        blocks.push({ type, text: clean, codes });
-      }
-
-      function pushSplitInlineBlocks(type, text, codes = []) {
-        const segs = String(text || '').split(/\n{2,}/);
-        for (const seg of segs) {
-          const trimmed = seg.trim();
-          if (!trimmed) continue;
-          if (!codes.length) {
-            pushTextBlock(type, trimmed, []);
-          } else {
-            const remapped = remapCodeTokensForSegment(trimmed, codes);
-            pushTextBlock(type, remapped.text, remapped.codes);
-          }
-        }
-      }
-
-      function walk(node) {
-        if (!node || isSkippableThoughtSourceNode(node)) return;
-        if (node.nodeType === 3) {
-          const normText = normalizePreservingLineBreaks(node.nodeValue);
-          if (normText) pushSplitInlineBlocks('p', normText, []);
-          return;
-        }
-        const tag = String(node.tagName || '').toUpperCase();
-        if (!tag || tag === 'STYLE' || tag === 'SCRIPT') return;
-        if (tag === 'PRE') {
-          const raw = String(node.textContent || '');
-          if (raw.trim()) blocks.push({ type: 'pre', raw });
-          return;
-        }
-        if ((BLOCK_TAGS.has(tag) || tag === 'DIV') && !hasChildBlockElement(node)) {
-          const { text, codes } = extractInlineWithCodeTokens(node);
-          const normType = tag.startsWith('H') ? 'h' : tag === 'LI' ? 'li' : tag === 'BLOCKQUOTE' ? 'quote' : 'p';
-          pushSplitInlineBlocks(normType, text, codes);
-          return;
-        }
-        for (const ch of Array.from(node.childNodes || [])) {
-          walk(ch);
-        }
-      }
-
-      for (const root of roots) {
-        walk(root);
-      }
-
-      if (blocks.length === 0) {
-        for (const root of roots) {
-          const { text, codes } = extractInlineWithCodeTokens(root);
-          if (text) pushSplitInlineBlocks('p', text, codes);
-        }
-      }
-      return blocks;
-    }
-
-    function blockNeedsTranslation(text) {
-      const clean = String(text || '')
-        .replace(/__KDC\d+__/g, ' ')
-        .replace(/https?:\/\/\S+/gi, ' ')
-        .replace(/(?:[A-Za-z]:)?(?:\/|\\)[^\s]+/g, ' ');
-      const zhChars = (clean.match(/[\u4e00-\u9fff]/g) || []).length;
-      const enWords = clean.match(/[A-Za-z]{2,}/g) || [];
-      const enLetters = enWords.reduce((sum, w) => sum + w.length, 0);
-      if (zhChars === 0 && enWords.length >= 1 && enLetters >= 5) return true;
-      if (enWords.length >= 2 && enLetters >= 10 && enLetters / Math.max(1, enLetters + zhChars * 2.5) >= 0.35) {
-        return true;
-      }
-      if (enLetters >= 20 && /[A-Za-z]{2,}(?:\s+[A-Za-z0-9'’,-]+){3,}/.test(clean)) {
-        return true;
-      }
-      return false;
-    }
-
-    function shouldTranslateBlocks(blocks) {
-      return blocks.some((b) => b.type !== 'pre' && blockNeedsTranslation(b.text));
-    }
-
-    function formatTranslatedInlineHtml(text, codes) {
-      const escaped = esc(text).replace(/\n/g, '<br>');
-      return escaped.replace(/__KDC(\d+)__/g, (_m, nStr) => {
-        const idx = Number(nStr);
-        if (!Array.isArray(codes) || idx < 0 || idx >= codes.length) return _m;
-        return `<code class="kd-th-code">${esc(codes[idx])}</code>`;
-      });
-    }
-
-    function getPanelState(scrollDiv) {
-      if (thoughtPanelStates && thoughtPanelStates.has(scrollDiv)) {
-        return thoughtPanelStates.get(scrollDiv);
-      }
-      const st = {
-        viewMode: 'translated',
-        status: 'idle', // idle | ready | error（一旦有译文后绝不回退为 loading）
-        updating: false,
-        dirtyWhileUpdating: false,
-        awaitingManual: false,
-        errorMsg: '',
-        modelLabel: '',
-        signature: '',
-        reqSeq: 0,
-        followUpTries: 0,
-        streamTimer: null,
-        tailTimer: null,
-        lastTailText: '',
-        lastTailChangedAt: 0,
-        partialDeferred: false,
-        lastBlocks: [],
-        lastBtn: null,
-        container: null,
-        ctrlEl: null,
-        lastCtrlKey: '',
-        lockedMinHeight: 0,
-        origStyle: null,
-      };
-      if (thoughtPanelStates) thoughtPanelStates.set(scrollDiv, st);
-      return st;
-    }
-
-    function sampleOrigMetrics(scrollDiv, innerBox, st) {
-      const origNodes = Array.isArray(innerBox) ? innerBox : innerBox ? [innerBox] : [];
-      if (!scrollDiv || !origNodes.length || !st) return;
-      if (origNodes.some((n) => n.classList && n.classList.contains(THOUGHT_ORIG_HIDDEN_CLS))) return;
-      if (!st.lockedMinHeight) {
-        const rectH = typeof scrollDiv.getBoundingClientRect === 'function' ? scrollDiv.getBoundingClientRect().height : 0;
-        const h = Number(scrollDiv.clientHeight || rectH || 0);
-        if (h > 0) st.lockedMinHeight = Math.min(Math.round(h), 600);
-      }
-      if (!st.origStyle && typeof getComputedStyle === 'function') {
-        try {
-          const firstNode = origNodes[0];
-          const targetEl = firstNode?.firstElementChild || firstNode;
-          const cs = getComputedStyle(targetEl);
-          if (cs) {
-            const next = {};
-            if (cs.paddingLeft && cs.paddingLeft !== '0px') next.paddingLeft = cs.paddingLeft;
-            if (cs.fontSize) next.fontSize = cs.fontSize;
-            if (cs.lineHeight) next.lineHeight = cs.lineHeight;
-            if (Object.keys(next).length > 0) st.origStyle = next;
-          }
-        } catch (_e) {}
-      }
-    }
-
-    function closeThoughtModelMenu() {
-      if (activeThoughtMenuEl) {
-        const menuToClose = activeThoughtMenuEl;
-        activeThoughtMenuEl = null;
-        activeThoughtMenuAnchor = null;
-        menuToClose.setAttribute(THOUGHT_MENU_ATTR, 'closing');
-        if (prefersReducedMotion()) {
-          try { menuToClose.remove(); } catch (_e) {}
-        } else {
-          menuToClose.classList.remove('open');
-          menuToClose.classList.add('closing');
-          setTimeout(() => {
-            try { menuToClose.remove(); } catch (_e) {}
-          }, 130);
-        }
-      }
-    }
-
-    function shortModelDisplayName(label, modelId) {
-      const id = String(modelId || '').trim();
-      if (id === 'current') return '跟随对话';
-      const src = String(label || '').trim();
-      if (/2\.5.*flash.*lite/i.test(src + id)) return '2.5 Lite';
-      if (/2\.5.*flash/i.test(src + id) || id === 'auto' || !id) return '2.5 Flash';
-      if (/gpt-oss/i.test(src + id)) return 'GPT-OSS';
-      if (src) {
-        return src
-          .replace(/\((极速|超极速|Low|Medium|High|XHigh)\)/gi, '')
-          .replace(/^Gemini\s+/i, '')
-          .replace(/^Claude\s+/i, '')
-          .trim()
-          .slice(0, 12);
-      }
-      return '自选模型';
-    }
-
-    function resolveCurrentModelButtonMeta(st) {
-      const mid = getThoughtTranslateModelId();
-      if (mid === 'current') return { short: '跟随对话', full: '跟随当前对话模型' };
-      const builtin = BUILTIN_FAST_TRANSLATE_MODELS.find((b) => b.model === mid);
-      if (builtin) return { short: shortModelDisplayName(builtin.label, builtin.model), full: builtin.label };
-      const catalog = normalizeRendererModelCatalog(lsRpcEnv.modelCatalog || []);
-      const hit = catalog.find((c) => c.model === mid);
-      if (hit) return { short: shortModelDisplayName(hit.label, hit.model), full: hit.label };
-      if (/^MODEL_/.test(mid)) return { short: shortModelDisplayName('', mid), full: mid };
-      if (st?.modelLabel) return { short: shortModelDisplayName(st.modelLabel, ''), full: st.modelLabel };
-      return { short: '2.5 Flash', full: '自动极速 (Gemini 2.5 Flash)' };
-    }
-
-    function renderThoughtModelMenuItems(menuEl, modelsList, container, scrollDiv, inner, curSt) {
-      const curModelId = getThoughtTranslateModelId();
-      const curEngine = getThoughtTranslateEngine();
-
-      const fastItems = [
-        { id: 'auto', label: '自动优先极速 (2.5 Flash)' },
-        { id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE', label: 'Gemini 2.5 Flash Lite' },
-      ];
-      const acctItems = modelsList
-        .filter(
-          (m) =>
-            m &&
-            m.id !== 'MODEL_GOOGLE_GEMINI_2_5_FLASH' &&
-            m.id !== 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE'
-        )
-        .map((m) => ({ id: m.id, label: m.label || m.id }));
-      const groups = [
-        { title: '推荐极速', items: fastItems },
-        ...(acctItems.length ? [{ title: '账号可用模型', items: acctItems }] : []),
-        { title: '对话跟随', items: [{ id: 'current', label: '跟随当前对话模型' }] },
-      ];
-
-      const groupHtml = groups
-        .map((gr) => {
-          const rows = gr.items
-            .map((it) => {
-              const on = curEngine === 'model' && curModelId === it.id;
-              return `<button type="button" class="kd-thought-menu-item${on ? ' on' : ''}" data-kd-menu-model="${esc(it.id)}"><span>${esc(it.label)}</span><span>${on ? '✓' : ''}</span></button>`;
-            })
-            .join('');
-          return `<div class="kd-thought-menu-hd">${esc(gr.title)}</div>${rows}`;
-        })
-        .join('');
-
-      const isGoogle = curEngine === 'google';
-      const toggleEngineBtn = `<button type="button" class="kd-thought-menu-item${isGoogle ? ' on' : ''}" data-kd-menu-engine="${isGoogle ? 'model' : 'google'}"><span>${isGoogle ? '改用 AI 模型翻译（更自然）' : '免费在线翻译（不消耗额度）'}</span><span>${isGoogle ? '✓' : ''}</span></button>`;
-
-      menuEl.innerHTML = `${groupHtml}<div class="kd-thought-menu-sep"></div>${toggleEngineBtn}`;
-
-      menuEl.onclick = (e) => {
-        const itemBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('button') : null;
-        if (!itemBtn) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const pickedModel = itemBtn.getAttribute('data-kd-menu-model');
-        const pickedEngine = itemBtn.getAttribute('data-kd-menu-engine');
-        closeThoughtModelMenu();
-        if (pickedModel) {
-          curSt.awaitingManual = false;
-          curSt.signature = '';
-          curSt.modelLabel = '';
-          curSt.status = 'idle';
-          saveThoughtPref({ thoughtTranslateEngine: 'model', thoughtTranslateModelId: pickedModel });
-          void processThoughtPanel(container, scrollDiv, inner, curSt.lastBtn, { force: true, manualTrigger: true });
-        } else if (pickedEngine) {
-          curSt.signature = '';
-          curSt.status = 'idle';
-          saveThoughtPref({ thoughtTranslateEngine: pickedEngine });
-          void processThoughtPanel(container, scrollDiv, inner, curSt.lastBtn, { force: true, manualTrigger: true });
-        }
-      };
-    }
-
-    function positionThoughtMenu(menuEl, anchorBtn) {
-      const rect = typeof anchorBtn?.getBoundingClientRect === 'function' ? anchorBtn.getBoundingClientRect() : null;
-      if (!rect || typeof window === 'undefined') return;
-      const vw = window.innerWidth || 1024;
-      const vh = window.innerHeight || 768;
-      const mh = Math.min(360, menuEl.offsetHeight || 220);
-      const mw = Math.min(280, menuEl.offsetWidth || 236);
-      const openAbove = rect.bottom + mh + 12 > vh && rect.top - mh - 8 > 8;
-      const top = openAbove ? Math.max(8, Math.round(rect.top - mh - 6)) : Math.min(Math.max(8, vh - mh - 8), Math.round(rect.bottom + 5));
-      const left = Math.max(8, Math.min(vw - mw - 8, Math.round(rect.right - mw)));
-      menuEl.style.top = `${top}px`;
-      menuEl.style.left = `${left}px`;
-      menuEl.style.transformOrigin = openAbove ? 'bottom right' : 'top right';
-    }
-
-    function openThoughtModelMenu(anchorBtn, container, scrollDiv, inner, curSt) {
-      if (activeThoughtMenuEl && activeThoughtMenuAnchor === anchorBtn) {
-        closeThoughtModelMenu();
-        return;
-      }
-      closeThoughtModelMenu();
-      const menuEl = document.createElement('div');
-      menuEl.setAttribute(THOUGHT_MENU_ATTR, '1');
-      menuEl.setAttribute(LOCALIZATION_SKIP_ATTR, 'true');
-      menuEl.className = 'kd-thought-menu';
-      menuEl.dataset.theme = currentTheme;
-
-      const initialModels = [
-        ...BUILTIN_FAST_TRANSLATE_MODELS.map((b) => ({ id: b.model, label: b.label, group: 'fast' })),
-        ...rankRendererAccountModels(lsRpcEnv.modelCatalog || [])
-          .filter((a) => !BUILTIN_FAST_TRANSLATE_MODELS.some((b) => b.model === a.model))
-          .map((a) => ({ id: a.model, label: a.label, group: 'account' })),
-      ];
-      renderThoughtModelMenuItems(menuEl, initialModels, container, scrollDiv, inner, curSt);
-      (document.body || document.documentElement).appendChild(menuEl);
-      positionThoughtMenu(menuEl, anchorBtn);
-      activeThoughtMenuEl = menuEl;
-      activeThoughtMenuAnchor = anchorBtn;
-
-      if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
-        menuEl.classList.add('open');
-      } else {
-        requestAnimationFrame(() => {
-          if (activeThoughtMenuEl === menuEl) menuEl.classList.add('open');
-        });
-      }
-
-      void listRendererTranslationModels()
-        .then((fullModels) => {
-          if (activeThoughtMenuEl === menuEl && menuEl.isConnected && Array.isArray(fullModels) && fullModels.length) {
-            renderThoughtModelMenuItems(menuEl, fullModels, container, scrollDiv, inner, curSt);
-            positionThoughtMenu(menuEl, anchorBtn);
-          }
-        })
-        .catch(() => {});
-    }
-
-    function getOrCreateCtrlEl(container, scrollDiv, st) {
-      let ctrlEl = st.ctrlEl;
-      if (!ctrlEl || ctrlEl.parentElement !== container) {
-        ctrlEl =
-          Array.from(container.children || []).find((c) => c && c.getAttribute?.(THOUGHT_CTRL_ATTR) === '1') || null;
-      }
-      if (!ctrlEl) {
-        if (typeof getComputedStyle === 'function') {
-          try {
-            if (getComputedStyle(container)?.position === 'static' && container.style) {
-              container.style.position = 'relative';
-            }
-          } catch (_e) {}
-        }
-        ctrlEl = document.createElement('div');
-        ctrlEl.setAttribute(THOUGHT_CTRL_ATTR, '1');
-        ctrlEl.setAttribute(LOCALIZATION_SKIP_ATTR, 'true');
-        ctrlEl.className = 'kd-thought-ctrl';
-        ctrlEl.addEventListener('click', (e) => {
-          const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-kd-th-act]') : null;
-          if (!btn) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const thAct = btn.getAttribute('data-kd-th-act');
-          const curSt = getPanelState(scrollDiv);
-          const origNodes = getThoughtOrigNodes(scrollDiv);
-          if (!origNodes.length) return;
-          const inner = origNodes.length === 1 ? origNodes[0] : origNodes;
-          if (thAct === 'mode') {
-            const nextMode = btn.getAttribute('data-kd-th-mode');
-            if (nextMode === 'translated' || nextMode === 'bilingual' || nextMode === 'original') {
-              curSt.viewMode = nextMode;
-              renderThoughtOverlay(container, scrollDiv, inner, curSt);
-            }
-          } else if (thAct === 'retry') {
-            curSt.signature = '';
-            void processThoughtPanel(container, scrollDiv, inner, curSt.lastBtn, { force: true, manualTrigger: true });
-          } else if (thAct === 'translate-now') {
-            curSt.awaitingManual = false;
-            curSt.signature = '';
-            void processThoughtPanel(container, scrollDiv, inner, curSt.lastBtn, { manualTrigger: true });
-          } else if (thAct === 'model-menu') {
-            openThoughtModelMenu(btn, container, scrollDiv, inner, curSt);
-          }
-        });
-        container.appendChild(ctrlEl);
-      }
-      st.ctrlEl = ctrlEl;
-      return ctrlEl;
-    }
-
-    function removeThoughtCtrl(st) {
-      if (st && st.ctrlEl) {
-        if (activeThoughtMenuAnchor && st.ctrlEl.contains && st.ctrlEl.contains(activeThoughtMenuAnchor)) {
-          closeThoughtModelMenu();
-        }
-        try {
-          st.ctrlEl.remove();
-        } catch (_e) {}
-        st.ctrlEl = null;
-        st.lastCtrlKey = '';
-      }
-    }
-
-    function formatShortThoughtErr(msg) {
-      const raw = String(msg || '').trim();
-      if (!raw) return '翻译失败';
-      if (/超时|timeout|abort/i.test(raw)) return '翻译超时';
-      const m = raw.match(/HTTP\s*(\d{3})/i);
-      if (m) return `翻译失败(${m[1]})`;
-      if (/未就绪|会话/i.test(raw)) return '等待连接';
-      return '翻译失败';
-    }
-
-    function renderThoughtCtrl(container, scrollDiv, innerBox, st) {
-      if (!container || !st) return;
-      const engine = getThoughtTranslateEngine();
-      const scope = getThoughtCacheScope(engine);
-      const blocks = st.lastBlocks || [];
-      const hasAnyTranslated = blocks.some(
-        (b) =>
-          b.type !== 'pre' &&
-          blockNeedsTranslation(b.text) &&
-          getCachedThoughtBlock(b.text, engine, scope) !== null
-      );
-      if (!hasAnyTranslated && !st.updating && st.status !== 'error' && !st.awaitingManual) {
-        removeThoughtCtrl(st);
-        return;
-      }
-
-      const ctrlEl = getOrCreateCtrlEl(container, scrollDiv, st);
-      ctrlEl.style.display = '';
-      ctrlEl.dataset.theme = currentTheme;
-      const firstEl = container.firstElementChild;
-      const hasTrailing = Boolean(
-        firstEl &&
-          firstEl !== st.lastBtn &&
-          typeof firstEl.contains === 'function' &&
-          firstEl.contains(st.lastBtn) &&
-          firstEl.children &&
-          firstEl.children.length > 1
-      );
-      if (ctrlEl.classList) {
-        ctrlEl.classList.toggle('kd-has-trailing', hasTrailing);
-      }
-
-      // 修复单向门 Bug：无论当前是 AI 模型还是免费在线翻译，始终保留切换菜单入口，点击即可双向切换！
-      const modelMeta = engine === 'model' ? resolveCurrentModelButtonMeta(st) : { short: '免费翻译', full: '免费在线翻译' };
-      const modelBtnHtml = `<button type="button" class="kd-thought-tab kd-thought-model-btn" data-kd-th-act="model-menu" title="切换思考翻译方式与模型（当前：${esc(modelMeta.full)}）">${esc(modelMeta.short)} ▾</button>`;
-
-      const ctrlKey = `${scope}|${getThoughtTranslateTrigger()}|${hasAnyTranslated ? 1 : 0}|${st.updating ? 1 : 0}|${st.awaitingManual ? 1 : 0}|${st.status}|${st.errorMsg || ''}|${st.viewMode}|${modelMeta.short}|${hasTrailing ? 1 : 0}`;
-      if (st.lastCtrlKey === ctrlKey) return;
-      st.lastCtrlKey = ctrlKey;
-
-      let html = '';
-      if (!hasAnyTranslated) {
-        if (st.updating) {
-          html = `${modelBtnHtml}<span class="kd-thought-ctrl-state loading">翻译中…</span>`;
-        } else if (st.status === 'error') {
-          html =
-            `${modelBtnHtml}<span class="kd-thought-ctrl-state err" title="${esc(st.errorMsg || '翻译失败')}">${esc(formatShortThoughtErr(st.errorMsg))}</span>` +
-            `<button type="button" class="kd-thought-tab" data-kd-th-act="retry" title="${esc(st.errorMsg || '重试')}">重试</button>`;
-        } else if (st.awaitingManual) {
-          html =
-            `${modelBtnHtml}<button type="button" class="kd-thought-tab" data-kd-th-act="translate-now" title="翻译此思考块">翻译</button>`;
-        }
-      } else {
-        let prefix = modelBtnHtml;
-        if (st.updating) {
-          prefix += '<span class="kd-thought-ctrl-state loading">翻译中…</span>';
-        } else if (st.status === 'error') {
-          prefix += `<button type="button" class="kd-thought-tab err" data-kd-th-act="retry" title="${esc(st.errorMsg || '重试')}">重试</button>`;
-        } else if (st.awaitingManual) {
-          prefix +=
-            '<button type="button" class="kd-thought-tab" data-kd-th-act="translate-now" title="翻译新增思考内容">翻译</button>';
-        }
-        const trTitle = st.modelLabel ? ` title="由 ${esc(st.modelLabel)} 翻译"` : '';
-        html =
-          prefix +
-          `<button type="button" class="kd-thought-tab${st.viewMode === 'translated' ? ' on' : ''}" data-kd-th-act="mode" data-kd-th-mode="translated"${trTitle}>译文</button>` +
-          `<button type="button" class="kd-thought-tab${st.viewMode === 'bilingual' ? ' on' : ''}" data-kd-th-act="mode" data-kd-th-mode="bilingual">双语</button>` +
-          `<button type="button" class="kd-thought-tab${st.viewMode === 'original' ? ' on' : ''}" data-kd-th-act="mode" data-kd-th-mode="original">原文</button>`;
-      }
-      ctrlEl.innerHTML = html;
-    }
-
-    function getOrCreateTransWrap(scrollDiv) {
-      let wrap = Array.from(scrollDiv.children || []).find((c) => c && c.getAttribute?.(THOUGHT_ATTR) === '1');
-      if (!wrap) {
-        wrap = document.createElement('div');
-        wrap.setAttribute(THOUGHT_ATTR, '1');
-        wrap.setAttribute(LOCALIZATION_SKIP_ATTR, 'true');
-        wrap.className = 'kd-thought-trans-wrap';
-        const bodyEl = document.createElement('div');
-        bodyEl.className = 'kd-thought-body';
-        wrap.appendChild(bodyEl);
-        scrollDiv.appendChild(wrap);
-      } else {
-        wrap.setAttribute?.(LOCALIZATION_SKIP_ATTR, 'true');
-      }
-      activeThoughtScrolls.add(scrollDiv);
-      let bodyEl = Array.from(wrap.children || []).find((c) => c && c.classList?.contains('kd-thought-body'));
-      if (!bodyEl) {
-        bodyEl = document.createElement('div');
-        bodyEl.className = 'kd-thought-body';
-        wrap.appendChild(bodyEl);
-      }
-      return { wrap, bodyEl };
-    }
-
-    function patchThoughtBody(bodyEl, blocks, st) {
-      const engine = getThoughtTranslateEngine();
-      const scope = getThoughtCacheScope(engine);
-      const items = [];
-      for (const b of blocks) {
-        if (b.type === 'pre') {
-          items.push({
-            tag: 'PRE',
-            cls: 'kd-th-pre',
-            segKey: `pre\u0000${b.raw}`,
-            isText: true,
-            content: b.raw,
-          });
-          continue;
-        }
-        const needsTrans = blockNeedsTranslation(b.text);
-        const tr = needsTrans ? getCachedThoughtBlock(b.text, engine, scope) : null;
-        const isPending = needsTrans && tr === null && Boolean(st.updating);
-        const rawDisplay = String(tr !== null ? tr : b.text);
-        const segParts = rawDisplay.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean);
-        const parts = segParts.length ? segParts : [rawDisplay];
-        const tag = b.type === 'quote' ? 'BLOCKQUOTE' : b.type === 'h' || b.type === 'li' ? 'DIV' : 'P';
-        const baseCls =
-          b.type === 'h' ? 'kd-th-h' : b.type === 'li' ? 'kd-th-li' : b.type === 'quote' ? 'kd-th-quote' : 'kd-th-p';
-        const cls = isPending ? `${baseCls} kd-th-pending` : baseCls;
-        const codesKey = Array.isArray(b.codes) && b.codes.length ? `\u0000C:${b.codes.join('\u0001')}` : '';
-        for (let pIdx = 0; pIdx < parts.length; pIdx++) {
-          const partText = parts[pIdx];
-          const displayHtml = formatTranslatedInlineHtml(partText, b.codes);
-          const statePrefix = tr !== null ? `T:${partText}` : isPending ? `P:${partText}` : `O:${partText}`;
-          const segKey = `${scope}\u0000${b.type}\u0000${pIdx}\u0000${statePrefix}${codesKey}`;
-          items.push({
-            tag,
-            cls,
-            segKey,
-            isText: false,
-            content: displayHtml,
-          });
-        }
-      }
-
-      const existingNodes = Array.from(bodyEl.children || []);
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        const cur = existingNodes[i];
-        if (cur && cur.tagName === item.tag && cur.dataset && cur.dataset.kdSegKey === item.segKey) {
-          continue;
-        }
-        if (cur && cur.tagName === item.tag) {
-          const prevKey = cur.dataset ? String(cur.dataset.kdSegKey || '') : '';
-          const becameTranslated = prevKey.includes('\u0000P:') && item.segKey.includes('\u0000T:');
-          cur.className = becameTranslated ? `${item.cls} kd-th-reveal` : item.cls;
-          if (!cur.dataset) cur.dataset = {};
-          cur.dataset.kdSegKey = item.segKey;
-          if (item.isText) cur.textContent = item.content;
-          else cur.innerHTML = item.content;
-        } else {
-          const el = document.createElement(item.tag.toLowerCase());
-          el.className = item.cls;
-          if (!el.dataset) el.dataset = {};
-          el.dataset.kdSegKey = item.segKey;
-          if (item.isText) el.textContent = item.content;
-          else el.innerHTML = item.content;
-          if (cur) {
-            bodyEl.insertBefore(el, cur);
-            cur.remove();
-            existingNodes[i] = el;
-          } else {
-            bodyEl.appendChild(el);
-          }
-        }
-      }
-
-      const afterChildren = Array.from(bodyEl.children || []);
-      for (let i = afterChildren.length - 1; i >= items.length; i--) {
-        afterChildren[i].remove();
-      }
-    }
-
-    function renderThoughtOverlay(container, scrollDiv, innerBox, st) {
-      ensureThoughtTranslateStyles();
-      renderThoughtCtrl(container, scrollDiv, innerBox, st);
-
-      const engine = getThoughtTranslateEngine();
-      const scope = getThoughtCacheScope(engine);
-      const blocks = st.lastBlocks || [];
-      const hasAnyTranslated = blocks.some(
-        (b) =>
-          b.type !== 'pre' &&
-          blockNeedsTranslation(b.text) &&
-          getCachedThoughtBlock(b.text, engine, scope) !== null
-      );
-      const existingWrap = Array.from(scrollDiv.children || []).find((c) => c && c.getAttribute?.(THOUGHT_ATTR) === '1');
-      const origNodes = Array.isArray(innerBox) ? innerBox : innerBox ? [innerBox] : [];
-
-      if (!hasAnyTranslated) {
-        for (const origNode of origNodes) {
-          if (origNode.classList) {
-            origNode.classList.remove(THOUGHT_ORIG_HIDDEN_CLS);
-          }
-        }
-        if (existingWrap) {
-          existingWrap.style.display = 'none';
-          existingWrap.style.minHeight = '';
-        }
-        return;
-      }
-
-      const prevScrollTop = typeof scrollDiv.scrollTop === 'number' ? scrollDiv.scrollTop : null;
-      if (st.viewMode === 'translated') {
-        sampleOrigMetrics(scrollDiv, innerBox, st);
-      }
-
-      const effectiveHideOriginal = hasAnyTranslated && st.viewMode === 'translated';
-      const { wrap, bodyEl } = getOrCreateTransWrap(scrollDiv);
-
-      if (st.origStyle) {
-        if (st.origStyle.paddingLeft) wrap.style.paddingLeft = st.origStyle.paddingLeft;
-        if (st.origStyle.fontSize) wrap.style.fontSize = st.origStyle.fontSize;
-        if (st.origStyle.lineHeight) wrap.style.lineHeight = st.origStyle.lineHeight;
-      }
-      wrap.style.minHeight = effectiveHideOriginal && st.lockedMinHeight > 0 ? `${st.lockedMinHeight}px` : '';
-      if (wrap.classList) {
-        wrap.classList.toggle('kd-bilingual', st.viewMode === 'bilingual');
-      }
-
-      if (st.viewMode === 'original') {
-        wrap.style.display = 'none';
-      } else {
-        wrap.style.display = '';
-        patchThoughtBody(bodyEl, blocks, st);
-      }
-
-      for (const origNode of origNodes) {
-        if (origNode.classList) {
-          origNode.classList.toggle(THOUGHT_ORIG_HIDDEN_CLS, effectiveHideOriginal);
-        }
-      }
-      if (prevScrollTop !== null && scrollDiv.scrollTop !== prevScrollTop) {
-        scrollDiv.scrollTop = prevScrollTop;
-      }
-    }
-
-    function restoreThoughtPanelToOriginal(scrollDiv) {
-      if (!scrollDiv) return;
-      for (const origNode of getThoughtOrigNodes(scrollDiv)) {
-        if (origNode && origNode.classList) {
-          origNode.classList.remove(THOUGHT_ORIG_HIDDEN_CLS);
-        }
-      }
-      const wrap = Array.from(scrollDiv.children || []).find((c) => c && c.getAttribute?.(THOUGHT_ATTR) === '1');
-      if (wrap) {
-        wrap.style.display = 'none';
-        wrap.style.minHeight = '';
-      }
-      const st = thoughtPanelStates && thoughtPanelStates.get(scrollDiv);
-      if (st) {
-        if (st.streamTimer) {
-          clearTimeout(st.streamTimer);
-          st.streamTimer = null;
-        }
-        if (st.tailTimer) {
-          clearTimeout(st.tailTimer);
-          st.tailTimer = null;
-        }
-        removeThoughtCtrl(st);
-        st.reqSeq++;
-        st.updating = false;
-        st.dirtyWhileUpdating = false;
-        st.partialDeferred = false;
-        st.lastTailText = '';
-        st.lastTailChangedAt = 0;
-        st.awaitingManual = false;
-        st.signature = '';
-        st.lockedMinHeight = 0;
-      }
-    }
-
-    function applyThoughtAutoTranslateState() {
-      const curEngine = getThoughtTranslateEngine();
-      const curScope = getThoughtCacheScope(curEngine);
-      const cfgChanged = Boolean(lastThoughtScopeKey && lastThoughtScopeKey !== curScope);
-      lastThoughtScopeKey = curScope;
-
-      if (!isThoughtAutoTranslateEnabled()) {
-        closeThoughtModelMenu();
-        for (const scrollDiv of Array.from(activeThoughtScrolls)) {
-          if (!scrollDiv.isConnected) {
-            const st = thoughtPanelStates && thoughtPanelStates.get(scrollDiv);
-            if (st) removeThoughtCtrl(st);
-            activeThoughtScrolls.delete(scrollDiv);
-            continue;
-          }
-          restoreThoughtPanelToOriginal(scrollDiv);
-        }
-      } else {
-        if (cfgChanged) {
-          for (const scrollDiv of Array.from(activeThoughtScrolls)) {
-            const st = thoughtPanelStates && thoughtPanelStates.get(scrollDiv);
-            if (st) {
-              st.signature = '';
-              st.modelLabel = '';
-              st.awaitingManual = false;
-              st.status = 'idle';
-            }
-          }
-        }
-        scheduleThoughtScan(cfgChanged ? 10 : 60);
-      }
-    }
-
-    async function processThoughtPanel(
-      container,
-      scrollDiv,
-      innerBox,
-      btn,
-      { force = false, fromDebounce = false, manualTrigger = false } = {}
-    ) {
-      if (!isThoughtAutoTranslateEnabled()) {
-        restoreThoughtPanelToOriginal(scrollDiv);
-        return;
-      }
-      if (!btn || btn.getAttribute?.('aria-expanded') !== 'true') {
-        restoreThoughtPanelToOriginal(scrollDiv);
-        return;
-      }
-      const st = getPanelState(scrollDiv);
-      st.container = container;
-      st.lastBtn = btn;
-      activeThoughtScrolls.add(scrollDiv);
-      scrollDiv.setAttribute?.(LOCALIZATION_SKIP_ATTR, 'true');
-
-      const scheduleStreamRetry = (delayMs) => {
-        if (st.streamTimer) return;
-        st.streamTimer = setTimeout(() => {
-          st.streamTimer = null;
-          if (!scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
-          const freshOrig = getThoughtOrigNodes(scrollDiv);
-          if (!freshOrig.length) return;
-          const freshInner = freshOrig.length === 1 ? freshOrig[0] : freshOrig;
-          void processThoughtPanel(container, scrollDiv, freshInner, btn, { fromDebounce: true, manualTrigger });
-        }, delayMs);
-      };
-
-      const getTailSettleMs = (txt) => (/[.!?。！？:：)\]"'”’]\s*$/.test(String(txt || '')) ? 650 : 1150);
-
-      const scheduleTailSettle = (delayMs) => {
-        if (st.tailTimer) return;
-        st.tailTimer = setTimeout(() => {
-          st.tailTimer = null;
-          if (!scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
-          const freshOrig = getThoughtOrigNodes(scrollDiv);
-          if (!freshOrig.length) return;
-          const freshInner = freshOrig.length === 1 ? freshOrig[0] : freshOrig;
-          void processThoughtPanel(container, scrollDiv, freshInner, btn, { fromDebounce: true, manualTrigger });
-        }, delayMs);
-      };
-
-      const blocks = extractThoughtBlocks(innerBox);
-      if (!blocks.length || !shouldTranslateBlocks(blocks)) {
-        return;
-      }
-
-      const engine = getThoughtTranslateEngine();
-      const scope = getThoughtCacheScope(engine);
-      const textItems = blocks.filter((b) => b.type !== 'pre').map((b) => b.text);
-      const translatableItems = textItems.filter((t) => blockNeedsTranslation(t));
-      const tailText = textItems.length >= 2 ? textItems[textItems.length - 1] : '';
-      if (tailText !== st.lastTailText) {
-        st.lastTailText = tailText;
-        st.lastTailChangedAt = Date.now();
-        if (st.tailTimer) {
-          clearTimeout(st.tailTimer);
-          st.tailTimer = null;
-        }
-      }
-      const btnText = getThoughtTriggerLabel(btn);
-      const isStreaming = THOUGHT_STREAMING_RE.test(btnText);
-      const signature = `${scope}\u0000${isStreaming ? 'S' : 'F'}\u0000${textItems.join('\n\u0000\n')}`;
-      if (
-        !force &&
-        !manualTrigger &&
-        !st.partialDeferred &&
-        signature === st.signature &&
-        (st.status === 'ready' || st.updating)
-      ) {
-        return;
-      }
-
-      if (st.updating && !force && !manualTrigger) {
-        st.lastBlocks = blocks;
-        st.dirtyWhileUpdating = true;
-        const hasAnyCached = blocks.some(
-          (b) =>
-            b.type !== 'pre' &&
-            blockNeedsTranslation(b.text) &&
-            getCachedThoughtBlock(b.text, engine, scope) !== null
-        );
-        if (hasAnyCached) {
-          renderThoughtOverlay(container, scrollDiv, innerBox, st);
-        }
-        return;
-      }
-
-      st.lastBlocks = blocks;
-      const missingSet = new Set();
-      for (const t of translatableItems) {
-        if (t && getCachedThoughtBlock(t, engine, scope) === null) missingSet.add(t);
-      }
-
-      // 全部命中当前模型/引擎缓存：0ms 同步渲染
-      if (missingSet.size === 0) {
-        if (st.streamTimer) {
-          clearTimeout(st.streamTimer);
-          st.streamTimer = null;
-        }
-        if (st.tailTimer) {
-          clearTimeout(st.tailTimer);
-          st.tailTimer = null;
-        }
-        st.followUpTries = 0;
-        st.dirtyWhileUpdating = false;
-        st.partialDeferred = false;
-        st.signature = signature;
-        st.updating = false;
-        st.awaitingManual = false;
-        st.status = 'ready';
-        st.errorMsg = '';
-        renderThoughtOverlay(container, scrollDiv, innerBox, st);
-        return;
-      }
-
-      // 只要处于展开状态均自动翻译；流式阶段优先翻已定型段，若仅剩末段且已静默停笔达到收敛阈值则立即补译末段
-      let targetItems = Array.from(missingSet);
-      if (isStreaming && !force) {
-        if (textItems.length >= 2) {
-          const settledItems = textItems.slice(0, -1).filter((t) => blockNeedsTranslation(t));
-          const settledMissing = [];
-          const seenSettled = new Set();
-          for (const t of settledItems) {
-            if (t && !seenSettled.has(t) && getCachedThoughtBlock(t, engine, scope) === null) {
-              seenSettled.add(t);
-              settledMissing.push(t);
-            }
-          }
-          if (settledMissing.length === 0) {
-            if (!tailText || !missingSet.has(tailText)) {
-              st.partialDeferred = false;
-              return;
-            }
-            const settleMs = getTailSettleMs(tailText);
-            const idleMs = Date.now() - (st.lastTailChangedAt || 0);
-            if (idleMs < settleMs) {
-              st.partialDeferred = true;
-              scheduleTailSettle(Math.max(120, settleMs - idleMs));
-              return;
-            }
-            targetItems = [tailText];
-          } else {
-            if (!fromDebounce) {
-              scheduleStreamRetry(150);
-              return;
-            }
-            targetItems = settledMissing;
-          }
-        } else if (!fromDebounce) {
-          scheduleStreamRetry(700);
-          return;
-        }
-      }
-
-      if (st.streamTimer) {
-        clearTimeout(st.streamTimer);
-        st.streamTimer = null;
-      }
-      if (st.tailTimer) {
-        clearTimeout(st.tailTimer);
-        st.tailTimer = null;
-      }
-      if (st.abortController) {
-        try {
-          st.abortController.abort();
-        } catch (_e) {}
-      }
-      const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
-      st.abortController = abortCtrl;
-      st.signature = signature;
-      st.partialDeferred = targetItems.length < missingSet.size;
-      st.awaitingManual = false;
-      st.dirtyWhileUpdating = false;
-      st.updating = true;
-      st.errorMsg = '';
-      const mySeq = ++st.reqSeq;
-      renderThoughtOverlay(container, scrollDiv, innerBox, st);
-
-      try {
-        const res = await requestThoughtTranslation(targetItems, {
-          signal: abortCtrl ? abortCtrl.signal : null,
-          isCancelled: () => mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled(),
-          onPartial: (pairs, meta) => {
-            if (mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
-            for (const p of pairs) {
-              if (p && typeof p.dst === 'string' && p.dst.trim() && !isUntranslatedThoughtEcho(p.src, p.dst)) {
-                setCachedThoughtBlock(p.src, p.dst, engine, scope);
-              }
-            }
-            if (meta?.modelLabel) st.modelLabel = String(meta.modelLabel);
-            renderThoughtOverlay(container, scrollDiv, innerBox, st);
-          },
-        });
-        if (mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
-        const usedEngine = res?.engine === 'google' ? 'google' : engine;
-        const usedScope = usedEngine === engine ? scope : getThoughtCacheScope(usedEngine);
-        const translatedList = Array.isArray(res?.translations) ? res.translations : [];
-        for (let i = 0; i < targetItems.length; i++) {
-          if (
-            typeof translatedList[i] === 'string' &&
-            translatedList[i].trim() &&
-            !isUntranslatedThoughtEcho(targetItems[i], translatedList[i])
-          ) {
-            setCachedThoughtBlock(targetItems[i], translatedList[i], usedEngine, usedScope);
-          }
-        }
-        st.updating = false;
-        st.status = 'ready';
-        st.errorMsg = '';
-        if (res?.modelLabel) st.modelLabel = String(res.modelLabel);
-        st.dirtyWhileUpdating = false;
-
-        const freshOrigAfter = getThoughtOrigNodes(scrollDiv);
-        const freshInnerAfter =
-          freshOrigAfter.length > 0 ? (freshOrigAfter.length === 1 ? freshOrigAfter[0] : freshOrigAfter) : innerBox;
-        const latestBlocks = extractThoughtBlocks(freshInnerAfter);
-        st.lastBlocks = latestBlocks;
-        renderThoughtOverlay(container, scrollDiv, freshInnerAfter, st);
-
-        const latestHasMissing = latestBlocks.some(
-          (b) =>
-            b.type !== 'pre' &&
-            blockNeedsTranslation(b.text) &&
-            getCachedThoughtBlock(b.text, usedEngine, usedScope) === null
-        );
-        const latestBtnText = getThoughtTriggerLabel(btn);
-        const latestStreaming = THOUGHT_STREAMING_RE.test(latestBtnText);
-        const latestTextItems = latestBlocks.filter((b) => b.type !== 'pre').map((b) => b.text);
-        const latestTailText = latestTextItems.length >= 2 ? latestTextItems[latestTextItems.length - 1] : '';
-        if (latestTailText !== st.lastTailText) {
-          st.lastTailText = latestTailText;
-          st.lastTailChangedAt = Date.now();
-        }
-        const latestSettledItems =
-          latestStreaming && latestTextItems.length >= 2
-            ? latestTextItems.slice(0, -1).filter((t) => blockNeedsTranslation(t))
-            : latestTextItems.filter((t) => blockNeedsTranslation(t));
-        const latestHasSettledMissing = latestSettledItems.some(
-          (t) => getCachedThoughtBlock(t, usedEngine, usedScope) === null
-        );
-
-        if (!latestStreaming && latestHasMissing && (st.followUpTries || 0) < 3) {
-          st.partialDeferred = false;
-          st.followUpTries = (st.followUpTries || 0) + 1;
-          st.signature = '';
-          setTimeout(() => {
-            if (scrollDiv.isConnected && isThoughtAutoTranslateEnabled()) {
-              const freshOrig = getThoughtOrigNodes(scrollDiv);
-              if (!freshOrig.length) return;
-              const freshInner = freshOrig.length === 1 ? freshOrig[0] : freshOrig;
-              void processThoughtPanel(container, scrollDiv, freshInner, btn, { manualTrigger: true });
-            }
-          }, 60);
-        } else if (latestStreaming && latestHasSettledMissing) {
-          st.partialDeferred = true;
-          st.followUpTries = 0;
-          if (!st.streamTimer) {
-            scheduleStreamRetry(150);
-          }
-        } else if (latestStreaming && latestHasMissing) {
-          st.partialDeferred = true;
-          st.followUpTries = 0;
-          if (latestTextItems.length >= 2) {
-            const settleMs = getTailSettleMs(latestTailText);
-            const remaining = Math.max(120, settleMs - (Date.now() - (st.lastTailChangedAt || 0)));
-            scheduleTailSettle(remaining);
-          } else if (!st.streamTimer) {
-            scheduleStreamRetry(700);
-          }
-        } else {
-          st.partialDeferred = false;
-          st.followUpTries = 0;
-        }
-      } catch (err) {
-        if (err && (err.aborted || err.name === 'AbortError')) return;
-        if (mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
-        st.updating = false;
-        st.dirtyWhileUpdating = false;
-        st.status = 'error';
-        st.errorMsg = err?.message || '翻译失败';
-        renderThoughtOverlay(container, scrollDiv, innerBox, st);
-      }
-    }
-
-    function scanExpandedThoughts() {
-      for (const sd of Array.from(activeThoughtScrolls)) {
-        const st = thoughtPanelStates && thoughtPanelStates.get(sd);
-        const stillExpanded = Boolean(
-          sd &&
-            sd.isConnected &&
-            st?.lastBtn &&
-            st.lastBtn.isConnected &&
-            st.lastBtn.getAttribute?.('aria-expanded') === 'true'
-        );
-        if (!stillExpanded) {
-          if (st) {
-            if (st.streamTimer) {
-              clearTimeout(st.streamTimer);
-              st.streamTimer = null;
-            }
-            if (st.tailTimer) {
-              clearTimeout(st.tailTimer);
-              st.tailTimer = null;
-            }
-            if (st.abortController) {
-              try {
-                st.abortController.abort();
-              } catch (_e) {}
-              st.abortController = null;
-            }
-            removeThoughtCtrl(st);
-            st.reqSeq++;
-            st.updating = false;
-            st.dirtyWhileUpdating = false;
-            st.partialDeferred = false;
-            st.lastTailText = '';
-            st.lastTailChangedAt = 0;
-            // 复位呈现签名但保留译文缓存，再次展开同一复用 DOM 节点时 0ms 重建工具栏与译文
-            st.signature = '';
-          }
-          activeThoughtScrolls.delete(sd);
-        }
-      }
-      if (!isThoughtPrefsReady()) {
-        void loadState({ force: true });
-        return;
-      }
-      if (!isThoughtAutoTranslateEnabled()) return;
-      const panels = findExpandedThoughtPanels();
-      for (const { container, btn, scrollDiv, innerBox } of panels) {
-        void processThoughtPanel(container, scrollDiv, innerBox, btn);
-      }
-    }
-
-    function scheduleThoughtScan(delayMs = 60) {
-      if (thoughtScanTimer) return;
-      thoughtScanTimer = setTimeout(() => {
-        thoughtScanTimer = null;
-        scanExpandedThoughts();
-      }, delayMs);
-    }
-
     const domObserver = new MutationObserver((records) => {
+      if (destroyed) return;
       let needSync = false;
       let urgentTopbar = false;
-      let needThought = false;
-      let urgentThought = false;
       for (const r of records) {
         const rawTarget = r.target && r.target.nodeType === 3 ? r.target.parentElement : r.target;
         if (!rawTarget || isOwnNode(rawTarget)) continue;
-        if (r.type === 'characterData') {
-          if (activeThoughtScrolls.size > 0 && thoughtPanelStates) {
-            for (const sd of activeThoughtScrolls) {
-              const st = thoughtPanelStates.get(sd);
-              const hit =
-                (st?.container && typeof st.container.contains === 'function' && st.container.contains(rawTarget)) ||
-                (typeof sd.contains === 'function' && sd.contains(rawTarget));
-              if (hit) {
-                needThought = true;
-                break;
-              }
-            }
-          }
-          continue;
-        }
+        if (r.type === 'characterData') continue;
         if (
           r.type === 'attributes' &&
           (r.attributeName === 'class' || r.attributeName === 'style') &&
-          (activeThoughtScrolls.has(r.target) || (r.target.parentElement && activeThoughtScrolls.has(r.target.parentElement)))
+          window.__kupaThoughtTranslate?.isActiveThoughtScroll?.(r.target)
         ) {
           continue;
         }
@@ -3939,23 +1455,22 @@
             }
           }
         }
-        if (r.type === 'attributes' && r.attributeName === 'aria-expanded') {
-          needThought = true;
-          urgentThought = true;
-        } else if (r.type === 'childList') {
-          needThought = true;
-        }
       }
       if (urgentTopbar) {
         syncTopbarTriggers();
       } else if (needSync) {
         scheduleSync();
       }
-      if (needThought) scheduleThoughtScan(urgentThought ? 20 : 60);
+      if (window.__kupaThoughtTranslate && typeof window.__kupaThoughtTranslate.onMutations === 'function') {
+        try {
+          window.__kupaThoughtTranslate.onMutations(records);
+        } catch (_e) {}
+      }
     });
-    const startDomObserver = () => {
-      const targetRoot = document.documentElement || document.body;
-      if (!targetRoot) return;
+
+    let cancelDomRootWait = null;
+    const startDomObserver = (targetRoot) => {
+      if (destroyed || !targetRoot) return;
       domObserver.observe(targetRoot, {
         childList: true,
         subtree: true,
@@ -3965,9 +1480,11 @@
       });
     };
     if (document.documentElement) {
-      startDomObserver();
+      startDomObserver(document.documentElement);
+    } else if (window.__kupaRuntime?.waitForRoot) {
+      cancelDomRootWait = window.__kupaRuntime.waitForRoot(startDomObserver);
     } else {
-      document.addEventListener('DOMContentLoaded', startDomObserver, { once: true });
+      document.addEventListener('DOMContentLoaded', () => startDomObserver(document.documentElement || document.body), { once: true });
     }
 
     function isInsideInteractiveUi(e) {
@@ -3982,12 +1499,6 @@
     }
 
     function handleOutsideDismiss(e) {
-      if (activeThoughtMenuEl) {
-        const t = e.target;
-        const insideMenu = t === activeThoughtMenuEl || (typeof activeThoughtMenuEl.contains === 'function' && activeThoughtMenuEl.contains(t));
-        const onAnchor = t && typeof t.closest === 'function' && t.closest('[data-kd-th-act="model-menu"]');
-        if (!insideMenu && !onAnchor) closeThoughtModelMenu();
-      }
       if (!floatOpen) return;
       if (isInsideInteractiveUi(e)) return;
       if (!floatGeo.pinned) {
@@ -3995,33 +1506,29 @@
       }
     }
 
-    window.addEventListener('pointerdown', handleOutsideDismiss, true);
-    window.addEventListener('mousedown', handleOutsideDismiss, true);
-    window.addEventListener('blur', () => {
-      closeThoughtModelMenu();
+    const onWindowBlur = () => {
       if (floatOpen && !floatGeo.pinned) {
         closeFloatingPanel();
       }
-    });
+    };
 
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && activeThoughtMenuEl) {
-        closeThoughtModelMenu();
-      }
+    const onDocKeyDown = (e) => {
       if (e.key === 'Escape' && floatOpen) {
         if (floatPanelCtrl && typeof floatPanelCtrl.closeOpenDropdowns === 'function' && floatPanelCtrl.closeOpenDropdowns()) {
           return;
         }
         closeFloatingPanel();
       }
-    });
+    };
 
     let resizeRaf = 0;
-    window.addEventListener('resize', () => {
+    const onWindowResize = () => {
+      if (destroyed) return;
       if (typeof requestAnimationFrame === 'function') {
         if (resizeRaf) return;
         resizeRaf = requestAnimationFrame(() => {
           resizeRaf = 0;
+          if (destroyed) return;
           syncTopbarTriggers();
           if (floatOpen) applyFloatGeo();
         });
@@ -4029,18 +1536,26 @@
         syncTopbarTriggers();
         if (floatOpen) applyFloatGeo();
       }
-    });
+    };
 
-    // 订阅 CDP 运行态特性热变更：关闭/重新启用「标题栏快捷入口」均立即热同步，零刷新生效
+    window.addEventListener('pointerdown', handleOutsideDismiss, true);
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('keydown', onDocKeyDown);
+    window.addEventListener('resize', onWindowResize);
+
+    let unsubFeatures = null;
     if (typeof window.__kupaOnFeaturesChange === 'function') {
-      window.__kupaOnFeaturesChange(() => {
+      unsubFeatures = window.__kupaOnFeaturesChange(() => {
+        if (destroyed) return;
         syncTopbarTriggers();
         void loadState({ force: true });
       });
     }
 
-    // 彻底移除 1000ms 定时调用 syncUi() 造成的同步布局回流；仅保留轻量状态轮询，即使顶栏暂时隐藏也能在侧栏重新启用后及时同步
-    setInterval(() => {
+    const pollInterval = setInterval(() => {
+      if (destroyed) return;
+      // 悬浮窗打开且页面可见时由嵌入控制面板单通道轮询，杜绝稳态双轮询
+      if (floatOpen && !document.hidden) return;
       const now = Date.now();
       const interval = document.hidden ? 10000 : 2500;
       if (!pluginDisabled && now - lastFetchAt >= interval) {
@@ -4048,38 +1563,100 @@
       }
     }, 1000);
 
-    if (document.readyState === 'loading') {
-      document.addEventListener(
-        'DOMContentLoaded',
-        () => {
-          syncUi();
-          scheduleThoughtScan(50);
-          setTimeout(() => {
-            if (!pluginDisabled) void loadFloatPanelAssets().catch(() => {});
-          }, 350);
-        },
-        { once: true }
-      );
-    } else {
+    let preloadTimer = null;
+    const bootUi = () => {
+      if (destroyed) return;
       syncUi();
-      scheduleThoughtScan(50);
-      setTimeout(() => {
-        if (!pluginDisabled) void loadFloatPanelAssets().catch(() => {});
+      preloadTimer = setTimeout(() => {
+        preloadTimer = null;
+        if (!destroyed && !pluginDisabled) void loadFloatPanelAssets().catch(() => {});
       }, 350);
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootUi, { once: true });
+    } else {
+      bootUi();
     }
 
-    document.addEventListener(
-      'click',
-      (e) => {
-        const target = e.target;
-        if (target && typeof target.closest === 'function' && target.closest(`[${THOUGHT_CTRL_ATTR}="1"]`)) {
-          return;
+    window.__kupaDesktopHost = Object.freeze({
+      getStateData: () => stateData,
+      isStateLoadedOnce: () => stateLoadedOnce,
+      isPluginDisabled: () => pluginDisabled,
+      getCurrentTheme: () => currentTheme,
+      isFloatOpen: () => floatOpen,
+      bridgeCall,
+      reloadState: (opts) => loadState(opts),
+      showToast,
+      applyStateFromSetting: (res) => {
+        if (destroyed) return;
+        if (res && typeof res === 'object' && !res.unchanged) {
+          lastFetchAt = Date.now();
+          stateLoadedOnce = true;
+          stateEtag = res.etag || stateEtag;
+          stateData = res;
+          renderAllTopbars();
         }
-        const btn = target && typeof target.closest === 'function' ? target.closest('button') : null;
-        if (!btn || !isThoughtTriggerButton(btn)) return;
-        setTimeout(() => scanExpandedThoughts(), 30);
+        if (floatOpen && floatPanelCtrl && typeof floatPanelCtrl.reload === 'function') {
+          void floatPanelCtrl.reload(true);
+        }
       },
-      true
-    );
+    });
+
+    window.__kupadeskDesktopDestroy = () => {
+      if (destroyed) return;
+      destroyed = true;
+      clearInterval(pollInterval);
+      clearTimeout(preloadTimer);
+      clearTimeout(toastTimer);
+      clearTimeout(floatCloseTimer);
+      clearTimeout(floatSnapTimer);
+      if (resizeRaf && typeof cancelAnimationFrame === 'function') {
+        try { cancelAnimationFrame(resizeRaf); } catch (_e) {}
+        resizeRaf = 0;
+      }
+      if (cancelDomRootWait) {
+        try { cancelDomRootWait(); } catch (_e) {}
+        cancelDomRootWait = null;
+      }
+      try { domObserver.disconnect(); } catch (_e) {}
+      window.removeEventListener('pointerdown', handleOutsideDismiss, true);
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('keydown', onDocKeyDown);
+      window.removeEventListener('resize', onWindowResize);
+      document.removeEventListener('DOMContentLoaded', bootUi);
+      if (typeof unsubFeatures === 'function') {
+        try { unsubFeatures(); } catch (_e) {}
+        unsubFeatures = null;
+      }
+      if (floatPanelCtrl && typeof floatPanelCtrl.destroy === 'function') {
+        try { floatPanelCtrl.destroy(); } catch (_e) {}
+        floatPanelCtrl = null;
+      }
+      if (typeof floatWindowCleanup === 'function') {
+        try { floatWindowCleanup(); } catch (_e) {}
+        floatWindowCleanup = null;
+      }
+      try { floatHost?.remove(); } catch (_e) {}
+      try { toastHost?.remove(); } catch (_e) {}
+      try { fallbackTopbarHost?.remove(); } catch (_e) {}
+      try { themeProbeEl?.remove(); } catch (_e) {}
+      for (const tInst of topbarInstances.values()) {
+        try { tInst.host?.remove(); } catch (_e) {}
+      }
+      topbarInstances.clear();
+      floatHost = null;
+      floatRoot = null;
+      toastHost = null;
+      toastRoot = null;
+      fallbackTopbarHost = null;
+      fallbackTopbarRoot = null;
+      themeProbeEl = null;
+      floatOpen = false;
+      floatDesiredOpen = false;
+      window.__kupadeskDesktopMounted = false;
+      delete window.__kupaDesktopHost;
+      delete window.__kupadeskShowToast;
+      delete window.__kupadeskDesktopDestroy;
+    };
   } catch (_err) {}
 })();

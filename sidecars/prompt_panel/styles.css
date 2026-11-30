@@ -17,15 +17,12 @@
   /* Surfaces */
   --pi-bg: var(--background, #f7f7f8);
   --pi-card: var(--card, #ffffff);
-  --pi-secondary: var(--secondary, #e6e7e9);
-  --pi-muted: var(--muted, #eff0f1);
   /* Text */
   --pi-fg: var(--foreground, #1d1f21);
   --pi-fg-2: var(--secondary-foreground, #3d4348);
   --pi-fg-muted: var(--muted-foreground, #5d676f);
   --pi-fg-faint: var(--placeholder, #9da5ab);
   /* Lines + accents */
-  --pi-border: var(--border, rgba(0, 0, 0, 0.08));
   --pi-card-border: var(--card-border, rgba(0, 0, 0, 0.09));
   --pi-primary: var(--primary, #007acc);
   --pi-primary-fg: var(--primary-foreground, #ffffff);
@@ -60,13 +57,10 @@
   color-scheme: dark;
   --pi-bg: var(--background, #0c0d10);
   --pi-card: var(--card, #131317);
-  --pi-secondary: var(--secondary, rgba(255, 255, 255, 0.075));
-  --pi-muted: var(--muted, rgba(255, 255, 255, 0.042));
   --pi-fg: var(--foreground, #f4f4f6);
   --pi-fg-2: var(--secondary-foreground, #bcbdc6);
   --pi-fg-muted: var(--muted-foreground, #87888f);
   --pi-fg-faint: var(--placeholder, #5c5e66);
-  --pi-border: var(--border, rgba(255, 255, 255, 0.06));
   --pi-card-border: var(--card-border, rgba(255, 255, 255, 0.085));
   --pi-primary: var(--primary, #2f71e3);
   --pi-success: var(--success, #7aae66);
@@ -1303,8 +1297,16 @@ button { cursor: pointer; }
 
 /* 真正针对面板容器自身宽度的响应式（彻底解决 Shadow DOM 浮窗内 @media 误读宿主窗口宽度的 Bug！） */
 @container (max-width: 375px) {
-  .main { padding-left: 12px; padding-right: 12px; }
-  .shell-header { padding-left: 12px; padding-right: 12px; }
+  .main,
+  .kd-embedded .main {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .shell-header,
+  .kd-embedded .shell-header {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
   .sub-option-row:not(.sub-option-row-model),
   .sub-option-head {
     flex-wrap: wrap;
@@ -1318,20 +1320,6 @@ button { cursor: pointer; }
   .status-head {
     flex-wrap: wrap;
   }
-}
-
-.kd-embedded.kd-narrow {
-  --pad-x: 12px;
-}
-.kd-embedded.kd-narrow .sub-option-row:not(.sub-option-row-model),
-.kd-embedded.kd-narrow .sub-option-head {
-  flex-wrap: wrap;
-}
-.kd-embedded.kd-narrow .model-select-trigger,
-.kd-embedded.kd-narrow .segmented {
-  width: 100%;
-  flex: 1 1 100%;
-  min-width: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

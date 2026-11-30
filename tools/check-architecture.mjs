@@ -212,6 +212,18 @@ export function runArchitectureGuard() {
     assert.ok(mainHostSrc.includes('cdp-runtime-core.js'), 'desktop/main-host.cjs 必须注入 lib/cdp-runtime-core.js');
     const ppSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-prompt-predict.js'), 'utf8');
     assert.ok(!ppSrc.includes('data-kupadesk-float'), 'lib/cdp-prompt-predict.js 禁止保留废弃选择器 data-kupadesk-float');
+
+    // Batch 5 renderer decomposition & panel CSS/state invariants
+    const widgetLines = fs.readFileSync(path.join(REPO_ROOT, 'desktop/renderer-widget.js'), 'utf8').split(/\r?\n/).length;
+    assert.ok(widgetLines < 1800, `desktop/renderer-widget.js 应保持拆解后轻量化 (<1800 行)，当前 ${widgetLines} 行`);
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'desktop/renderer-ls-rpc.js')), '缺少 desktop/renderer-ls-rpc.js');
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'desktop/renderer-thought-translate.js')), '缺少 desktop/renderer-thought-translate.js');
+    assert.ok(cdpInjSrc.includes('renderer-ls-rpc.js') && cdpInjSrc.includes('renderer-thought-translate.js'), 'lib/cdp-injector.mjs 必须注入拆分后的 3 个渲染器模块');
+    assert.ok(mainHostSrc.includes('renderer-ls-rpc.js') && mainHostSrc.includes('renderer-thought-translate.js'), 'desktop/main-host.cjs 必须注入拆分后的 3 个渲染器模块');
+    const panelCss = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/styles.css'), 'utf8');
+    assert.ok(!panelCss.includes('.kd-narrow'), 'styles.css 禁止保留重复的 .kd-narrow 断点（统一由 @container 控制）');
+    const panelJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
+    assert.ok(panelJs.includes('activeConfirm') && !panelJs.includes('confirmMainRestart'), 'app.js 必须使用单一权威 activeConfirm 状态');
   });
   
   // 5. Panel HTML ID <-> app.js $() contract & API routes contract

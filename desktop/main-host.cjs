@@ -158,19 +158,27 @@ function buildRendererInjectionBundle() {
   if (!rendererSource) return '';
   const runtimeCorePath = path.resolve(__dirname, '..', 'lib', 'cdp-runtime-core.js');
   const runtimeCoreSource = fs.existsSync(runtimeCorePath) ? fs.readFileSync(runtimeCorePath, 'utf8') : '';
+  const lsRpcPath = path.join(__dirname, 'renderer-ls-rpc.js');
+  const lsRpcSource = fs.existsSync(lsRpcPath) ? fs.readFileSync(lsRpcPath, 'utf8') : '';
+  const thoughtPath = path.join(__dirname, 'renderer-thought-translate.js');
+  const thoughtSource = fs.existsSync(thoughtPath) ? fs.readFileSync(thoughtPath, 'utf8') : '';
   const logoDataUrl = readLogoDataUrl();
   const logoPrefix = logoDataUrl ? `window.__kupadeskLogoDataUrl = ${JSON.stringify(logoDataUrl)};\n` : '';
-  const corePrefix = runtimeCoreSource ? `${runtimeCoreSource}\n;\n` : '';
+  const chunks = [];
+  if (runtimeCoreSource) chunks.push(runtimeCoreSource);
   const appPath = path.resolve(__dirname, '..', 'sidecars', 'prompt_panel', 'app.js');
   try {
     if (fs.existsSync(appPath)) {
       const appSource = fs.readFileSync(appPath, 'utf8');
       if (appSource) {
-        return `${logoPrefix}${corePrefix}window.__kupadeskPanelEmbedded = true;\n${appSource}\n;\n${rendererSource}`;
+        chunks.push(`window.__kupadeskPanelEmbedded = true;\n${appSource}`);
       }
     }
   } catch (_e) {}
-  return `${logoPrefix}${corePrefix}${rendererSource}`;
+  if (lsRpcSource) chunks.push(lsRpcSource);
+  chunks.push(rendererSource);
+  if (thoughtSource) chunks.push(thoughtSource);
+  return `${logoPrefix}${chunks.join('\n;\n')}`;
 }
 
 function initKupaDeskDesktop({ electron, hubUtils, languageServer } = {}) {

@@ -39,11 +39,7 @@
       maintOpen: false,
       thoughtConfigOpen: false,
       cnNeedsReload: false,
-      confirmMainRestart: false,
-      confirmAdvRestart: false,
-      confirmReleaseRestart: false,
-      confirmRestoreOfficial: false,
-      confirmCleanBrain: false,
+      activeConfirm: '', // '' | 'mainRestart' | 'advRestart' | 'releaseRestart' | 'restore' | 'cleanBrain'
       confirmBrainToken: '',
       confirmArmTimer: null,
       confirmArmed: true,
@@ -70,10 +66,33 @@
       revealedOnce: false,
     };
 
-    const prefersReducedMotion = () =>
-      Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const isConfirmOpen = (key) => ui.activeConfirm === key;
+    let stateEpoch = 0;
+    let stateLoadPending = null;
+
+    function beginStateMutation() {
+      stateLoadPending = null;
+      return ++stateEpoch;
+    }
+
+    function commitStateSnapshot(res, expectedEpoch = null) {
+      if (!res || typeof res !== 'object' || res.unchanged) return false;
+      if (expectedEpoch !== null && expectedEpoch !== stateEpoch) {
+        return false;
+      }
+      if (expectedEpoch === null) {
+        stateEpoch += 1;
+      }
+      stateLoadPending = null;
+      if (res.etag) ui.etag = res.etag;
+      ui.data = res;
+      return true;
+    }
 
     function resolveCssColorToSrgb(cssColor) {
+      if (typeof window !== 'undefined' && window.__kupaRuntime?.resolveColorToSrgb) {
+        return window.__kupaRuntime.resolveColorToSrgb(cssColor);
+      }
       try {
         const str = String(cssColor || '').trim();
         if (!str) return null;
@@ -372,8 +391,9 @@
     async function loadBrainScan() {
       if (ui.brainScanning) return;
       // 任何重扫立即撤销已打开的旧清理确认，防止确认清单 A 却提交清单 B（P1-1）
-      if (ui.confirmCleanBrain || ui.confirmBrainToken) {
-        ui.confirmCleanBrain = false;
+      if (isConfirmOpen('cleanBrain')) {
+        resetConfirms();
+      } else if (ui.confirmBrainToken) {
         ui.confirmBrainToken = '';
       }
       ui.brainScanning = true;
@@ -571,7 +591,7 @@
         }
       }
       const tokenMatches = Boolean(ui.confirmBrainToken && ui.confirmBrainToken === (b?.scanToken || ''));
-      setCollapse($('brain-clean-confirm-wrap'), ui.activeTab === 'tools' && ui.confirmCleanBrain && tokenMatches && !ui.brainScanning, cleanBtn);
+      setCollapse($('brain-clean-confirm-wrap'), ui.activeTab === 'tools' && isConfirmOpen('cleanBrain') && tokenMatches && !ui.brainScanning, cleanBtn);
       const confirmCleanBtn = $('brain-clean-confirm-btn');
       if (confirmCleanBtn) {
         confirmCleanBtn.disabled = Boolean(ui.busyAction || ui.brainScanning || !ui.confirmArmed || !tokenMatches);
@@ -736,7 +756,7 @@
         }
         if (dismissBtn) dismissBtn.classList.add('hidden');
         if (changelogEl) changelogEl.classList.add('hidden');
-        if (restartConfirmWrap) setCollapse(restartConfirmWrap, Boolean(ui.confirmReleaseRestart), actionBtn);
+        if (restartConfirmWrap) setCollapse(restartConfirmWrap, isConfirmOpen('releaseRestart'), actionBtn);
         if (confirmRestartBtn) confirmRestartBtn.disabled = Boolean(ui.busyAction || !ui.confirmArmed);
       } else {
         const nextVer = rel.latestVersion || '';
@@ -824,7 +844,7 @@
         primaryBtn.disabled = Boolean(ui.busyAction);
       }
 
-      setCollapse($('cdp-restart-confirm-wrap'), showSetup && ui.confirmMainRestart, $('cdp-primary-btn'));
+      setCollapse($('cdp-restart-confirm-wrap'), showSetup && isConfirmOpen('mainRestart'), $('cdp-primary-btn'));
       $('cdp-confirm-restart-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
       const maintToggle = $('cdp-maint-toggle');
@@ -858,7 +878,7 @@
 
       const advRestartBtn = $('cdp-restart-only-btn');
       advRestartBtn.disabled = Boolean(ui.busyAction);
-      setCollapse($('cdp-adv-restart-confirm-wrap'), ui.maintOpen && ui.confirmAdvRestart, advRestartBtn);
+      setCollapse($('cdp-adv-restart-confirm-wrap'), ui.maintOpen && isConfirmOpen('advRestart'), advRestartBtn);
       $('cdp-adv-confirm-restart-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
       const restoreScBtn = $('cdp-restore-shortcuts-btn');
@@ -869,7 +889,7 @@
       $('legacy-asar-row').classList.toggle('hidden', !showLegacyRow);
       const canRestoreAsar = Boolean(!cn.detectError && cn.writable !== false && showLegacyRow);
       $('cn-restore-official-btn').disabled = !canRestoreAsar || Boolean(ui.busyAction);
-      setCollapse($('cn-restore-confirm-wrap'), ui.maintOpen && showLegacyRow && ui.confirmRestoreOfficial, $('cn-restore-official-btn'));
+      setCollapse($('cn-restore-confirm-wrap'), ui.maintOpen && showLegacyRow && isConfirmOpen('restore'), $('cn-restore-official-btn'));
       $('cn-confirm-restore-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
       const rel = d.release || null;
@@ -1036,20 +1056,31 @@
     }
 
     async function loadState({ force = false } = {}) {
-      try {
-        const qs = new URLSearchParams();
-        if (!force && ui.etag) qs.set('etag', ui.etag);
-        if (force) qs.set('force', '1');
-        const res = await apiGet(`/api/state?${qs.toString()}`);
-        if (res.unchanged) return;
-        ui.etag = res.etag || '';
-        ui.data = res;
-        renderAll();
-      } catch (err) {
-        if (!ui.data) {
-          $('loading').querySelector('.loading-caption').textContent = `加载失败：${err.message}`;
+      if (stateLoadPending && !force) return stateLoadPending;
+      const reqEpoch = ++stateEpoch;
+      const run = (async () => {
+        try {
+          const qs = new URLSearchParams();
+          if (!force && ui.etag) qs.set('etag', ui.etag);
+          if (force) qs.set('force', '1');
+          const res = await apiGet(`/api/state?${qs.toString()}`);
+          if (reqEpoch !== stateEpoch) return;
+          if (res.unchanged) return;
+          ui.etag = res.etag || '';
+          ui.data = res;
+          renderAll();
+        } catch (err) {
+          if (reqEpoch === stateEpoch && !ui.data) {
+            $('loading').querySelector('.loading-caption').textContent = `加载失败：${err.message}`;
+          }
+        } finally {
+          if (stateLoadPending === run) {
+            stateLoadPending = null;
+          }
         }
-      }
+      })();
+      stateLoadPending = run;
+      return run;
     }
 
     function closeOpenDropdowns({ restoreFocus = false } = {}) {
@@ -1144,14 +1175,18 @@
     });
 
     async function saveCnSetting(patch, msg, inputEl = null) {
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cn/settings', patch);
-        ui.etag = res.etag || '';
-        ui.data = res;
+        const committed = commitStateSnapshot(res, mutEpoch);
         if (Object.prototype.hasOwnProperty.call(patch, 'enableCn')) {
           ui.cnNeedsReload = Boolean(res.needsReload);
         }
-        renderAll();
+        if (committed) {
+          renderAll();
+        } else {
+          void loadState({ force: true });
+        }
         if (res.syncWarning) {
           toast(res.syncWarning, 'warn');
         } else if (res.needsReload) {
@@ -1168,11 +1203,7 @@
     }
 
     function resetConfirms(keepKey = '') {
-      ui.confirmMainRestart = keepKey === 'mainRestart';
-      ui.confirmAdvRestart = keepKey === 'advRestart';
-      ui.confirmReleaseRestart = keepKey === 'releaseRestart';
-      ui.confirmRestoreOfficial = keepKey === 'restore';
-      ui.confirmCleanBrain = keepKey === 'cleanBrain';
+      ui.activeConfirm = keepKey || '';
       if (keepKey !== 'cleanBrain') {
         ui.confirmBrainToken = '';
       }
@@ -1189,10 +1220,11 @@
       if (ui.checkingRelease || ui.applyingRelease || ui.busyAction) return;
       ui.checkingRelease = true;
       renderClientView();
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/release/check', { force: true });
-        if (res?.etag) ui.etag = res.etag;
-        if (res && typeof res === 'object' && 'cdp' in res) ui.data = res;
+        if (res && typeof res === 'object' && 'cdp' in res) commitStateSnapshot(res, mutEpoch);
+        else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         const rel = res?.release || ui.data?.release || null;
         if (rel?.lastError) {
           toast(`检查更新失败：${rel.lastError}`, 'error');
@@ -1215,7 +1247,7 @@
     $('release-dismiss-btn').addEventListener('click', () => {
       const latest = ui.data?.release?.latestVersion || '';
       if (latest) ui.dismissedReleaseVersion = latest;
-      if (ui.confirmReleaseRestart) resetConfirms();
+      if (isConfirmOpen('releaseRestart')) resetConfirms();
       renderClientView();
     });
 
@@ -1223,7 +1255,7 @@
       const rel = ui.data?.release || null;
       if (!rel) return;
       if (rel.pendingRestart) {
-        if (ui.confirmReleaseRestart) resetConfirms();
+        if (isConfirmOpen('releaseRestart')) resetConfirms();
         else resetConfirms('releaseRestart');
         renderClientView();
         return;
@@ -1232,10 +1264,11 @@
       ui.applyingRelease = true;
       ui.busyAction = 'releaseApply';
       renderClientView();
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/release/apply', {});
-        if (res?.etag) ui.etag = res.etag;
-        if (res && typeof res === 'object' && 'cdp' in res) ui.data = res;
+        if (res && typeof res === 'object' && 'cdp' in res) commitStateSnapshot(res, mutEpoch);
+        else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         ui.dismissedReleaseVersion = '';
         const ar = res?.applyResult || {};
         if (ar.alreadyLatest) {
@@ -1264,9 +1297,8 @@
     // ---------- 卡片 1 事件 ----------
     $('cdp-maint-toggle').addEventListener('click', () => {
       ui.maintOpen = !ui.maintOpen;
-      if (!ui.maintOpen) {
-        ui.confirmAdvRestart = false;
-        ui.confirmRestoreOfficial = false;
+      if (!ui.maintOpen && (isConfirmOpen('advRestart') || isConfirmOpen('restore'))) {
+        resetConfirms();
       }
       renderHeader();
       renderClientView();
@@ -1283,7 +1315,7 @@
     });
 
     $('cdp-primary-btn').addEventListener('click', () => {
-      if (ui.confirmMainRestart) resetConfirms();
+      if (isConfirmOpen('mainRestart')) resetConfirms();
       else resetConfirms('mainRestart');
       renderClientView();
     });
@@ -1296,9 +1328,9 @@
 
     async function executeCdpRestart(expectedKind) {
       const isArmedOpen =
-        (expectedKind === 'mainRestart' && ui.confirmMainRestart) ||
-        (expectedKind === 'advRestart' && ui.maintOpen && ui.confirmAdvRestart) ||
-        (expectedKind === 'releaseRestart' && ui.confirmReleaseRestart);
+        (expectedKind === 'mainRestart' && isConfirmOpen('mainRestart')) ||
+        (expectedKind === 'advRestart' && ui.maintOpen && isConfirmOpen('advRestart')) ||
+        (expectedKind === 'releaseRestart' && isConfirmOpen('releaseRestart'));
       if (ui.busyAction || !ui.confirmArmed || !isArmedOpen) return;
       ui.busyAction = 'restart';
       renderClientView();
@@ -1317,7 +1349,7 @@
     $('cdp-confirm-restart-btn').addEventListener('click', () => void executeCdpRestart('mainRestart'));
 
     $('cdp-restart-only-btn').addEventListener('click', () => {
-      if (ui.confirmAdvRestart) resetConfirms();
+      if (isConfirmOpen('advRestart')) resetConfirms();
       else resetConfirms('advRestart');
       renderClientView();
     });
@@ -1332,10 +1364,11 @@
       if (ui.busyAction) return;
       ui.busyAction = 'sync';
       renderClientView();
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cdp/reinject', { reloadPages: false });
-        if (res?.etag) ui.etag = res.etag;
-        if (res && typeof res === 'object' && 'cdp' in res) ui.data = res;
+        if (res && typeof res === 'object' && 'cdp' in res) commitStateSnapshot(res, mutEpoch);
+        else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         toast('已重新同步增强模块', 'success');
       } catch (err) {
         toast(`同步失败：${err.message}`, 'error');
@@ -1349,11 +1382,12 @@
       if (ui.busyAction) return;
       ui.busyAction = 'reload';
       renderClientView();
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cdp/reinject', { reloadPages: true });
         ui.cnNeedsReload = false;
-        if (res?.etag) ui.etag = res.etag;
-        if (res && typeof res === 'object' && 'cdp' in res) ui.data = res;
+        if (res && typeof res === 'object' && 'cdp' in res) commitStateSnapshot(res, mutEpoch);
+        else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         toast('已刷新界面窗口', 'success');
       } catch (err) {
         toast(`刷新窗口失败：${err.message}`, 'error');
@@ -1370,10 +1404,11 @@
       if (ui.busyAction) return;
       ui.busyAction = 'restoreShortcuts';
       renderClientView();
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cdp/restore-shortcuts', {});
-        if (res?.etag) ui.etag = res.etag;
-        if (res && typeof res === 'object' && 'cdp' in res) ui.data = res;
+        if (res && typeof res === 'object' && 'cdp' in res) commitStateSnapshot(res, mutEpoch);
+        else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         toast('已恢复默认快捷方式', 'success');
       } catch (err) {
         toast(`恢复快捷方式失败：${err.message}`, 'error');
@@ -1423,7 +1458,7 @@
     );
 
     $('cn-restore-official-btn').addEventListener('click', () => {
-      if (ui.confirmRestoreOfficial) resetConfirms();
+      if (isConfirmOpen('restore')) resetConfirms();
       else resetConfirms('restore');
       renderClientView();
     });
@@ -1433,7 +1468,7 @@
       $('cn-restore-official-btn')?.focus();
     });
     $('cn-confirm-restore-btn').addEventListener('click', async () => {
-      if (ui.busyAction || !ui.confirmArmed || !ui.maintOpen || !ui.confirmRestoreOfficial) return;
+      if (ui.busyAction || !ui.confirmArmed || !ui.maintOpen || !isConfirmOpen('restore')) return;
       ui.busyAction = 'restoreAsar';
       renderClientView();
       try {
@@ -1461,10 +1496,11 @@
       if (ui.translatingHistoryTitles || ui.rescanningTitles) return;
       ui.rescanningTitles = true;
       if (ui.data) renderClientView();
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cn/scan-history-titles', {});
-        if (res?.etag) ui.etag = res.etag;
-        if (res && typeof res === 'object' && 'cnToolkit' in res) ui.data = res;
+        if (res && typeof res === 'object' && 'cnToolkit' in res) commitStateSnapshot(res, mutEpoch);
+        else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         const pending = Number(res?.scanResult?.pendingEnglishCount ?? res?.cnTitleStats?.pendingEnglishCount ?? 0);
         if (pending > 0) toast(`发现 ${pending} 条待译英文历史标题，可点击「全部译为中文」`, 'info');
         else toast('✓ 所有历史标题均已为中文', 'success');
@@ -1480,10 +1516,11 @@
       if (ui.translatingHistoryTitles || ui.rescanningTitles) return;
       ui.translatingHistoryTitles = true;
       if (ui.data) renderClientView();
+      const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cn/translate-history-titles', {});
-        if (res?.etag) ui.etag = res.etag;
-        if (res && typeof res === 'object' && 'cnToolkit' in res) ui.data = res;
+        if (res && typeof res === 'object' && 'cnToolkit' in res) commitStateSnapshot(res, mutEpoch);
+        else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         const hr = res?.historyTitleResult || {};
         if (hr.busy) {
           toast(hr.message || '历史标题翻译正在进行中', 'warn');
@@ -1642,7 +1679,7 @@
     });
 
     $('brain-rescan-btn').addEventListener('click', () => {
-      ui.confirmCleanBrain = false;
+      if (isConfirmOpen('cleanBrain')) resetConfirms();
       void loadBrainScan();
     });
 
@@ -1653,7 +1690,7 @@
         return;
       }
       if (Number(ui.brainData.reclaimableBytes || 0) < 1024) return;
-      if (ui.confirmCleanBrain) {
+      if (isConfirmOpen('cleanBrain')) {
         resetConfirms();
       } else {
         ui.confirmBrainToken = String(ui.brainData.scanToken || '');
@@ -1675,7 +1712,7 @@
         ui.brainScanning ||
         !ui.confirmArmed ||
         ui.activeTab !== 'tools' ||
-        !ui.confirmCleanBrain ||
+        !isConfirmOpen('cleanBrain') ||
         !lockedToken ||
         lockedToken !== (ui.brainData?.scanToken || '')
       ) {

@@ -821,10 +821,15 @@ try {
     },
   };
 
+  const lsRpcCode = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-ls-rpc.js'), 'utf8');
   const widgetCode = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-widget.js'), 'utf8');
+  const thoughtCode = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-thought-translate.js'), 'utf8');
   // 在加载前打开队列拦截，真实模拟页面初始渲染即「自动展开」的场景
   holdTranslateMode = 'queue';
-  vm.runInNewContext(widgetCode, sandbox, { filename: 'renderer-widget.js' });
+  const vmCtx = vm.createContext(sandbox);
+  vm.runInContext(lsRpcCode, vmCtx, { filename: 'renderer-ls-rpc.js' });
+  vm.runInContext(widgetCode, vmCtx, { filename: 'renderer-widget.js' });
+  vm.runInContext(thoughtCode, vmCtx, { filename: 'renderer-thought-translate.js' });
 
   // 注意：此处刻意不预先调用 sandbox.fetch，也不点击思考块，真实模拟 Ctrl + R 后未点任何按钮的自动展开场景！
   await new Promise((r) => setTimeout(r, 90));
