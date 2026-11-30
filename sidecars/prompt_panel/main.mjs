@@ -4,7 +4,7 @@
  * - Manages Chinese localization / file-reveal / desktop loader status and settings.
  * - Runs background English sidebar title detection & one-click batch history title translation.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import net from 'node:net';
@@ -551,6 +551,24 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
   if (!trajectoryMetaCache.fullFetched && trajectoryMetaCache.fullAttemptedAt === 0 && !trajectoryMetaCache.pending) {
     void refreshTrajectoryMeta();
   }
+  const cnToolkit = getCachedCnStatus({ force });
+  // 直接从 cnToolkit 推导 desktop 摘要，避免每次 /api/state 轮询重复解压读取 app.asar
+  const desktopSummary = {
+    platform: cnToolkit?.platform || process.platform,
+    supportedAutoRestart: cnToolkit?.supportedAutoRestart ?? process.platform === 'win32',
+    hasSystemNode: Boolean(cnToolkit?.hasSystemNode),
+    nodeExecutable: cnToolkit?.nodeExecutable || '',
+    installDir: cnToolkit?.installDir || '',
+    resourcesDir: cnToolkit?.resourcesDir || '',
+    asarPath: cnToolkit?.asarPath || '',
+    writable: Boolean(cnToolkit?.writable),
+    detectError: cnToolkit?.detectError || '',
+    clientVersion: cnToolkit?.clientVersion || '',
+    installed: Boolean(!cnToolkit?.detectError && cnToolkit?.hasKupadeskDesktop),
+    hasCnToolkit: Boolean(cnToolkit?.hasCn),
+    hasContextMonitor: Boolean(cnToolkit?.hasContextMonitor),
+    hasFileReveal: Boolean(cnToolkit?.hasFileReveal),
+  };
   const core = {
     pluginVersion: getPluginVersion(PLUGIN_ROOT),
     runtimeMode: 'cdp',
@@ -567,8 +585,8 @@ async function buildStateResponse(clientEtag = '', { force = false } = {}) {
           lastError: '',
         },
     shortcuts: getCachedShortcutsStatus({ force }),
-    desktop: getCachedDesktopStatus({ force }),
-    cnToolkit: getCachedCnStatus({ force }),
+    desktop: desktopSummary,
+    cnToolkit,
     cnTitleStats: {
       pendingEnglishCount: trajectoryMetaCache.pendingEnglishCount,
       translating: historyTitleTranslating,
@@ -864,6 +882,7 @@ async function handlePanelAction(action, data = {}) {
           minAgeHours,
           categories,
           scanToken: typeof data?.scanToken === 'string' ? data.scanToken : '',
+          requireScanToken: !data?.dryRun,
           dryRun: Boolean(data?.dryRun),
         });
       } catch (err) {
@@ -953,34 +972,71 @@ cdpInjector = createCdpInjector({
 // Loopback-only internal bridge server for desktop main host
 // ---------------------------------------------------------------------------
 const hookSecret = randomBytes(32).toString('hex');
+const hookSecretBuf = Buffer.from(hookSecret, 'utf8');
+function verifyHookSecret(headerVal) {
+  if (typeof headerVal !== 'string' || !headerVal) return false;
+  const candidateBuf = Buffer.from(headerVal, 'utf8');
+  if (candidateBuf.length !== hookSecretBuf.length) return false;
+  return timingSafeEqual(candidateBuf, hookSecretBuf);
+}
+
+const MAX_BRIDGE_BODY_BYTES = 512 * 1024;
 const bridgeServer = createServer(async (req, res) => {
   if (req.method !== 'POST' || req.url !== '/bridge') {
     res.writeHead(404);
     res.end();
     return;
   }
-  if (req.headers['x-hook-secret'] !== hookSecret) {
+  if (!verifyHookSecret(req.headers['x-hook-secret'])) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'unauthorized' }));
     return;
   }
-  let body = '';
+  const declaredLen = Number(req.headers['content-length']);
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_BRIDGE_BODY_BYTES) {
+    req.pause();
+    res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+    res.end(JSON.stringify({ error: 'payload_too_large' }), () => {
+      try { req.destroy(); } catch {}
+    });
+    return;
+  }
+  const chunks = [];
+  let totalBytes = 0;
+  let aborted = false;
   req.on('data', (chunk) => {
-    body += chunk;
-    if (body.length > 512 * 1024) {
-      res.writeHead(413);
-      res.end();
-      req.destroy();
+    if (aborted) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > MAX_BRIDGE_BODY_BYTES) {
+      aborted = true;
+      req.pause();
+      res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+      res.end(JSON.stringify({ error: 'payload_too_large' }), () => {
+        try { req.destroy(); } catch {}
+      });
+      return;
     }
+    chunks.push(buf);
+  });
+  req.on('error', () => {
+    aborted = true;
+  });
+  req.on('close', () => {
+    if (!req.complete) aborted = true;
   });
   req.on('end', async () => {
+    if (aborted || res.writableEnded || res.headersSent) return;
     try {
+      const body = totalBytes > 0 ? Buffer.concat(chunks, totalBytes).toString('utf8') : '';
       const payload = body ? JSON.parse(body) : {};
       const act = String(payload?.action || '').trim();
       const out = await handlePanelAction(act, payload?.data || {});
+      if (res.writableEnded || res.headersSent) return;
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, data: out }));
     } catch (err) {
+      if (res.writableEnded || res.headersSent) return;
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(
         JSON.stringify({

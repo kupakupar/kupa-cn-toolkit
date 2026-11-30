@@ -258,7 +258,6 @@
         if (pathname === '/api/cn/models') return invokeFn('cn.models', {});
         if (pathname === '/api/cn/status') return invokeFn('cn.status', {});
         if (pathname === '/api/cdp/status') return invokeFn('cdp.status', {});
-        if (pathname === '/api/desktop/status') return invokeFn('desktop.status', {});
         if (pathname === '/api/usage/stats') return invokeFn('usage.stats', { force: qs.get('force') === '1' });
         if (pathname === '/api/brain/scan') return invokeFn('brain.scan', {});
         throw new Error(`未知接口: ${pathname}`);
@@ -273,10 +272,6 @@
       if (invokeFn) {
         const qIdx = path.indexOf('?');
         const pathname = qIdx >= 0 ? path.slice(0, qIdx) : path;
-        if (pathname === '/api/desktop/action') {
-          const act = body?.action === 'uninstall' ? 'desktop.uninstall' : 'desktop.install';
-          return invokeFn(act, body || {});
-        }
         const mapped = POST_BRIDGE_MAP[pathname];
         if (!mapped) throw new Error(`未知接口: ${pathname}`);
         return invokeFn(mapped, body || {});

@@ -7,6 +7,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
+const {
+  getPluginDataDir: getDataDir,
+  detectInstallationDir,
+  resolveResourcesDir,
+} = require('../lib/runtime-config.cjs');
+const {
+  resolveRealNodeExecutable,
+  spawnDetachedNodeScript,
+  readAsarPackageVersion: readAsarVersionWith,
+  _resetNodeExeCache,
+} = require('../lib/win-process.cjs');
 
 const MAIN_START = "'__KUPADESK_DESKTOP_LOADER_START__';";
 const MAIN_END = "'__KUPADESK_DESKTOP_LOADER_END__';";
@@ -16,10 +27,8 @@ const PRELOAD_END = "'__KUPADESK_DESKTOP_BRIDGE_END__';";
 const CN_MARKER = '__ANTIGRAVITY_CHINESE_LOCALIZATION_START__';
 const CTX_MARKER = '__AG_CTX_BRIDGE_START__';
 const REVEAL_MARKER = '__AG_FILE_REVEAL_PLUGIN_START__';
-const NODE_EXE_CACHE_TTL_MS = 300_000;
 
 let asarInspectCache = { key: '', value: null };
-let nodeExeCache = { at: 0, value: '' };
 let asarReadCount = 0;
 
 function _getInspectStats() {
@@ -28,19 +37,8 @@ function _getInspectStats() {
 
 function _resetInspectCache() {
   asarInspectCache = { key: '', value: null };
-  nodeExeCache = { at: 0, value: '' };
+  _resetNodeExeCache();
   asarReadCount = 0;
-}
-
-function getDataDir(overrideDir) {
-  if (overrideDir && String(overrideDir).trim()) {
-    return path.resolve(String(overrideDir).trim());
-  }
-  const envDir = process.env.PROMPT_INJECTOR_DATA_DIR;
-  if (envDir && String(envDir).trim()) {
-    return path.resolve(String(envDir).trim());
-  }
-  return path.join(os.homedir(), '.gemini', 'config', 'plugin-data', 'prompt-injector');
 }
 
 class AsarArchive {
@@ -256,90 +254,8 @@ function patchPreloadContent(raw) {
   return next;
 }
 
-function detectInstallationDir(manualDir) {
-  const hasAsar = (dir) =>
-    fs.existsSync(path.join(dir, 'resources', 'app.asar')) ||
-    fs.existsSync(path.join(dir, 'Contents', 'Resources', 'app.asar')) ||
-    fs.existsSync(path.join(dir, 'app.asar'));
-
-  if (manualDir) {
-    const resolved = path.resolve(manualDir);
-    if (fs.existsSync(resolved)) {
-      if (fs.statSync(resolved).isFile() && resolved.endsWith('app.asar')) {
-        return path.dirname(resolved);
-      }
-      return resolved;
-    }
-    throw new Error(`手动指定的目录不存在: ${manualDir}`);
-  }
-
-  const candidates = [];
-  const addCandidate = (p) => {
-    if (p) candidates.push(path.resolve(p));
-  };
-  addCandidate(process.env.ANTIGRAVITY_INSTALL_DIR);
-  addCandidate(process.env.ANTIGRAVITY_HOME);
-
-  if (process.platform === 'win32') {
-    const localAppData = process.env.LOCALAPPDATA;
-    if (localAppData) {
-      addCandidate(path.join(localAppData, 'Programs', 'antigravity'));
-      addCandidate(path.join(localAppData, 'antigravity'));
-    }
-    addCandidate('C:\\Program Files\\Antigravity');
-    addCandidate('C:\\Program Files (x86)\\Antigravity');
-    const roots = [
-      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-      'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-      'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    ];
-    for (const root of roots) {
-      try {
-        const out = child_process.execSync(`reg query "${root}" /s /f Antigravity /d`, {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        });
-        for (const line of out.split(/\r?\n/)) {
-          const m = line.match(/^\s*(InstallLocation|DisplayIcon)\s+REG_\w+\s+(.+)$/i);
-          if (!m) continue;
-          let val = m[2].trim().replace(/^"|"$/g, '');
-          if (/Antigravity\.exe/i.test(val)) val = path.dirname(val);
-          addCandidate(val);
-        }
-      } catch (_e) {}
-    }
-  } else if (process.platform === 'darwin') {
-    addCandidate('/Applications/Antigravity.app');
-    if (process.env.HOME) addCandidate(path.join(process.env.HOME, 'Applications', 'Antigravity.app'));
-  } else {
-    if (process.env.HOME) addCandidate(path.join(process.env.HOME, '.local', 'share', 'antigravity'));
-    addCandidate('/opt/Antigravity');
-    addCandidate('/usr/lib/antigravity');
-  }
-
-  for (const c of candidates) {
-    if (fs.existsSync(c) && hasAsar(c)) return c;
-  }
-  throw new Error('未能自动检测到 Antigravity 安装目录，请使用 --install-dir 指定路径');
-}
-
-function resolveResourcesDir(installDir) {
-  const tries = [path.join(installDir, 'resources'), path.join(installDir, 'Contents', 'Resources'), installDir];
-  for (const dir of tries) {
-    if (fs.existsSync(path.join(dir, 'app.asar'))) return dir;
-  }
-  throw new Error(`未能在 ${installDir} 下找到 resources/app.asar`);
-}
-
 function readAsarPackageVersion(asarPath) {
-  try {
-    const buf = AsarArchive.readFile(asarPath, 'package.json');
-    if (!buf) return '';
-    const pkg = JSON.parse(buf.toString('utf8'));
-    return typeof pkg.version === 'string' ? pkg.version : '';
-  } catch (_e) {
-    return '';
-  }
+  return readAsarVersionWith(AsarArchive, asarPath);
 }
 
 function canWriteTarget(resourcesDir, asarPath) {
@@ -352,71 +268,6 @@ function canWriteTarget(resourcesDir, asarPath) {
   } catch (_e) {
     return false;
   }
-}
-
-function isValidStandaloneNodeExe(candidatePath) {
-  if (!candidatePath || typeof candidatePath !== 'string') return false;
-  const trimmed = candidatePath.trim().replace(/^"|"$/g, '');
-  if (!trimmed) return false;
-  const lower = trimmed.toLowerCase();
-  if (path.basename(lower) !== 'node.exe') return false;
-  if (lower.includes('antigravity')) return false;
-  try {
-    return fs.existsSync(trimmed) && fs.statSync(trimmed).isFile();
-  } catch (_e) {
-    return false;
-  }
-}
-
-function resolveRealNodeExecutable() {
-  if (!process.versions?.electron && isValidStandaloneNodeExe(process.execPath)) {
-    return process.execPath;
-  }
-  if (process.platform !== 'win32') {
-    return process.versions?.electron ? '' : process.execPath;
-  }
-
-  const now = Date.now();
-  if (nodeExeCache.at > 0) {
-    if (nodeExeCache.value && now - nodeExeCache.at < NODE_EXE_CACHE_TTL_MS && fs.existsSync(nodeExeCache.value)) {
-      return nodeExeCache.value;
-    }
-    if (!nodeExeCache.value && now - nodeExeCache.at < 30_000) {
-      return '';
-    }
-  }
-
-  const cacheAndReturn = (found) => {
-    nodeExeCache = { at: now, value: found || '' };
-    return nodeExeCache.value;
-  };
-
-  try {
-    const res = child_process.spawnSync('where.exe', ['node'], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 3000,
-    });
-    if (res.status === 0 && res.stdout) {
-      for (const line of res.stdout.split(/\r?\n/)) {
-        const candidate = line.trim();
-        if (isValidStandaloneNodeExe(candidate)) return cacheAndReturn(candidate);
-      }
-    }
-  } catch (_e) {}
-
-  const fixedCandidates = [
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'node.exe') : '',
-    'C:\\Program Files\\nodejs\\node.exe',
-    'C:\\Program Files (x86)\\nodejs\\node.exe',
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'node', 'node.exe') : '',
-    process.env.NVM_SYMLINK ? path.join(process.env.NVM_SYMLINK, 'node.exe') : '',
-    process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'scoop', 'shims', 'node.exe') : '',
-  ];
-  for (const candidate of fixedCandidates) {
-    if (isValidStandaloneNodeExe(candidate)) return cacheAndReturn(candidate);
-  }
-  return cacheAndReturn('');
 }
 
 function sleepSync(ms) {
@@ -684,31 +535,6 @@ function inspectDesktopStatus(options = {}) {
     dataDir,
     log,
   };
-}
-
-function spawnDetachedNodeScript(nodeExe, scriptPath, childArgs) {
-  if (process.platform !== 'win32') {
-    throw new Error('一键脱离进程树重启仅支持 Windows');
-  }
-  const quoteCmdArg = (arg) => `"${String(arg).replace(/"/g, '\\"')}"`;
-  const allArgs = [scriptPath, ...childArgs];
-  const commandLine = `${quoteCmdArg(nodeExe)} ${allArgs.map(quoteCmdArg).join(' ')}`;
-  const psScript = [
-    "$ProgressPreference = 'SilentlyContinue'",
-    '$si = New-CimInstance -ClassName Win32_ProcessStartup -Namespace root\\cimv2 -Property @{ ShowWindow = [uint16]0 } -ClientOnly',
-    `$cmd = @'\n${commandLine}\n'@`,
-    '$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; ProcessStartupInformation = $si }',
-    'if ($res.ReturnValue -ne 0) { throw ("Win32_Process.Create failed with code " + $res.ReturnValue) }',
-    'Write-Output $res.ProcessId',
-  ].join('\n');
-  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-
-  return child_process
-    .execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-      encoding: 'utf8',
-      windowsHide: true,
-    })
-    .trim();
 }
 
 function dispatchDesktopAction(action, options = {}) {

@@ -364,24 +364,8 @@ function spawnWin32DetachedScript(scriptPath, childArgs, logFile) {
     if (process.platform !== 'win32') {
         throw new Error('--auto-restart 当前仅针对 Windows 脱离进程树重启设计');
     }
-    const quoteCmdArg = (arg) => `"${String(arg).replace(/"/g, '\\"')}"`;
-    const allArgs = [scriptPath, ...childArgs];
-    const commandLine = `${quoteCmdArg(process.execPath)} ${allArgs.map(quoteCmdArg).join(' ')}`;
-    const psScript = [
-        "$ProgressPreference = 'SilentlyContinue'",
-        '$si = New-CimInstance -ClassName Win32_ProcessStartup -Namespace root\\cimv2 -Property @{ ShowWindow = [uint16]0 } -ClientOnly',
-        `$cmd = @'\n${commandLine}\n'@`,
-        '$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; ProcessStartupInformation = $si }',
-        'if ($res.ReturnValue -ne 0) { throw ("Win32_Process.Create failed with code " + $res.ReturnValue) }',
-        'Write-Output $res.ProcessId'
-    ].join('\n');
-    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-
-    const pidOut = child_process.execFileSync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-        { encoding: 'utf8' }
-    ).trim();
+    const { spawnDetachedNodeScript } = require('../../lib/win-process.cjs');
+    const pidOut = spawnDetachedNodeScript(process.execPath, scriptPath, childArgs);
     console.log(`[已调度] 独立后台安装进程已启动 (PID: ${pidOut})`);
     if (logFile) {
         console.log(`[日志] 安装日志将写入: ${logFile}`);
@@ -460,9 +444,12 @@ function main() {
         }
     }
 
-    const pluginPath = path.join(__dirname, 'file_reveal_plugin.js');
-    const pluginSource = fs.readFileSync(pluginPath, 'utf8');
-    new vm.Script(pluginSource, { filename: 'file_reveal_plugin.js' });
+    let pluginSource = '';
+    if (!uninstall) {
+        const pluginPath = path.join(__dirname, 'file_reveal_plugin.js');
+        pluginSource = fs.readFileSync(pluginPath, 'utf8');
+        new vm.Script(pluginSource, { filename: 'file_reveal_plugin.js' });
+    }
 
     const preloadBuf = AsarArchive.readFile(asarPath, 'dist/preload.js');
     if (!preloadBuf) {

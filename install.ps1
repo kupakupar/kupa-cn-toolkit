@@ -171,7 +171,27 @@ try {
     $agyExe = Find-AntigravityExe
     if ($agyExe) {
       Write-Host "[4/4] $(U '5q2j5Zyo6YWN572u5YWN5pS55Y6f5YyF5ZCv5Yqo5b+r5o235pa55byP77yI5LiN5L+u5pS5IGFwcC5hc2Fy77yJLi4u')" -ForegroundColor Cyan
-      Configure-CdpShortcuts -ExePath $agyExe
+      $launcherScript = Join-Path $TargetDir 'lib\cdp-launcher.cjs'
+      $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
+        Where-Object { $_.Source -and $_.Source -match '\.(exe|cmd)$' -and $_.Source -notmatch 'antigravity' } |
+        Select-Object -First 1
+      $configuredViaNode = $false
+      if ($nodeCmd -and (Test-Path -LiteralPath $launcherScript)) {
+        $prevEap = $ErrorActionPreference
+        try {
+          $ErrorActionPreference = 'Continue'
+          $global:LASTEXITCODE = 1
+          $null = & $nodeCmd.Source $launcherScript configure-shortcuts --install-dir (Split-Path -Parent $agyExe) 2>&1
+          if ($LASTEXITCODE -eq 0) { $configuredViaNode = $true }
+        } catch {
+          $configuredViaNode = $false
+        } finally {
+          $ErrorActionPreference = $prevEap
+        }
+      }
+      if (-not $configuredViaNode) {
+        Configure-CdpShortcuts -ExePath $agyExe
+      }
       Write-Host "$(U '5bey5pu05paw5qGM6Z2i5LiO5byA5aeL6I+c5Y2V5b+r5o235pa55byP77yM5bm25Yib5bu66Ziy5pu05paw6KaG55uW55qE44CMQW50aWdyYXZpdHkgKEt1cGEgQ04p44CN44CC')" -ForegroundColor Green
     } else {
       Write-Host "[4/4] $(U '5pyq5om+5Yiw6buY6K6k5L2N572u55qEIEFudGlncmF2aXR5LmV4Ze+8jOivt+WcqOaJk+W8gOWuouaIt+err+WQjui+k+WFpSAvY24g5LiA6ZSu5ZCv55So44CC')" -ForegroundColor Yellow

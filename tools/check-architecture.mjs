@@ -182,6 +182,23 @@ export function runArchitectureGuard() {
       const hSrc = fs.readFileSync(path.join(REPO_ROOT, hookRel), 'utf8');
       assert.ok(!hSrc.includes('async function readStdinSafe'), `${hookRel} 禁止保留重复 readStdinSafe 实现`);
     }
+
+    // Batch 3 architectural & security boundaries
+    assert.ok(
+      !fs.existsSync(path.join(REPO_ROOT, 'vendor/antigravity-file-reveal-plugin/reinstall_all.js')),
+      '已清理的死文件 reinstall_all.js 不得重新引入'
+    );
+    for (const psRel of [
+      'lib/cdp-launcher.cjs',
+      'lib/cn-core.cjs',
+      'desktop/install-desktop.cjs',
+      'vendor/antigravity-file-reveal-plugin/install.js',
+    ]) {
+      const psSrc = fs.readFileSync(path.join(REPO_ROOT, psRel), 'utf8');
+      assert.ok(!/@['"](?:\\r?\\n|\r?\n)[\s\S]*?\$\{/.test(psSrc), `${psRel} 禁止使用可被注入的 PowerShell Here-String 插值`);
+      assert.ok(psSrc.includes('win-process.cjs'), `${psRel} 必须统一复用 lib/win-process.cjs`);
+    }
+    assert.ok(mainSrc.includes('timingSafeEqual'), 'sidecars/prompt_panel/main.mjs 必须对 x-hook-secret 使用常量时间比较');
   });
   
   // 5. Panel HTML ID <-> app.js $() contract & API routes contract
