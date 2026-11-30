@@ -987,8 +987,8 @@ function rendererBootstrap() {
         const CARD_PORTAL_ID = 'ag-ctx-card-portal';
         const POPOVER_OPEN_EVENT = 'kupa-composer-popover-open';
         const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        // 统一采用 Antigravity 原生 360° 完整细圆环（12 点方向起弧）
-        const RING_R = 6;
+        // 统一采用 Antigravity 原生 360° 完整细圆环（12 点方向起弧，外径与底栏时钟/日历 11.0px 逐像素对齐）
+        const RING_R = 5.6;
         const RING_C = 2 * Math.PI * RING_R;
         const BIG_R = 23.5;
         const BIG_C = 2 * Math.PI * BIG_R;
@@ -1875,7 +1875,7 @@ function rendererBootstrap() {
                 .trigger {
                     display: inline-flex;
                     align-items: center;
-                    gap: 4.5px;
+                    gap: 4px;
                     height: 28px;
                     padding: 0 7px 0 6px;
                     border: 0;
@@ -1917,7 +1917,7 @@ function rendererBootstrap() {
                 .mini-track {
                     fill: none;
                     stroke: rgba(255, 255, 255, 0.18);
-                    stroke-width: 1.5;
+                    stroke-width: 1.4;
                 }
                 :host([data-theme="light"]) .mini-track {
                     stroke: rgba(15, 23, 42, 0.14);
@@ -1926,7 +1926,7 @@ function rendererBootstrap() {
                     fill: none;
                     stroke: currentColor;
                     opacity: 0.88;
-                    stroke-width: 1.5;
+                    stroke-width: 1.4;
                     stroke-linecap: round;
                     transition: stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1), stroke 180ms ease, opacity 140ms ease;
                 }
