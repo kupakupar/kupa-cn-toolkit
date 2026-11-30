@@ -928,7 +928,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
                 return true;
             }
             const role = curr.getAttribute ? curr.getAttribute('role') : null;
-            if (role === 'button' || role === 'tab' || role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox' || role === 'menu' || role === 'switch' || role === 'option') {
+            if (role === 'button' || role === 'tab' || role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox' || role === 'menu' || role === 'tooltip' || role === 'switch' || role === 'option') {
                 return true;
             }
             if (depth === 0 && curr.childNodes && curr.childNodes.length > 3) {
@@ -3514,6 +3514,115 @@ function getDynamicProductUiTranslation(value, node = null) {
 
             match = normalized.match(/^Open\\s+Subagent:\\s*(.+)$/i);
             if (match && match[1].length <= 120) return "打开子智能体：" + match[1];
+
+            match = normalized.match(/^This\\s+(project|workspace)\\s+overrides\\s+your\\s+global\\s+permission\\s+settings\\.?$/i);
+            if (match) return "此" + (/^workspace$/i.test(match[1]) ? "工作区" : "项目") + "已覆盖您的全局权限设置。";
+
+            match = normalized.match(/^(\\d+)\\s+needing\\s+your\\s+input$/i);
+            if (match) return match[1] + " 项等待您的输入";
+
+            match = normalized.match(/^(\\d+)\\s+comments?$/i);
+            if (match) return match[1] + " 条评论";
+
+            match = normalized.match(/^Show\\s+(\\d+)\\s+earlier\\s+steps?$/i);
+            if (match) return "显示前 " + match[1] + " 步";
+
+            match = normalized.match(/^(Workspace|Project)\\s+(archived|deleted)$/i);
+            if (match) {
+                const scopeZh = /^workspace$/i.test(match[1]) ? "工作区" : "项目";
+                const actZh = /^archived$/i.test(match[2]) ? "已归档" : "已删除";
+                return scopeZh + actZh;
+            }
+
+            match = normalized.match(/^Failed\\s+to\\s+(archive|delete)\\s+(workspace|project)$/i);
+            if (match) {
+                const actZh = /^archive$/i.test(match[1]) ? "归档" : "删除";
+                const scopeZh = /^workspace$/i.test(match[2]) ? "工作区" : "项目";
+                return actZh + scopeZh + "失败";
+            }
+
+            match = normalized.match(/^Connected\\s+to\\s+(.+)$/i);
+            if (match && match[1].length <= 100) return "已连接到 " + match[1];
+
+            match = normalized.match(/^Couldn't\\s+connect\\s+to\\s+(.+)$/i);
+            if (match && match[1].length <= 100) return "无法连接到 " + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+save\\s+(project\\s+settings|settings|project):\\s*(.+)$/i);
+            if (match) {
+                const kind = match[1].toLowerCase();
+                const label = kind === "project settings" ? "项目设置" : kind === "project" ? "项目" : "设置";
+                return "保存" + label + "失败：" + match[2];
+            }
+
+            match = normalized.match(/^Failed\\s+to\\s+create\\s+project:\\s*(.+)$/i);
+            if (match) return "创建项目失败：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+unarchive\\s+project:\\s*(.+)$/i);
+            if (match) return "取消归档项目失败：" + match[1];
+
+            match = normalized.match(/^Permission:\\s*(.+)$/i);
+            if (match && match[1].length <= 60) {
+                const pMap = { 'default': "默认", 'request review': "请求审查", 'auto': "自动", 'turbo': "极速", 'full machine': "全机访问", 'custom': "自定义", 'inherit global': "继承全局" };
+                const rawP = norm(match[1]);
+                return "权限：" + (pMap[rawP.toLowerCase()] || map.get(rawP) || lowerMap.get(rawP.toLowerCase()) || rawP);
+            }
+
+            match = normalized.match(/^System\\s+default\\s*\\(([^()]{1,80})\\)$/i);
+            if (match) return "系统默认 (" + match[1] + ")";
+
+            match = normalized.match(/^Remove\\s+(.{1,80})\\s+from\\s+Recent$/i);
+            if (match) return "从最近列表中移除 " + match[1];
+
+            match = normalized.match(/^Search\\s+Google\\s+for\\s+["“](.+?)["”]$/i);
+            if (match) return "在 Google 中搜索“" + match[1] + "”";
+
+            match = normalized.match(/^Unfold\\s+lines\\s+(\\d+)\\s*-\\s*(\\d+)$/i);
+            if (match) return "展开第 " + match[1] + "-" + match[2] + " 行";
+
+            match = normalized.match(/^Checked\\s+out\\s+in\\s+(.+)$/i);
+            if (match && match[1].length <= 120) return "已检出至 " + match[1];
+
+            match = normalized.match(/^Detached\\s+at\\s+([0-9a-f]{6,40})$/i);
+            if (match) return "分离头指针于 " + match[1];
+
+            match = normalized.match(/^Message\\s+from\\s+(.+)$/i);
+            if (match && match[1].length <= 80) return "来自 " + match[1] + " 的消息";
+
+            match = normalized.match(/^(Messaging|Messaged)\\s+(.+)$/i);
+            if (match && match[2].length <= 80) return (/^messaging$/i.test(match[1]) ? "正在向 " : "已向 ") + match[2] + " 发送消息";
+
+            match = normalized.match(/^The\\s+(.+?)\\s+MCP\\s+server\\s+requires\\s+configuration\\s+parameters\\s+before\\s+it\\s+can\\s+be\\s+started\\.?$/i);
+            if (match) return match[1] + " MCP 服务器在启动前需要填写配置参数。";
+
+            match = normalized.match(/^This\\s+window's\\s+agents,\\s*files,\\s*and\\s+terminals\\s+are\\s+on\\s+(.+?)\\.?$/i);
+            if (match) return "此窗口的智能体、文件与终端均运行于 " + match[1] + "。";
+
+            match = normalized.match(/^A\\s+file\\s+already\\s+exists\\s+at\\s+(.+?)\\.?$/i);
+            if (match) return "路径 " + match[1] + " 处已存在同名文件。";
+
+            match = normalized.match(/^Cannot\\s+add\\s+folder:\\s*["“](.+?)["”]\\s+is\\s+not\\s+a\\s+valid\\s+folder\\s+location\\.?$/i);
+            if (match) return "无法添加文件夹：“" + match[1] + "”不是有效的文件夹路径。";
+
+            match = normalized.match(/^Install\\s+folder\\s+["“](.+?)["”]\\s+is\\s+already\\s+in\\s+use$/i);
+            if (match) return "安装目录“" + match[1] + "”已被占用";
+
+            match = normalized.match(/^Review\\s+(.+?)\\s+before\\s+installing$/i);
+            if (match && match[1].length <= 80) return "安装前请先审阅 " + match[1];
+
+            match = normalized.match(/^Help\\s+us\\s+improve\\s+(.+?)\\.?$/i);
+            if (match && match[1].length <= 60) return "帮助我们改进 " + match[1] + "。";
+
+            match = normalized.match(/^App\\s+view\\s+for\\s+(.+)$/i);
+            if (match && match[1].length <= 80) return match[1] + " 应用视图";
+
+            match = normalized.match(/^Deleted\\s+["“](.+?)["”][.。]?$/i);
+            if (match) return "已删除“" + match[1] + "”。";
+
+            match = normalized.match(/^Enabled\\s+["“](.+?)["”][.。]?$/i);
+            if (match) return "已启用“" + match[1] + "”。";
+
+            match = normalized.match(/^Started\\s+["“](.+?)["”][.。]?$/i);
+            if (match) return "已启动“" + match[1] + "”。";
 
             if (node && node.nodeType === Node.ELEMENT_NODE) {
                 match = normalized.match(/^Project:\\s*(.+)$/i);

@@ -2613,13 +2613,44 @@
       } catch (_e) {}
     }
 
+    function getThoughtTriggerLabel(btn) {
+      if (!btn) return '';
+      const aria = String(btn.getAttribute?.('aria-label') || '').trim();
+      if (aria) return aria;
+      const collect = (node) => {
+        if (!node) return '';
+        if (node.nodeType === 3) return String(node.nodeValue || '');
+        if (node.nodeType !== 1) return '';
+        if (node.hasAttribute?.('data-slot-out') || node.getAttribute?.('aria-hidden') === 'true') return '';
+        if (isNonContentOwnEl(node)) return '';
+        let out = '';
+        for (const ch of Array.from(node.childNodes || [])) out += collect(ch);
+        return out;
+      };
+      return collect(btn).replace(/\s+/g, ' ').trim() || String(btn.textContent || '').trim();
+    }
+
+    function isUntranslatedThoughtEcho(src, dst) {
+      const a = String(src || '').replace(/\s+/g, ' ').trim();
+      const b = String(dst || '').replace(/\s+/g, ' ').trim();
+      if (!a || !b) return true;
+      if (!blockNeedsTranslation(a)) return false;
+      const zhInDst = (b.match(/[\u4e00-\u9fff]/g) || []).length;
+      if (zhInDst > 0) return false;
+      if (a.toLowerCase() === b.toLowerCase()) {
+        const enWords = a.replace(/__KDC\d+__/g, ' ').match(/[A-Za-z]{2,}/g) || [];
+        return enWords.length >= 4;
+      }
+      return false;
+    }
+
     function isThoughtTriggerButton(btn) {
       if (!btn || isOwnNode(btn)) return false;
       const testId = btn.getAttribute ? btn.getAttribute('data-testid') : '';
       if (testId === 'thinking-collapsible-trigger') return true;
       const ariaLabel = String(btn.getAttribute?.('aria-label') || '').trim();
       if (ariaLabel && THOUGHT_LABEL_RE.test(ariaLabel)) return true;
-      const text = String(btn.textContent || '').trim();
+      const text = getThoughtTriggerLabel(btn);
       return Boolean(text && THOUGHT_LABEL_RE.test(text));
     }
 
@@ -2733,7 +2764,7 @@
         if (!origNodes.length) continue;
         const innerBox = origNodes.length === 1 ? origNodes[0] : origNodes;
         seen.add(scrollDiv);
-        const btnText = String(btn.getAttribute?.('aria-label') || btn.textContent || '').trim();
+        const btnText = getThoughtTriggerLabel(btn);
         panels.push({
           container,
           btn,
@@ -2917,6 +2948,10 @@
         reqSeq: 0,
         followUpTries: 0,
         streamTimer: null,
+        tailTimer: null,
+        lastTailText: '',
+        lastTailChangedAt: 0,
+        partialDeferred: false,
         lastBlocks: [],
         lastBtn: null,
         container: null,
@@ -3454,10 +3489,17 @@
           clearTimeout(st.streamTimer);
           st.streamTimer = null;
         }
+        if (st.tailTimer) {
+          clearTimeout(st.tailTimer);
+          st.tailTimer = null;
+        }
         removeThoughtCtrl(st);
         st.reqSeq++;
         st.updating = false;
         st.dirtyWhileUpdating = false;
+        st.partialDeferred = false;
+        st.lastTailText = '';
+        st.lastTailChangedAt = 0;
         st.awaitingManual = false;
         st.signature = '';
         st.lockedMinHeight = 0;
@@ -3530,6 +3572,20 @@
         }, delayMs);
       };
 
+      const getTailSettleMs = (txt) => (/[.!?。！？:：)\]"'”’]\s*$/.test(String(txt || '')) ? 650 : 1150);
+
+      const scheduleTailSettle = (delayMs) => {
+        if (st.tailTimer) return;
+        st.tailTimer = setTimeout(() => {
+          st.tailTimer = null;
+          if (!scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
+          const freshOrig = getThoughtOrigNodes(scrollDiv);
+          if (!freshOrig.length) return;
+          const freshInner = freshOrig.length === 1 ? freshOrig[0] : freshOrig;
+          void processThoughtPanel(container, scrollDiv, freshInner, btn, { fromDebounce: true, manualTrigger });
+        }, delayMs);
+      };
+
       const blocks = extractThoughtBlocks(innerBox);
       if (!blocks.length || !shouldTranslateBlocks(blocks)) {
         return;
@@ -3539,12 +3595,22 @@
       const scope = getThoughtCacheScope(engine);
       const textItems = blocks.filter((b) => b.type !== 'pre').map((b) => b.text);
       const translatableItems = textItems.filter((t) => blockNeedsTranslation(t));
-      const btnText = String(btn?.getAttribute?.('aria-label') || btn?.textContent || '').trim();
+      const tailText = textItems.length >= 2 ? textItems[textItems.length - 1] : '';
+      if (tailText !== st.lastTailText) {
+        st.lastTailText = tailText;
+        st.lastTailChangedAt = Date.now();
+        if (st.tailTimer) {
+          clearTimeout(st.tailTimer);
+          st.tailTimer = null;
+        }
+      }
+      const btnText = getThoughtTriggerLabel(btn);
       const isStreaming = THOUGHT_STREAMING_RE.test(btnText);
       const signature = `${scope}\u0000${isStreaming ? 'S' : 'F'}\u0000${textItems.join('\n\u0000\n')}`;
       if (
         !force &&
         !manualTrigger &&
+        !st.partialDeferred &&
         signature === st.signature &&
         (st.status === 'ready' || st.updating)
       ) {
@@ -3578,8 +3644,13 @@
           clearTimeout(st.streamTimer);
           st.streamTimer = null;
         }
+        if (st.tailTimer) {
+          clearTimeout(st.tailTimer);
+          st.tailTimer = null;
+        }
         st.followUpTries = 0;
         st.dirtyWhileUpdating = false;
+        st.partialDeferred = false;
         st.signature = signature;
         st.updating = false;
         st.awaitingManual = false;
@@ -3589,7 +3660,7 @@
         return;
       }
 
-      // 只要处于展开状态（无论是自动展开还是手动点开）均立刻翻译；仅流式末尾仍在吐字的最后一段延后防反复抖动请求
+      // 只要处于展开状态均自动翻译；流式阶段优先翻已定型段，若仅剩末段且已静默停笔达到收敛阈值则立即补译末段
       let targetItems = Array.from(missingSet);
       if (isStreaming && !force) {
         if (textItems.length >= 2) {
@@ -3603,14 +3674,25 @@
             }
           }
           if (settledMissing.length === 0) {
-            // 定型段已译完，仅剩最后正在生长的那一段，等待继续换行或思考结束
-            return;
+            if (!tailText || !missingSet.has(tailText)) {
+              st.partialDeferred = false;
+              return;
+            }
+            const settleMs = getTailSettleMs(tailText);
+            const idleMs = Date.now() - (st.lastTailChangedAt || 0);
+            if (idleMs < settleMs) {
+              st.partialDeferred = true;
+              scheduleTailSettle(Math.max(120, settleMs - idleMs));
+              return;
+            }
+            targetItems = [tailText];
+          } else {
+            if (!fromDebounce) {
+              scheduleStreamRetry(150);
+              return;
+            }
+            targetItems = settledMissing;
           }
-          if (!fromDebounce) {
-            scheduleStreamRetry(150);
-            return;
-          }
-          targetItems = settledMissing;
         } else if (!fromDebounce) {
           scheduleStreamRetry(700);
           return;
@@ -3621,6 +3703,10 @@
         clearTimeout(st.streamTimer);
         st.streamTimer = null;
       }
+      if (st.tailTimer) {
+        clearTimeout(st.tailTimer);
+        st.tailTimer = null;
+      }
       if (st.abortController) {
         try {
           st.abortController.abort();
@@ -3629,6 +3715,7 @@
       const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
       st.abortController = abortCtrl;
       st.signature = signature;
+      st.partialDeferred = targetItems.length < missingSet.size;
       st.awaitingManual = false;
       st.dirtyWhileUpdating = false;
       st.updating = true;
@@ -3643,7 +3730,7 @@
           onPartial: (pairs, meta) => {
             if (mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
             for (const p of pairs) {
-              if (p && typeof p.dst === 'string' && p.dst.trim()) {
+              if (p && typeof p.dst === 'string' && p.dst.trim() && !isUntranslatedThoughtEcho(p.src, p.dst)) {
                 setCachedThoughtBlock(p.src, p.dst, engine, scope);
               }
             }
@@ -3656,7 +3743,11 @@
         const usedScope = usedEngine === engine ? scope : getThoughtCacheScope(usedEngine);
         const translatedList = Array.isArray(res?.translations) ? res.translations : [];
         for (let i = 0; i < targetItems.length; i++) {
-          if (typeof translatedList[i] === 'string' && translatedList[i].trim()) {
+          if (
+            typeof translatedList[i] === 'string' &&
+            translatedList[i].trim() &&
+            !isUntranslatedThoughtEcho(targetItems[i], translatedList[i])
+          ) {
             setCachedThoughtBlock(targetItems[i], translatedList[i], usedEngine, usedScope);
           }
         }
@@ -3664,7 +3755,6 @@
         st.status = 'ready';
         st.errorMsg = '';
         if (res?.modelLabel) st.modelLabel = String(res.modelLabel);
-        const hadDirty = Boolean(st.dirtyWhileUpdating);
         st.dirtyWhileUpdating = false;
 
         const freshOrigAfter = getThoughtOrigNodes(scrollDiv);
@@ -3680,9 +3770,14 @@
             blockNeedsTranslation(b.text) &&
             getCachedThoughtBlock(b.text, usedEngine, usedScope) === null
         );
-        const latestBtnText = String(btn?.getAttribute?.('aria-label') || btn?.textContent || '').trim();
+        const latestBtnText = getThoughtTriggerLabel(btn);
         const latestStreaming = THOUGHT_STREAMING_RE.test(latestBtnText);
         const latestTextItems = latestBlocks.filter((b) => b.type !== 'pre').map((b) => b.text);
+        const latestTailText = latestTextItems.length >= 2 ? latestTextItems[latestTextItems.length - 1] : '';
+        if (latestTailText !== st.lastTailText) {
+          st.lastTailText = latestTailText;
+          st.lastTailChangedAt = Date.now();
+        }
         const latestSettledItems =
           latestStreaming && latestTextItems.length >= 2
             ? latestTextItems.slice(0, -1).filter((t) => blockNeedsTranslation(t))
@@ -3692,6 +3787,7 @@
         );
 
         if (!latestStreaming && latestHasMissing && (st.followUpTries || 0) < 3) {
+          st.partialDeferred = false;
           st.followUpTries = (st.followUpTries || 0) + 1;
           st.signature = '';
           setTimeout(() => {
@@ -3702,13 +3798,24 @@
               void processThoughtPanel(container, scrollDiv, freshInner, btn, { manualTrigger: true });
             }
           }, 60);
-        } else if (latestStreaming && (latestHasSettledMissing || (latestHasMissing && hadDirty))) {
+        } else if (latestStreaming && latestHasSettledMissing) {
+          st.partialDeferred = true;
           st.followUpTries = 0;
           if (!st.streamTimer) {
-            const nextDelay = latestHasSettledMissing ? 150 : 700;
-            scheduleStreamRetry(nextDelay);
+            scheduleStreamRetry(150);
+          }
+        } else if (latestStreaming && latestHasMissing) {
+          st.partialDeferred = true;
+          st.followUpTries = 0;
+          if (latestTextItems.length >= 2) {
+            const settleMs = getTailSettleMs(latestTailText);
+            const remaining = Math.max(120, settleMs - (Date.now() - (st.lastTailChangedAt || 0)));
+            scheduleTailSettle(remaining);
+          } else if (!st.streamTimer) {
+            scheduleStreamRetry(700);
           }
         } else {
+          st.partialDeferred = false;
           st.followUpTries = 0;
         }
       } catch (err) {
@@ -3738,6 +3845,10 @@
               clearTimeout(st.streamTimer);
               st.streamTimer = null;
             }
+            if (st.tailTimer) {
+              clearTimeout(st.tailTimer);
+              st.tailTimer = null;
+            }
             if (st.abortController) {
               try {
                 st.abortController.abort();
@@ -3748,6 +3859,9 @@
             st.reqSeq++;
             st.updating = false;
             st.dirtyWhileUpdating = false;
+            st.partialDeferred = false;
+            st.lastTailText = '';
+            st.lastTailChangedAt = 0;
             // 复位呈现签名但保留译文缓存，再次展开同一复用 DOM 节点时 0ms 重建工具栏与译文
             st.signature = '';
           }
