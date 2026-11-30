@@ -1068,6 +1068,10 @@ function rendererBootstrap() {
             const thinkingTokens = speed && typeof speed.thinkingTokens === 'number' ? speed.thinkingTokens : 0;
 
             const primaryTps = hasLatestTps ? speed.latestTps : (hasSessionTps ? speed.sessionTps : null);
+            const compactNum = primaryTps !== null
+                ? (primaryTps >= 10 ? String(Math.round(primaryTps)) : primaryTps.toFixed(1).replace(/\.0$/, ''))
+                : (running ? '…' : '--');
+            const showUnit = primaryTps !== null;
             const mainText = primaryTps !== null
                 ? formatTps(primaryTps)
                 : (running ? '思考中' : '-- t/s');
@@ -1103,6 +1107,9 @@ function rendererBootstrap() {
 
             return {
                 mainText,
+                compactNum,
+                showUnit,
+                hasTps: primaryTps !== null,
                 subText,
                 hasMetrics: primaryTps !== null || hasTtft || thinkingTokens > 0,
                 pillTitle: pillTitleParts.join(' · '),
@@ -1983,90 +1990,93 @@ function rendererBootstrap() {
             speedHost.setAttribute('data-ag-ctx-role', 'speed');
             speedHost.setAttribute('data-ag-localization-skip', 'true');
             speedHost.setAttribute('data-theme', detectDarkTheme(comp.box) ? 'dark' : 'light');
+            speedHost.setAttribute('data-empty', 'true');
+            speedHost.style.cssText = 'display:inline-flex;align-items:center;flex:0 0 auto;min-width:0;position:relative;margin:0;';
 
             const speedRoot = speedHost.attachShadow({ mode: 'open' });
             const speedStyle = document.createElement('style');
             speedStyle.textContent = `
-                :host {
-                    display: inline-flex;
-                    align-items: center;
-                    flex: 0 0 auto;
-                    margin: 0 2px 0 4px;
-                    font-family: var(--font-family, "Google Sans Flex", "Google Sans", system-ui, -apple-system, "Segoe UI", sans-serif);
-                    --sp-ink: var(--foreground, #ffffff);
-                    --sp-muted: var(--muted-foreground, #87888f);
-                    --sp-hover: var(--secondary, rgba(255, 255, 255, 0.075));
-                    --sp-dot-idle: rgba(135, 136, 143, 0.45);
-                    --sp-dot-ok: var(--success, #7aae66);
-                    --sp-dot-run: var(--chart-1, #60a5fa);
-                    --sp-run-ink: var(--chart-1, #60a5fa);
-                }
-                :host([data-theme="light"]) {
-                    --sp-ink: var(--foreground, #111318);
-                    --sp-muted: var(--muted-foreground, #767b87);
-                    --sp-hover: rgba(15, 23, 42, 0.055);
-                    --sp-dot-idle: rgba(118, 123, 135, 0.35);
-                    --sp-dot-ok: #2ea043;
-                    --sp-dot-run: #2f71e3;
-                    --sp-run-ink: #2f71e3;
-                }
+                ${THEME_VARS_CSS}
                 :host([data-compact="hidden"]),
-                :host([data-empty="true"]) { display: none; }
-                :host([data-compact="brief"]) .speed-sep,
-                :host([data-compact="brief"]) .speed-sub { display: none; }
+                :host([data-empty="true"]) { display: none !important; }
+                :host([data-compact="brief"]) .speed-unit { display: none; }
                 .ctx-speed-wrap { display: inline-flex; align-items: center; }
                 .speed-pill {
                     appearance: none;
-                    border: none;
+                    border: 0;
                     margin: 0;
                     background: transparent;
-                    color: var(--sp-muted);
+                    color: var(--ctx-fg-2);
                     display: inline-flex;
                     align-items: center;
-                    gap: 5px;
-                    height: 26px;
-                    padding: 0 7px;
+                    gap: 3px;
+                    height: 28px;
+                    padding: 0 2px 0 5px;
                     border-radius: 9999px;
                     cursor: pointer;
-                    font: inherit;
-                    font-size: 11.5px;
-                    font-weight: 450;
-                    line-height: 1;
+                    font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+                    font-size: 12px;
+                    font-weight: 350;
+                    font-variation-settings: "ROND" 0, "slnt" 0, "wdth" 92;
+                    line-height: 16px;
+                    letter-spacing: normal;
                     font-variant-numeric: tabular-nums;
                     white-space: nowrap;
+                    user-select: none;
                     transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
                 }
                 .speed-pill:hover,
                 .speed-pill[aria-expanded="true"] {
-                    background: var(--sp-hover);
-                    color: var(--sp-ink);
+                    background: var(--ctx-pill-hover);
+                    color: var(--ctx-fg);
                 }
-                .speed-pill:active { transform: scale(0.96); }
+                .speed-pill:active { background: var(--ctx-pill-active); transform: scale(0.96); }
                 .speed-pill:focus-visible {
-                    outline: 1.5px solid var(--sp-dot-run);
+                    outline: 1.5px solid var(--primary, #2f71e3);
                     outline-offset: 1px;
                 }
-                :host([data-running="true"]) .speed-pill { color: var(--sp-run-ink); }
-                .speed-dot {
-                    width: 5px;
-                    height: 5px;
-                    border-radius: 50%;
+                .speed-icon {
+                    width: 14px;
+                    height: 14px;
                     flex: none;
-                    background: var(--sp-dot-idle);
-                    transition: background-color 180ms cubic-bezier(0.2, 0, 0, 1);
+                    display: block;
+                    color: currentColor;
+                    opacity: 0.84;
+                    transition: opacity 140ms ease;
                 }
-                :host([data-has-speed="true"]) .speed-dot { background: var(--sp-dot-ok); }
-                :host([data-running="true"]) .speed-dot {
-                    background: var(--sp-dot-run);
+                .speed-pill:hover .speed-icon,
+                .speed-pill[aria-expanded="true"] .speed-icon {
+                    opacity: 1;
+                }
+                :host([data-running="true"]) .speed-icon {
                     animation: agCtxPulse 1.8s ease-in-out infinite;
                 }
-                .speed-sep { opacity: 0.55; }
+                .speed-val {
+                    display: inline-flex;
+                    align-items: baseline;
+                    gap: 2px;
+                    color: inherit;
+                }
+                .speed-num {
+                    color: inherit;
+                    font-size: 12px;
+                    font-weight: 350;
+                    font-variation-settings: "ROND" 0, "slnt" 0, "wdth" 92;
+                }
+                .speed-unit {
+                    color: inherit;
+                    font-size: 11px;
+                    font-weight: 350;
+                    font-variation-settings: "ROND" 0, "slnt" 0, "wdth" 92;
+                    opacity: 0.66;
+                }
+                .speed-unit[hidden] { display: none; }
                 @keyframes agCtxPulse {
-                    0%, 100% { opacity: 1; transform: scale(1); }
-                    50% { opacity: 0.42; transform: scale(0.84); }
+                    0%, 100% { opacity: 0.88; }
+                    50% { opacity: 0.50; }
                 }
                 @media (prefers-reduced-motion: reduce) {
-                    .speed-pill, .speed-dot { transition-duration: 0.01ms !important; animation: none !important; }
+                    .speed-pill, .speed-icon { transition: none !important; animation: none !important; }
                 }
             `;
 
@@ -2079,10 +2089,26 @@ function rendererBootstrap() {
                     'aria-label': '模型生成速率与首字耗时',
                     'aria-expanded': 'false',
                 },
-                h('span', { class: 'speed-dot', 'aria-hidden': 'true' }),
-                h('span', { class: 'speed-main', id: 'speed-main' }, '-- t/s'),
-                h('span', { class: 'speed-sep', id: 'speed-sep', hidden: '' }, '·'),
-                h('span', { class: 'speed-sub', id: 'speed-sub', hidden: '' }, '')
+                svgEl(
+                    'svg',
+                    {
+                        class: 'speed-icon',
+                        viewBox: '0 0 16 16',
+                        fill: 'none',
+                        stroke: 'currentColor',
+                        'stroke-width': '1.4',
+                        'stroke-linecap': 'round',
+                        'stroke-linejoin': 'round',
+                        'aria-hidden': 'true',
+                    },
+                    svgEl('path', { d: 'M9.2 2.1 3.7 9.1h4.2l-.9 4.8 5.5-7H8.3l.9-4.8Z' })
+                ),
+                h(
+                    'span',
+                    { class: 'speed-val' },
+                    h('span', { class: 'speed-num', id: 'speed-num' }, '--'),
+                    h('span', { class: 'speed-unit', id: 'speed-unit', hidden: '' }, 't/s')
+                )
             );
             const speedWrap = h('div', { class: 'ctx-speed-wrap', 'data-ag-localization-skip': 'true' }, speedTrigger);
             speedRoot.appendChild(speedStyle);
@@ -2119,33 +2145,16 @@ function rendererBootstrap() {
             inst.comp = comp;
             const { host, speedHost } = inst;
 
-            let speedMoved = false;
-            if (comp.speedParent && comp.speedParent.isConnected && comp.speedAfter && comp.speedAfter.parentElement === comp.speedParent) {
-                if (speedHost.parentElement !== comp.speedParent || speedHost.previousElementSibling !== comp.speedAfter) {
-                    comp.speedParent.insertBefore(speedHost, comp.speedAfter.nextSibling);
-                    speedMoved = true;
-                }
-            } else if (speedHost.isConnected) {
-                speedHost.remove();
-                speedMoved = true;
-            }
-
             let ringMoved = false;
             const parent = comp.mountParent;
             const targetBefore = comp.beforeNode && comp.beforeNode.parentElement === parent ? comp.beforeNode : null;
-            const rawAfter = comp.afterNode && comp.afterNode.parentElement === parent ? comp.afterNode : null;
-            const targetAfter = rawAfter && speedHost && speedHost.parentElement === parent && rawAfter === comp.speedAfter
-                ? speedHost
-                : rawAfter;
+            const targetAfter = comp.afterNode && comp.afterNode.parentElement === parent ? comp.afterNode : null;
             if (targetAfter) {
-                const prevSib = host.previousElementSibling;
-                const behindQuotaBadge = Boolean(
-                    prevSib &&
-                    prevSib.hasAttribute &&
-                    prevSib.hasAttribute('data-kupa-quota-badge') &&
-                    prevSib.previousElementSibling === targetAfter
-                );
-                if (host.parentElement !== parent || (prevSib !== targetAfter && !behindQuotaBadge)) {
+                let cur = host.previousElementSibling;
+                while (cur && cur !== targetAfter && (cur === speedHost || (cur.hasAttribute && cur.hasAttribute('data-kupa-quota-badge')))) {
+                    cur = cur.previousElementSibling;
+                }
+                if (host.parentElement !== parent || cur !== targetAfter) {
                     parent.insertBefore(host, targetAfter.nextSibling);
                     ringMoved = true;
                 }
@@ -2158,6 +2167,27 @@ function rendererBootstrap() {
                 parent.appendChild(host);
                 ringMoved = true;
             }
+
+            // 速度微标统一紧贴三指标最左侧（[speed] [quota] [ring] [permissions]），与配额徽标零 DOM 争抢
+            let speedMoved = false;
+            if (parent && parent.isConnected && host.parentElement === parent) {
+                let quotaSib = null;
+                for (const ch of parent.children) {
+                    if (ch && ch.hasAttribute && ch.hasAttribute('data-kupa-quota-badge')) {
+                        quotaSib = ch;
+                        break;
+                    }
+                }
+                const speedBefore = quotaSib || host;
+                if (speedHost.parentElement !== parent || speedHost.nextElementSibling !== speedBefore) {
+                    parent.insertBefore(speedHost, speedBefore);
+                    speedMoved = true;
+                }
+            } else if (speedHost.isConnected) {
+                speedHost.remove();
+                speedMoved = true;
+            }
+
             if (speedMoved || ringMoved || !inst.resizeObserver) {
                 observeToolbar(inst, comp);
             }
@@ -2291,7 +2321,7 @@ function rendererBootstrap() {
             const tr = anchor.el.getBoundingClientRect();
             const cw = card.offsetWidth || 300;
             const ch = card.offsetHeight || 205;
-            const idealLeft = anchor.mode === 'ring' ? (tr.right - cw) : tr.left;
+            const idealLeft = anchor.mode === 'ring' ? (tr.right - cw) : (tr.left + tr.width / 2 - cw / 2);
             const left = Math.min(Math.max(8, idealLeft), Math.max(8, window.innerWidth - cw - 8));
             card.style.left = `${Math.round(left)}px`;
 
@@ -2352,10 +2382,11 @@ function rendererBootstrap() {
             if (speedHost && speedHost.isConnected) {
                 speedHost.setAttribute('data-theme', dark ? 'dark' : 'light');
                 speedHost.removeAttribute('data-compact');
-                if ((tbWidth > 0 && tbWidth < 380) || isWrappedBelowModel(speedHost) || leftOverflow()) {
+                const speedLeftOverflow = Boolean(inLeft && (isWrappedBelowModel(speedHost) || leftOverflow()));
+                if ((tbWidth > 0 && tbWidth < 460) || speedLeftOverflow) {
                     nextSpeedCompact = 'brief';
                     speedHost.setAttribute('data-compact', 'brief');
-                    if ((tbWidth > 0 && tbWidth < 250) || isWrappedBelowModel(speedHost) || leftOverflow()) {
+                    if ((tbWidth > 0 && tbWidth < 330) || (inLeft && (isWrappedBelowModel(speedHost) || leftOverflow()))) {
                         nextSpeedCompact = 'hidden';
                         speedHost.setAttribute('data-compact', 'hidden');
                     }
@@ -2684,19 +2715,16 @@ function rendererBootstrap() {
             );
 
             const speedView = formatSpeedView(payload && payload.speed, isRunning);
-            const isBlankNew = Boolean(!isRunning && !speedView.hasMetrics && (!payload || payload.status === 'new'));
+            const hideSpeed = Boolean(!isRunning && !speedView.hasTps);
             speedHost.setAttribute('data-theme', dark ? 'dark' : 'light');
             speedHost.setAttribute('data-running', String(isRunning));
-            speedHost.setAttribute('data-has-speed', String(speedView.hasMetrics));
-            speedHost.setAttribute('data-empty', String(isBlankNew));
-            const speedMainEl = speedRoot.getElementById('speed-main');
-            const speedSepEl = speedRoot.getElementById('speed-sep');
-            const speedSubEl = speedRoot.getElementById('speed-sub');
+            speedHost.setAttribute('data-has-speed', String(speedView.hasTps));
+            speedHost.setAttribute('data-empty', String(hideSpeed));
+            const speedNumEl = speedRoot.getElementById('speed-num');
+            const speedUnitEl = speedRoot.getElementById('speed-unit');
             const speedBtnEl = speedRoot.getElementById('speed-trigger');
-            speedMainEl.textContent = speedView.mainText;
-            speedSubEl.textContent = speedView.subText;
-            speedSepEl.hidden = !speedView.subText;
-            speedSubEl.hidden = !speedView.subText;
+            speedNumEl.textContent = speedView.compactNum;
+            speedUnitEl.hidden = !speedView.showUnit;
             speedBtnEl.title = speedView.pillTitle;
             speedBtnEl.setAttribute('aria-label', speedView.pillTitle);
 

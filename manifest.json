@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.0",
-  "tag": "v2.3.0",
-  "publishedAt": "2026-11-30T10:16:09.276Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.0/kupa-cn-toolkit-v2.3.0.zip",
-  "sha256": "235ed643bbad30bc42141b058723025bcf532ce505db3a129489060dac742df7",
-  "size": 577242,
+  "version": "2.3.1",
+  "tag": "v2.3.1",
+  "publishedAt": "2026-11-30T10:55:29.583Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.1/kupa-cn-toolkit-v2.3.1.zip",
+  "sha256": "83472c69b6c8234334906c1ed619cce8f9fabcb3d7a944fd51db0c8d83a31d14",
+  "size": 577350,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.0：新增内置 GitHub Releases 自动更新检测与一键升级能力（零私有云、HTTPS 白名单逐跳校验、SHA-256 + 体积校验、纯 Node 安全解压与失败自动回滚）；支持顶栏 Logo 轻量提示圆点、面板顶部平滑展开「发现新版本 / 一键更新」横幅及「模块与维护」手动检查更新。"
+  "changelog": "Kupa CN Toolkit v2.3.1：在底栏三指标最左侧新增单色细线闪电生成速率微标（⚡ 108 t/s），与 5h/周配额和上下文圆环统一字体、图标笔触与紧凑间距；支持生成中轻柔脉动、新对话自动隐藏、悬停看均速与首字耗时及窄窗渐进降级。"
 }
