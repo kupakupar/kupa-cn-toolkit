@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.6",
-  "tag": "v2.3.6",
-  "publishedAt": "2026-11-30T16:22:21.805Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.6/kupa-cn-toolkit-v2.3.6.zip",
-  "sha256": "81dda71ba94e0b54bf5233aea9f58a3a2102b337883fca3d463e1a7609443997",
-  "size": 597091,
+  "version": "2.3.7",
+  "tag": "v2.3.7",
+  "publishedAt": "2026-11-30T18:21:54.971Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.7/kupa-cn-toolkit-v2.3.7.zip",
+  "sha256": "995c37fec40c2073fd81e9041bd546240f3585c90b9472bb0cb682f572f9a058",
+  "size": 600366,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.6：重写内置「简洁排版防刷屏」规范为适度精简（半屏到一屏内）、自然顺叙并将结论收束在文末（禁堆内部参数与套娃列表，旧版默认规则自动迁移）；同时将后台任务完成折叠行一并收入「执行过程」。"
+  "changelog": "Kupa CN Toolkit v2.3.7：将底栏 ⚡ 生成速率与 ○ 上下文窗口彻底拆分为两张互不重复的专属毛玻璃浮层（速率浮层展示最近输出速率、会话均速、首字延迟、流式耗时、近期多轮走势/峰值与思考输出；上下文浮层专注构成、占用、模型与缓存命中，移除重复速率行）。"
 }

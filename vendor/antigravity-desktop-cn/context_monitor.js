@@ -607,19 +607,43 @@ function createContextMonitorService(getLsEndpointFn) {
         };
     }
 
-    /** 汇总整段会话的最近速率与加权平均速率 */
+    /** 汇总整段会话的最近速率、加权平均速率、峰值与近期走势 */
     function aggregateSpeedSlots(slots) {
         if (!Array.isArray(slots) || slots.length === 0) return null;
         let sumTokens = 0;
         let sumSeconds = 0;
+        let speedCount = 0;
+        let peakTps = null;
+        let sumTtft = 0;
+        let ttftCount = 0;
+        let sumThinking = 0;
+        let hasThinking = false;
         let lastSpeed = null;
         let lastLatency = null;
+        const recent = [];
         for (const item of slots) {
             if (!item) continue;
             if (item.tps !== null && item.duration > 0 && item.responseTokens > 0) {
                 sumTokens += item.responseTokens;
                 sumSeconds += item.duration;
+                speedCount++;
+                if (peakTps === null || item.tps > peakTps) peakTps = item.tps;
                 lastSpeed = item;
+                recent.push({
+                    tps: Math.round(item.tps * 10) / 10,
+                    tokens: item.responseTokens,
+                    duration: Math.round(item.duration * 100) / 100,
+                    ttft: item.ttft !== null ? Math.round(item.ttft * 100) / 100 : null,
+                });
+                if (recent.length > 12) recent.shift();
+            }
+            if (item.ttft !== null) {
+                sumTtft += item.ttft;
+                ttftCount++;
+            }
+            if (item.thinkingTokens !== null) {
+                sumThinking += item.thinkingTokens;
+                hasThinking = true;
             }
             if (item.ttft !== null || item.thinkingTokens !== null) {
                 lastLatency = item;
@@ -632,8 +656,15 @@ function createContextMonitorService(getLsEndpointFn) {
             latestTokens: lastSpeed ? lastSpeed.responseTokens : null,
             latestDuration: lastSpeed ? lastSpeed.duration : null,
             sessionTps,
+            peakTps,
+            avgTtftSeconds: ttftCount > 0 ? sumTtft / ttftCount : null,
+            sampleCount: speedCount,
+            totalResponseTokens: speedCount > 0 ? sumTokens : null,
+            totalDuration: speedCount > 0 ? sumSeconds : null,
             ttftSeconds: lastLatency ? lastLatency.ttft : null,
             thinkingTokens: lastLatency ? lastLatency.thinkingTokens : null,
+            totalThinkingTokens: hasThinking ? sumThinking : null,
+            recentSlots: recent,
         };
     }
 
@@ -1404,11 +1435,13 @@ function rendererBootstrap() {
                         top: -12px;
                     }
                     .card[data-anchor="speed"] {
-                        transform-origin: bottom left;
+                        width: 276px;
+                        transform-origin: bottom center;
                     }
                     .card[data-anchor="speed"][data-side="below"] {
-                        transform-origin: top left;
+                        transform-origin: top center;
                     }
+                    .card-pane[hidden] { display: none; }
                     .card[data-open="true"] {
                         opacity: 1;
                         transform: translate3d(0, 0, 0) scale(1);
@@ -1703,6 +1736,7 @@ function rendererBootstrap() {
                         gap: 10px;
                         font-size: 11.5px;
                     }
+                    .foot-row[hidden] { display: none; }
                     .foot-row .stat-value {
                         font-size: 11.5px;
                         font-weight: 450;
@@ -1712,6 +1746,105 @@ function rendererBootstrap() {
                         white-space: nowrap;
                         max-width: 196px;
                     }
+                    .speed-badge[data-tone="running"] {
+                        background: color-mix(in srgb, var(--ctx-accent) 14%, transparent);
+                        color: var(--ctx-accent);
+                    }
+                    .speed-badge[data-tone="ready"] {
+                        background: color-mix(in srgb, var(--ctx-ok) 14%, transparent);
+                        color: var(--ctx-ok);
+                    }
+                    .speed-badge[data-tone="idle"] {
+                        background: color-mix(in srgb, var(--ctx-idle) 16%, transparent);
+                        color: var(--ctx-muted);
+                    }
+                    .speed-hero {
+                        display: flex;
+                        align-items: center;
+                        gap: 14px;
+                    }
+                    .speed-hero-main {
+                        min-width: 86px;
+                        min-height: 58px;
+                        padding: 7px 10px;
+                        border-radius: 10px;
+                        background: var(--ctx-surface-soft);
+                        display: flex;
+                        flex-direction: column;
+                        align-items: center;
+                        justify-content: center;
+                        gap: 3px;
+                        flex: none;
+                    }
+                    .speed-big-line {
+                        display: inline-flex;
+                        align-items: baseline;
+                        gap: 2.5px;
+                        white-space: nowrap;
+                    }
+                    .speed-big-num {
+                        font-size: 20px;
+                        font-weight: 600;
+                        color: var(--ctx-fg);
+                        font-variant-numeric: tabular-nums;
+                        letter-spacing: -0.025em;
+                        line-height: 1.05;
+                    }
+                    .speed-big-unit {
+                        font-size: 10.5px;
+                        font-weight: 450;
+                        color: var(--ctx-muted);
+                    }
+                    .speed-big-unit[hidden] { display: none; }
+                    .speed-big-sub {
+                        font-size: 9.5px;
+                        color: var(--ctx-muted);
+                        line-height: 1.1;
+                    }
+                    .speed-trend {
+                        margin-top: 11px;
+                        padding-top: 9px;
+                        border-top: 1px solid var(--ctx-divider);
+                    }
+                    .speed-trend[hidden] { display: none; }
+                    .speed-trend-head {
+                        display: flex;
+                        align-items: baseline;
+                        justify-content: space-between;
+                        gap: 8px;
+                        margin-bottom: 6px;
+                    }
+                    .speed-trend-label {
+                        font-size: 11px;
+                        color: var(--ctx-muted);
+                    }
+                    .speed-trend-peak {
+                        font-size: 11px;
+                        font-weight: 450;
+                        color: var(--ctx-fg-2);
+                        font-variant-numeric: tabular-nums;
+                    }
+                    .speed-bars {
+                        display: flex;
+                        align-items: flex-end;
+                        gap: 4px;
+                        height: 24px;
+                    }
+                    .speed-bar {
+                        flex: 1 1 0;
+                        min-width: 4px;
+                        max-width: 30px;
+                        min-height: 3px;
+                        border-radius: 3px 3px 1px 1px;
+                        background: color-mix(in srgb, var(--ctx-accent) 34%, transparent);
+                        transition: height 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+                    }
+                    .speed-bar[data-latest="true"] {
+                        background: var(--ctx-accent);
+                    }
+                    .speed-bar:hover {
+                        background: var(--ctx-fg);
+                    }
                     @media (prefers-reduced-motion: reduce) {
                         *, *::before, *::after {
                             animation-duration: 0.01ms !important;
@@ -1720,9 +1853,9 @@ function rendererBootstrap() {
                     }
                 `;
 
-                const card = h(
-                    'section',
-                    { class: 'card', id: 'ctx-card', role: 'dialog', 'aria-label': '上下文窗口详情', hidden: '', 'data-open': 'false' },
+                const ctxPane = h(
+                    'div',
+                    { class: 'card-pane', id: 'ctx-pane' },
                     h(
                         'div',
                         { class: 'breakdown-wrap', id: 'card-breakdown-wrap' },
@@ -1843,10 +1976,97 @@ function rendererBootstrap() {
                         'div',
                         { class: 'card-foot' },
                         h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '当前模型'), h('span', { class: 'stat-value', id: 'card-model', title: '' }, '—')),
-                        h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '生成速率'), h('span', { class: 'stat-value', id: 'card-tps', title: '' }, '—')),
                         h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '本次缓存'), h('span', { class: 'stat-value', id: 'card-cache-last', title: '' }, '—')),
                         h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '累计缓存'), h('span', { class: 'stat-value', id: 'card-cache-total', title: '' }, '—'))
                     )
+                );
+
+                const speedPane = h(
+                    'div',
+                    { class: 'card-pane', id: 'speed-pane', hidden: '' },
+                    h(
+                        'div',
+                        { class: 'card-head' },
+                        h(
+                            'div',
+                            { class: 'card-head-left' },
+                            h('span', { class: 'card-title' }, '生成速率'),
+                            h('span', { class: 'state-badge speed-badge', id: 'speed-badge', 'data-tone': 'idle' }, '待采样')
+                        ),
+                        h(
+                            'div',
+                            { class: 'card-head-right' },
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    class: 'card-close',
+                                    id: 'speed-close-btn',
+                                    'aria-label': '关闭速率详情',
+                                    title: '已固定 · 点击关闭 (Esc)',
+                                    hidden: '',
+                                },
+                                svgEl(
+                                    'svg',
+                                    { width: '11', height: '11', viewBox: '0 0 12 12', 'aria-hidden': 'true' },
+                                    svgEl('path', {
+                                        d: 'M3 3l6 6M9 3l-6 6',
+                                        fill: 'none',
+                                        stroke: 'currentColor',
+                                        'stroke-width': '1.6',
+                                        'stroke-linecap': 'round',
+                                    })
+                                )
+                            )
+                        )
+                    ),
+                    h(
+                        'div',
+                        { class: 'speed-hero' },
+                        h(
+                            'div',
+                            { class: 'speed-hero-main' },
+                            h(
+                                'div',
+                                { class: 'speed-big-line' },
+                                h('span', { class: 'speed-big-num', id: 'speed-big-num' }, '--'),
+                                h('span', { class: 'speed-big-unit', id: 'speed-big-unit', hidden: '' }, 't/s')
+                            ),
+                            h('span', { class: 'speed-big-sub', id: 'speed-big-sub' }, '最近输出')
+                        ),
+                        h(
+                            'div',
+                            { class: 'stats' },
+                            h('div', { class: 'stat-row' }, h('span', { class: 'stat-label' }, '会话均速'), h('span', { class: 'stat-value', id: 'speed-avg', title: '' }, '—')),
+                            h('div', { class: 'stat-row' }, h('span', { class: 'stat-label' }, '首字延迟'), h('span', { class: 'stat-value', id: 'speed-ttft', title: '' }, '—')),
+                            h('div', { class: 'stat-row' }, h('span', { class: 'stat-label' }, '流式耗时'), h('span', { class: 'stat-value', id: 'speed-dur', title: '' }, '—'))
+                        )
+                    ),
+                    h(
+                        'div',
+                        { class: 'speed-trend', id: 'speed-trend', hidden: '' },
+                        h(
+                            'div',
+                            { class: 'speed-trend-head' },
+                            h('span', { class: 'speed-trend-label' }, '近期走势'),
+                            h('span', { class: 'speed-trend-peak', id: 'speed-peak' }, '')
+                        ),
+                        h('div', { class: 'speed-bars', id: 'speed-bars' })
+                    ),
+                    h(
+                        'div',
+                        { class: 'card-foot' },
+                        h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '最近输出'), h('span', { class: 'stat-value', id: 'speed-last-out', title: '' }, '—')),
+                        h('div', { class: 'foot-row' }, h('span', { class: 'stat-label' }, '最近思考'), h('span', { class: 'stat-value', id: 'speed-thinking', title: '' }, '—')),
+                        h('div', { class: 'foot-row', id: 'speed-session-row', hidden: '' }, h('span', { class: 'stat-label' }, '会话累计'), h('span', { class: 'stat-value', id: 'speed-session-total', title: '' }, '—'))
+                    )
+                );
+
+                const card = h(
+                    'section',
+                    { class: 'card', id: 'ctx-card', role: 'dialog', 'aria-label': '上下文窗口详情', hidden: '', 'data-open': 'false' },
+                    ctxPane,
+                    speedPane
                 );
 
                 const wrap = h('div', { class: 'ctx-portal-wrap', 'data-ag-localization-skip': 'true' }, card);
@@ -1860,6 +2080,10 @@ function rendererBootstrap() {
                     updateCardVisibility();
                 });
                 cardRoot.getElementById('card-close-btn').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    closeCard();
+                });
+                cardRoot.getElementById('speed-close-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
                     closeCard();
                 });
@@ -2209,13 +2433,15 @@ function rendererBootstrap() {
             btn.addEventListener('pointerenter', () => {
                 clearTimeout(closeTimer);
                 if (pinnedOpen) return;
+                clearTimeout(hoverTimer);
+                const switchingOpen = Boolean(hoverOpen && activeInst === inst && activeAnchor !== anchorName);
                 hoverTimer = setTimeout(() => {
                     activeInst = inst;
                     activeAnchor = anchorName;
                     hoverOpen = true;
                     renderPortalCard(inst);
                     updateCardVisibility();
-                }, 220);
+                }, switchingOpen ? 90 : 200);
             });
             btn.addEventListener('pointerleave', () => {
                 clearTimeout(hoverTimer);
@@ -2289,8 +2515,15 @@ function rendererBootstrap() {
             }
 
             const closeBtn = cardRoot.getElementById('card-close-btn');
+            const speedCloseBtn = cardRoot.getElementById('speed-close-btn');
+            const ctxPane = cardRoot.getElementById('ctx-pane');
+            const speedPane = cardRoot.getElementById('speed-pane');
             if (closeBtn) closeBtn.hidden = !pinnedOpen;
+            if (speedCloseBtn) speedCloseBtn.hidden = !pinnedOpen;
+            if (ctxPane) ctxPane.hidden = anchor.mode !== 'ring';
+            if (speedPane) speedPane.hidden = anchor.mode !== 'speed';
             card.setAttribute('data-anchor', anchor.mode);
+            card.setAttribute('aria-label', anchor.mode === 'speed' ? '模型生成速率详情' : '上下文窗口详情');
 
             clearTimeout(cardHideTimer);
             if (open) {
@@ -2330,7 +2563,7 @@ function rendererBootstrap() {
                 return;
             }
             const tr = anchor.el.getBoundingClientRect();
-            const cw = card.offsetWidth || 300;
+            const cw = card.offsetWidth || (anchor.mode === 'speed' ? 276 : 300);
             const ch = card.offsetHeight || 205;
             const idealLeft = anchor.mode === 'ring' ? (tr.right - cw) : (tr.left + tr.width / 2 - cw / 2);
             const left = Math.min(Math.max(8, idealLeft), Math.max(8, window.innerWidth - cw - 8));
@@ -2661,15 +2894,179 @@ function rendererBootstrap() {
             }
         }
 
+        function renderSpeedPane(inst) {
+            if (!cardRoot || !inst) return;
+            const payload = inst.latestPayload;
+            const speed = payload && payload.speed;
+            const isRunning = Boolean(payload && payload.running);
+
+            const hasLatestTps = Boolean(speed && typeof speed.latestTps === 'number' && Number.isFinite(speed.latestTps));
+            const hasSessionTps = Boolean(speed && typeof speed.sessionTps === 'number' && Number.isFinite(speed.sessionTps));
+            const hasTtft = Boolean(speed && typeof speed.ttftSeconds === 'number' && Number.isFinite(speed.ttftSeconds));
+            const hasLatestDur = Boolean(speed && typeof speed.latestDuration === 'number' && Number.isFinite(speed.latestDuration));
+            const hasLatestTok = Boolean(speed && typeof speed.latestTokens === 'number' && Number.isFinite(speed.latestTokens) && speed.latestTokens > 0);
+            const hasPeakTps = Boolean(speed && typeof speed.peakTps === 'number' && Number.isFinite(speed.peakTps));
+            const hasAvgTtft = Boolean(speed && typeof speed.avgTtftSeconds === 'number' && Number.isFinite(speed.avgTtftSeconds));
+            const sampleCount = speed && typeof speed.sampleCount === 'number' && speed.sampleCount > 0 ? speed.sampleCount : 0;
+            const thinkingTokens = speed && typeof speed.thinkingTokens === 'number' && speed.thinkingTokens > 0 ? speed.thinkingTokens : 0;
+            const totalThinkingTokens = speed && typeof speed.totalThinkingTokens === 'number' && speed.totalThinkingTokens > 0 ? speed.totalThinkingTokens : 0;
+            const totalResponseTokens = speed && typeof speed.totalResponseTokens === 'number' && speed.totalResponseTokens > 0 ? speed.totalResponseTokens : 0;
+            const totalDuration = speed && typeof speed.totalDuration === 'number' && speed.totalDuration > 0 ? speed.totalDuration : 0;
+            const recentSlots = speed && Array.isArray(speed.recentSlots) ? speed.recentSlots : [];
+
+            const primaryTps = hasLatestTps ? speed.latestTps : (hasSessionTps ? speed.sessionTps : null);
+
+            const badgeEl = cardRoot.getElementById('speed-badge');
+            if (badgeEl) {
+                if (isRunning) {
+                    badgeEl.textContent = '生成中';
+                    badgeEl.setAttribute('data-tone', 'running');
+                } else if (primaryTps !== null) {
+                    badgeEl.textContent = sampleCount > 0 ? `${sampleCount} 轮` : '已采样';
+                    badgeEl.setAttribute('data-tone', 'ready');
+                } else {
+                    badgeEl.textContent = '待采样';
+                    badgeEl.setAttribute('data-tone', 'idle');
+                }
+            }
+
+            const bigNumEl = cardRoot.getElementById('speed-big-num');
+            const bigUnitEl = cardRoot.getElementById('speed-big-unit');
+            const bigSubEl = cardRoot.getElementById('speed-big-sub');
+            if (bigNumEl && bigUnitEl && bigSubEl) {
+                if (primaryTps !== null) {
+                    bigNumEl.textContent = primaryTps >= 100
+                        ? String(Math.round(primaryTps))
+                        : primaryTps.toFixed(1).replace(/\.0$/, '');
+                    bigUnitEl.hidden = false;
+                    bigSubEl.textContent = hasLatestTps ? '最近输出' : '会话均速';
+                } else {
+                    bigNumEl.textContent = isRunning ? '…' : '--';
+                    bigUnitEl.hidden = true;
+                    bigSubEl.textContent = isRunning ? '思考中' : '等待采样';
+                }
+            }
+
+            const avgEl = cardRoot.getElementById('speed-avg');
+            if (avgEl) {
+                avgEl.textContent = hasSessionTps ? formatTps(speed.sessionTps) : '—';
+                const avgParts = [];
+                if (hasSessionTps) avgParts.push(`加权均速 ${formatTps(speed.sessionTps)}`);
+                if (hasPeakTps) avgParts.push(`峰值 ${formatTps(speed.peakTps)}`);
+                avgEl.title = avgParts.join(' · ');
+            }
+
+            const ttftEl = cardRoot.getElementById('speed-ttft');
+            if (ttftEl) {
+                ttftEl.textContent = hasTtft ? formatDuration(speed.ttftSeconds) : '—';
+                const ttftParts = [];
+                if (hasTtft) ttftParts.push(`首字耗时（含读取与思考）${formatDuration(speed.ttftSeconds)}`);
+                if (hasAvgTtft) ttftParts.push(`会话平均 ${formatDuration(speed.avgTtftSeconds)}`);
+                ttftEl.title = ttftParts.join(' / ');
+            }
+
+            const durEl = cardRoot.getElementById('speed-dur');
+            if (durEl) {
+                durEl.textContent = hasLatestDur ? formatDuration(speed.latestDuration) : '—';
+                durEl.title = hasLatestDur ? `最近一轮正文流式输出耗时 ${formatDuration(speed.latestDuration)}` : '';
+            }
+
+            const trendEl = cardRoot.getElementById('speed-trend');
+            const peakEl = cardRoot.getElementById('speed-peak');
+            const barsEl = cardRoot.getElementById('speed-bars');
+            if (trendEl && barsEl) {
+                if (recentSlots.length >= 2) {
+                    trendEl.hidden = false;
+                    const maxBarTps = Math.max(
+                        1,
+                        hasPeakTps ? speed.peakTps : 0,
+                        ...recentSlots.map((s) => (typeof s.tps === 'number' && Number.isFinite(s.tps) ? s.tps : 0))
+                    );
+                    if (peakEl) {
+                        peakEl.textContent = `峰值 ${formatTps(maxBarTps)}`;
+                    }
+                    const sig = recentSlots.map((s) => `${s.tps}:${s.tokens}:${s.duration}`).join('|') + `@${maxBarTps.toFixed(1)}`;
+                    if (barsEl.dataset.sig !== sig) {
+                        barsEl.dataset.sig = sig;
+                        const barNodes = recentSlots.map((slot, idx) => {
+                            const pct = Math.max(14, Math.min(100, Math.round((slot.tps / maxBarTps) * 100)));
+                            const tipParts = [`第 ${idx + 1} 轮：${formatTps(slot.tps)}`];
+                            if (slot.tokens > 0) tipParts.push(`${formatExactTokens(slot.tokens)} tok`);
+                            if (slot.duration > 0) tipParts.push(formatDuration(slot.duration));
+                            if (typeof slot.ttft === 'number') tipParts.push(`首字 ${formatDuration(slot.ttft)}`);
+                            const bar = h('span', {
+                                class: 'speed-bar',
+                                title: tipParts.join(' · '),
+                                ...(idx === recentSlots.length - 1 ? { 'data-latest': 'true' } : {}),
+                            });
+                            bar.style.height = `${pct}%`;
+                            return bar;
+                        });
+                        replaceChildrenSafe(barsEl, barNodes);
+                    }
+                } else {
+                    trendEl.hidden = true;
+                    if (barsEl.dataset.sig) {
+                        barsEl.dataset.sig = '';
+                        replaceChildrenSafe(barsEl, []);
+                    }
+                }
+            }
+
+            const lastOutEl = cardRoot.getElementById('speed-last-out');
+            if (lastOutEl) {
+                lastOutEl.textContent = hasLatestTok ? `${formatCompactTokens(speed.latestTokens)} tok` : '—';
+                lastOutEl.title = hasLatestTok
+                    ? `${formatExactTokens(speed.latestTokens)} tok${hasLatestDur ? ` / ${formatDuration(speed.latestDuration)}` : ''}`
+                    : '';
+            }
+
+            const thinkingEl = cardRoot.getElementById('speed-thinking');
+            if (thinkingEl) {
+                thinkingEl.textContent = thinkingTokens > 0 ? `${formatCompactTokens(thinkingTokens)} tok` : '—';
+                const thinkParts = [];
+                if (thinkingTokens > 0) thinkParts.push(`最近思考 ${formatExactTokens(thinkingTokens)} tok`);
+                if (totalThinkingTokens > 0) thinkParts.push(`会话累计 ${formatExactTokens(totalThinkingTokens)} tok`);
+                thinkingEl.title = thinkParts.join(' / ');
+            }
+
+            const sessionRowEl = cardRoot.getElementById('speed-session-row');
+            const sessionTotalEl = cardRoot.getElementById('speed-session-total');
+            if (sessionRowEl && sessionTotalEl) {
+                if (totalResponseTokens > 0) {
+                    sessionRowEl.hidden = false;
+                    const durSuffix = totalDuration > 0 ? ` · ${formatDuration(totalDuration)}` : '';
+                    sessionTotalEl.textContent = `${formatCompactTokens(totalResponseTokens)} tok${durSuffix}`;
+                    const sesParts = [`累计输出 ${formatExactTokens(totalResponseTokens)} tok`];
+                    if (totalDuration > 0) sesParts.push(`流式总耗时 ${formatDuration(totalDuration)}`);
+                    if (sampleCount > 0) sesParts.push(`共 ${sampleCount} 轮`);
+                    sessionTotalEl.title = sesParts.join(' / ');
+                } else {
+                    sessionRowEl.hidden = true;
+                }
+            }
+        }
+
         function renderPortalCard(inst) {
             ensureCardPortal();
             if (!cardPortal || !cardRoot || !inst) return;
             const dark = detectDarkTheme(inst.box);
             const payload = inst.latestPayload;
             const { ctx, hasRatio, ratio, clampedRatio, level, badgeText } = computeStatusState(payload);
+            const anchor = getActiveAnchorTrigger();
 
             cardPortal.setAttribute('data-theme', dark ? 'dark' : 'light');
             cardPortal.setAttribute('data-level', level);
+
+            const ctxPane = cardRoot.getElementById('ctx-pane');
+            const speedPane = cardRoot.getElementById('speed-pane');
+            if (ctxPane) ctxPane.hidden = anchor.mode !== 'ring';
+            if (speedPane) speedPane.hidden = anchor.mode !== 'speed';
+
+            if (anchor.mode === 'speed') {
+                renderSpeedPane(inst);
+                return;
+            }
 
             const bigArc = cardRoot.getElementById('big-arc');
             if (bigArc) {
@@ -2683,7 +3080,6 @@ function rendererBootstrap() {
             const remEl = cardRoot.getElementById('card-rem');
             const maxEl = cardRoot.getElementById('card-max');
             const modelEl = cardRoot.getElementById('card-model');
-            const tpsEl = cardRoot.getElementById('card-tps');
             const cacheLastEl = cardRoot.getElementById('card-cache-last');
             const cacheTotalEl = cardRoot.getElementById('card-cache-total');
 
@@ -2706,11 +3102,6 @@ function rendererBootstrap() {
                 modelEl.textContent = '—';
                 modelEl.title = '';
             }
-
-            const isRunning = Boolean(payload && payload.running);
-            const speedView = formatSpeedView(payload && payload.speed, isRunning);
-            tpsEl.textContent = speedView.tpsText;
-            tpsEl.title = speedView.tpsTitle;
 
             const cache = payload && payload.cache;
             const lastStat = formatCacheStat(cache && cache.latest);
@@ -2758,7 +3149,7 @@ function rendererBootstrap() {
             const speedBtnEl = speedRoot.getElementById('speed-trigger');
             speedNumEl.textContent = speedView.compactNum;
             speedUnitEl.hidden = !speedView.showUnit;
-            speedBtnEl.title = speedView.pillTitle;
+            speedBtnEl.removeAttribute('title');
             speedBtnEl.setAttribute('aria-label', speedView.pillTitle);
 
             fitInstanceLayout(inst);
