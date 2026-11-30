@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.2.5';
+  const PANEL_CTRL_VERSION = '2.2.6';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -483,7 +483,7 @@
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
       const dictVer = cn.bundledCnVersion || '2.35.2';
-      const toolVer = d.pluginVersion || '2.2.5';
+      const toolVer = d.pluginVersion || '2.2.6';
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
       const showMeta = Boolean(!cdp.connected || hasInjectError);
@@ -785,7 +785,7 @@
 
       const diagParts = [
         cliVer ? `Antigravity v${cliVer}` : 'Antigravity',
-        `工具箱 v${d.pluginVersion || '2.2.5'}`,
+        `工具箱 v${d.pluginVersion || '2.2.6'}`,
         `词库 v${cn.bundledCnVersion || '2.35.2'}`,
       ];
       if (cdpConnected && cdp.port) diagParts.push(`端口 :${cdp.port}`);

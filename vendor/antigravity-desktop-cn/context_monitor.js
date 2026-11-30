@@ -1875,24 +1875,22 @@ function rendererBootstrap() {
                 .trigger {
                     display: inline-flex;
                     align-items: center;
-                    gap: 5px;
+                    gap: 4.5px;
                     height: 28px;
                     padding: 0 7px 0 6px;
                     border: 0;
                     border-radius: 9999px;
                     background: transparent;
-                    color: rgba(236, 238, 244, 0.92);
-                    font: inherit;
+                    color: var(--ctx-fg-2);
+                    font-family: "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
                     font-size: 12px;
-                    font-weight: 450;
-                    line-height: 1;
+                    font-weight: 350;
+                    font-variation-settings: "ROND" 0, "slnt" 0, "wdth" 92;
+                    line-height: 16px;
+                    letter-spacing: normal;
                     cursor: pointer;
                     user-select: none;
-                    letter-spacing: -0.005em;
                     transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
-                }
-                :host([data-theme="light"]) .trigger {
-                    color: #1f232c;
                 }
                 .trigger:hover,
                 .trigger[aria-expanded="true"] {
@@ -1919,28 +1917,27 @@ function rendererBootstrap() {
                 .mini-track {
                     fill: none;
                     stroke: rgba(255, 255, 255, 0.18);
-                    stroke-width: 1.6;
+                    stroke-width: 1.5;
                 }
                 :host([data-theme="light"]) .mini-track {
                     stroke: rgba(15, 23, 42, 0.14);
                 }
                 .mini-arc {
                     fill: none;
-                    stroke: rgba(220, 222, 230, 0.84);
-                    stroke-width: 1.6;
+                    stroke: currentColor;
+                    opacity: 0.88;
+                    stroke-width: 1.5;
                     stroke-linecap: round;
-                    transition: stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1), stroke 180ms ease;
-                }
-                :host([data-theme="light"]) .mini-arc {
-                    stroke: rgba(45, 50, 62, 0.78);
+                    transition: stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1), stroke 180ms ease, opacity 140ms ease;
                 }
                 .trigger:hover .mini-arc,
                 .trigger[aria-expanded="true"] .mini-arc {
-                    stroke: var(--ctx-fg);
+                    opacity: 1;
                 }
                 .pct-text {
                     font-variant-numeric: tabular-nums;
-                    font-weight: 450;
+                    font-weight: 350;
+                    font-variation-settings: "ROND" 0, "slnt" 0, "wdth" 92;
                     color: inherit;
                     transition: color 160ms ease;
                 }

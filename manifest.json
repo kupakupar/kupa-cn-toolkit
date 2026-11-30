@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.5",
-  "tag": "v2.2.5",
-  "publishedAt": "2026-11-30T06:48:46.165Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.5/kupa-cn-toolkit-v2.2.5.zip",
-  "sha256": "2a47b9d2e4f21287fbe06462800390e55cce3fc43f1c37d1e140b78d8460b002",
-  "size": 561400,
+  "version": "2.2.6",
+  "tag": "v2.2.6",
+  "publishedAt": "2026-11-30T06:54:16.647Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.6/kupa-cn-toolkit-v2.2.6.zip",
+  "sha256": "a5ced6a954669278f5a1fd78e1f5ea991d8358cbf61de2c9faf7f06497a85e8b",
+  "size": 561447,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.5：采用经 Claude 独立审阅重构的无损版「简洁排版防刷屏」全局规范（rules/clean-reply-rule.md）：明确只管最终回复呈现而不限制内容多少、内容完整优先于简短，正面锁死前提假设/风险副作用/关键命令配置/报错原文/未验证项与待决策事项绝不省略，贴合“执行过程已折叠”的桌面阅读场景，彻底移除会压丢信息的字数/行数/文件条数硬上限，并明令严禁猜测拼造网址；同步支持未手改的 v2.2.2 旧默认规则无损自动升级。"
+  "changelog": "Kupa CN Toolkit v2.2.6：将底部输入栏配额微徽标与上下文圆环的字体、字重与可变字体轴完整对齐 Antigravity 原生模型选择器（Google Sans Flex、12px、字重 350、font-variation-settings \"ROND\" 0, \"slnt\" 0, \"wdth\" 92、#bcbdc6），实现与左侧模型名及右侧图标逐像素融合。"
 }
