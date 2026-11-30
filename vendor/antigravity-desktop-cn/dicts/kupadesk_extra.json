@@ -747,7 +747,7 @@
   "Optional boolean filter": "可选布尔筛选条件",
   "Optional branch or ref used when creating a new Cog workspace (defaults to main if unset).": "创建新 Cog 工作区时使用的可选分支或引用(不填则默认使用 main).",
   "Options": "选项",
-  "Orchestrator": "编排器 (Orchestrator)",
+  "Orchestrator": "编排器",
   "Orchestrator Model": "编排模型",
   "Orchestrator model selection": "编排器模型选择",
   "Orchestrator Settings": "编排器设置",
