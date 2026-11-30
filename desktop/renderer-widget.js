@@ -3889,6 +3889,7 @@
 
     const domObserver = new MutationObserver((records) => {
       let needSync = false;
+      let urgentTopbar = false;
       let needThought = false;
       let urgentThought = false;
       for (const r of records) {
@@ -3920,7 +3921,24 @@
           const changed = [...Array.from(r.addedNodes || []), ...Array.from(r.removedNodes || [])];
           if (changed.length > 0 && changed.every((n) => isOwnNode(n))) continue;
         }
-        needSync = true;
+        const insideResp = typeof rawTarget.closest === 'function' && Boolean(rawTarget.closest('[data-testid="agent-response"]'));
+        if (!insideResp) {
+          needSync = true;
+          if (r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
+            for (const n of r.addedNodes) {
+              if (
+                n &&
+                n.nodeType === 1 &&
+                (n.tagName === 'HEADER' ||
+                  n.matches?.('[data-testid="conversation-view"], [data-testid="conversation-header"]') ||
+                  n.querySelector?.('header, [data-testid="conversation-header"]'))
+              ) {
+                urgentTopbar = true;
+                break;
+              }
+            }
+          }
+        }
         if (r.type === 'attributes' && r.attributeName === 'aria-expanded') {
           needThought = true;
           urgentThought = true;
@@ -3928,7 +3946,11 @@
           needThought = true;
         }
       }
-      if (needSync) scheduleSync();
+      if (urgentTopbar) {
+        syncTopbarTriggers();
+      } else if (needSync) {
+        scheduleSync();
+      }
       if (needThought) scheduleThoughtScan(urgentThought ? 20 : 60);
     });
     const startDomObserver = () => {

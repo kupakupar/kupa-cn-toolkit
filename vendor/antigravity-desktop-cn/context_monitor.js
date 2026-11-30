@@ -994,6 +994,17 @@ function rendererBootstrap() {
         const BIG_C = 2 * Math.PI * BIG_R;
 
         const instances = new Map();
+        const convPayloadCache = new Map();
+        function rememberConvPayload(convId, payload) {
+            if (!convId || !payload || typeof payload !== 'object') return;
+            if (payload.status !== 'ready' && !payload.context && !payload.speed) return;
+            if (convPayloadCache.has(convId)) convPayloadCache.delete(convId);
+            convPayloadCache.set(convId, payload);
+            if (convPayloadCache.size > 40) {
+                const oldest = convPayloadCache.keys().next().value;
+                if (oldest !== undefined) convPayloadCache.delete(oldest);
+            }
+        }
         let cardPortal = null;
         let cardRoot = null;
         let activeInst = null;
@@ -2347,13 +2358,19 @@ function rendererBootstrap() {
                 fitInstanceLayout(inst);
                 if (inst === activeInst) positionCard();
             });
+            // 仅观察外层固定宽度的工具栏与（回退模式下的）左组，严禁观察承载微标的 mountParent 自身以免触发 ResizeObserver 自激抖动
             if (comp.toolbar) inst.resizeObserver.observe(comp.toolbar);
-            if (comp.leftGroup) inst.resizeObserver.observe(comp.leftGroup);
-            if (comp.speedParent && comp.speedParent !== comp.leftGroup) {
-                inst.resizeObserver.observe(comp.speedParent);
+            if (comp.leftGroup && comp.mountParent === comp.leftGroup) {
+                inst.resizeObserver.observe(comp.leftGroup);
             }
-            if (comp.mountParent && comp.mountParent !== comp.leftGroup && comp.mountParent !== comp.speedParent) {
-                inst.resizeObserver.observe(comp.mountParent);
+        }
+
+        function setAttrIfChanged(el, attr, val) {
+            if (!el) return;
+            if (!val) {
+                if (el.hasAttribute(attr)) el.removeAttribute(attr);
+            } else if (el.getAttribute(attr) !== val) {
+                el.setAttribute(attr, val);
             }
         }
 
@@ -2361,48 +2378,64 @@ function rendererBootstrap() {
             const { host, speedHost, comp } = inst;
             if (!host || !comp || !comp.toolbar || !comp.toolbar.isConnected) return;
             const dark = detectDarkTheme(comp.box);
+            const themeVal = dark ? 'dark' : 'light';
             const prevHostCompact = host.getAttribute('data-compact') || '';
             const prevSpeedCompact = speedHost && speedHost.isConnected ? (speedHost.getAttribute('data-compact') || '') : '';
-            host.setAttribute('data-theme', dark ? 'dark' : 'light');
-            host.removeAttribute('data-compact');
+            setAttrIfChanged(host, 'data-theme', themeVal);
 
             const tbWidth = comp.toolbar.clientWidth || 0;
             inst.lastToolbarWidth = tbWidth;
             const lg = comp.leftGroup;
             const inLeft = Boolean(lg && comp.mountParent === lg);
-            const isWrappedBelowModel = (el) => {
-                if (!el || !el.isConnected || !comp.modelBtn || !comp.modelBtn.isConnected) return false;
-                const mr = comp.modelBtn.getBoundingClientRect();
-                const er = el.getBoundingClientRect();
-                return er.width > 0 && mr.height > 0 && er.top >= mr.bottom - 2;
-            };
-            const leftOverflow = () => Boolean(lg && lg.isConnected && lg.scrollWidth > lg.clientWidth + 2);
 
             let nextSpeedCompact = '';
-            if (speedHost && speedHost.isConnected) {
-                speedHost.setAttribute('data-theme', dark ? 'dark' : 'light');
-                speedHost.removeAttribute('data-compact');
-                const speedLeftOverflow = Boolean(inLeft && (isWrappedBelowModel(speedHost) || leftOverflow()));
-                if ((tbWidth > 0 && tbWidth < 460) || speedLeftOverflow) {
-                    nextSpeedCompact = 'brief';
-                    speedHost.setAttribute('data-compact', 'brief');
-                    if ((tbWidth > 0 && tbWidth < 330) || (inLeft && (isWrappedBelowModel(speedHost) || leftOverflow()))) {
-                        nextSpeedCompact = 'hidden';
-                        speedHost.setAttribute('data-compact', 'hidden');
+            let nextHostCompact = '';
+
+            if (!inLeft) {
+                // 现代底栏布局（位于权限按钮左侧）纯按工具栏宽度计算，严禁先删后加 data-compact 导致每轮轮询微抖
+                if (speedHost && speedHost.isConnected) {
+                    setAttrIfChanged(speedHost, 'data-theme', themeVal);
+                    if (tbWidth > 0 && tbWidth < 330) nextSpeedCompact = 'hidden';
+                    else if (tbWidth > 0 && tbWidth < 460) nextSpeedCompact = 'brief';
+                    setAttrIfChanged(speedHost, 'data-compact', nextSpeedCompact);
+                }
+                if (tbWidth > 0 && tbWidth < 190) nextHostCompact = 'hidden';
+                else if (tbWidth > 0 && tbWidth < 310) nextHostCompact = 'icon';
+                setAttrIfChanged(host, 'data-compact', nextHostCompact);
+            } else {
+                host.removeAttribute('data-compact');
+                const isWrappedBelowModel = (el) => {
+                    if (!el || !el.isConnected || !comp.modelBtn || !comp.modelBtn.isConnected) return false;
+                    const mr = comp.modelBtn.getBoundingClientRect();
+                    const er = el.getBoundingClientRect();
+                    return er.width > 0 && mr.height > 0 && er.top >= mr.bottom - 2;
+                };
+                const leftOverflow = () => Boolean(lg && lg.isConnected && lg.scrollWidth > lg.clientWidth + 2);
+
+                if (speedHost && speedHost.isConnected) {
+                    setAttrIfChanged(speedHost, 'data-theme', themeVal);
+                    speedHost.removeAttribute('data-compact');
+                    const speedLeftOverflow = Boolean(isWrappedBelowModel(speedHost) || leftOverflow());
+                    if ((tbWidth > 0 && tbWidth < 460) || speedLeftOverflow) {
+                        nextSpeedCompact = 'brief';
+                        speedHost.setAttribute('data-compact', 'brief');
+                        if ((tbWidth > 0 && tbWidth < 330) || isWrappedBelowModel(speedHost) || leftOverflow()) {
+                            nextSpeedCompact = 'hidden';
+                            speedHost.setAttribute('data-compact', 'hidden');
+                        }
                     }
                 }
-            }
 
-            let nextHostCompact = '';
-            const wrapped = () => Boolean(inLeft && isWrappedBelowModel(host));
-            const ringLeftOverflow = () => Boolean(inLeft && leftOverflow());
-            const needCompact = (tbWidth > 0 && tbWidth < 310) || wrapped() || ringLeftOverflow();
-            if (needCompact) {
-                nextHostCompact = 'icon';
-                host.setAttribute('data-compact', 'icon');
-                if ((tbWidth > 0 && tbWidth < 190) || wrapped() || ringLeftOverflow()) {
-                    nextHostCompact = 'hidden';
-                    host.setAttribute('data-compact', 'hidden');
+                const wrapped = () => Boolean(isWrappedBelowModel(host));
+                const ringLeftOverflow = () => Boolean(leftOverflow());
+                const needCompact = (tbWidth > 0 && tbWidth < 310) || wrapped() || ringLeftOverflow();
+                if (needCompact) {
+                    nextHostCompact = 'icon';
+                    host.setAttribute('data-compact', 'icon');
+                    if ((tbWidth > 0 && tbWidth < 190) || wrapped() || ringLeftOverflow()) {
+                        nextHostCompact = 'hidden';
+                        host.setAttribute('data-compact', 'hidden');
+                    }
                 }
             }
 
@@ -2757,6 +2790,7 @@ function rendererBootstrap() {
                 const res = await window.__agCtxBridge.getMetrics(convId, force);
                 if (destroyed || myEpoch !== inst.fetchEpoch || convId !== inst.conversationId || !instances.has(inst.box)) return;
                 inst.latestPayload = res || { status: 'error', running: false, conversationId: convId, context: null, cache: null, speed: null, breakdown: null };
+                if (res) rememberConvPayload(convId, inst.latestPayload);
                 renderInstance(inst);
             } catch {
                 // 保持已有显示，待下一轮自动重连
@@ -2799,7 +2833,7 @@ function rendererBootstrap() {
                 if (isNew || nextId !== inst.conversationId) {
                     inst.conversationId = nextId;
                     inst.fetchEpoch++;
-                    inst.latestPayload = null;
+                    inst.latestPayload = nextId ? (convPayloadCache.get(nextId) || null) : null;
                     inst.lastFetchAt = 0;
                     inst.lastToolbarWidth = -1;
                     inst.isFetching = false;
@@ -2835,11 +2869,55 @@ function rendererBootstrap() {
             return false;
         }
 
+        function isNoisyChatTarget(target) {
+            if (!target || !target.closest) return false;
+            return Boolean(
+                target.closest(
+                    '[data-testid="agent-response"], [data-step-list="true"], [contenteditable="true"], [data-lexical-editor="true"], pre, code, .monaco-editor, [role="tooltip"]'
+                )
+            );
+        }
+
+        function hasUrgentComposerMutation(records) {
+            for (const r of records) {
+                if (!r) continue;
+                if (r.type === 'attributes' && r.attributeName === 'data-cascade-id') return true;
+                if (r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
+                    for (const n of r.addedNodes) {
+                        if (!n || n.nodeType !== 1) continue;
+                        if (
+                            n.matches?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"], [data-testid="conversation-view"]') ||
+                            n.querySelector?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"]')
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
         const domObserver = new MutationObserver((records) => {
             if (destroyed) return;
-            if (records.some((r) => !isOwnUiTarget(r.target))) {
-                scheduleSync();
+            let relevant = false;
+            for (const r of records) {
+                const el = r?.target?.nodeType === 1 ? r.target : r?.target?.parentElement;
+                if (!el || isOwnUiTarget(el) || isNoisyChatTarget(el)) continue;
+                relevant = true;
+                break;
             }
+            if (!relevant) return;
+            // 切对话新挂载输入栏或切换 cascadeId 时在浏览器首帧 Paint 前同步挂入速度/圆环微标，消除 1 帧闪原版与 -- 闪烁
+            if (hasUrgentComposerMutation(records)) {
+                if (layoutRafId) {
+                    cancelAnimationFrame(layoutRafId);
+                    layoutRafId = 0;
+                    layoutScheduled = false;
+                }
+                sync();
+                return;
+            }
+            scheduleSync();
         });
 
         let observerStarted = false;

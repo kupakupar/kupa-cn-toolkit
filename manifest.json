@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.4",
-  "tag": "v2.3.4",
-  "publishedAt": "2026-11-30T14:06:53.670Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.4/kupa-cn-toolkit-v2.3.4.zip",
-  "sha256": "7db7668362655a0937ba98967e1c6cbeb4952c20c937833f9a6c28687d7c2922",
-  "size": 594180,
+  "version": "2.3.5",
+  "tag": "v2.3.5",
+  "publishedAt": "2026-11-30T15:59:37.562Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.5/kupa-cn-toolkit-v2.3.5.zip",
+  "sha256": "07c5df5fe1490216f9325dafb6e52876f9995d432e4c2e3fd2b498f8c68ac4b9",
+  "size": 596349,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.4：修复思考译中在流式态（如「已思考 18 秒」）下总是漏译最后一段的问题（新增末段停笔 650ms/1150ms 静默收敛补译、完成态动画节点隔离与未译回声防污染缓存）；并全量扫描 Antigravity 2.36 补齐 484 条漏译界面文案（含「智能体运行期间无法更改权限」气泡）及 30+ 条动态模板。"
+  "changelog": "Kupa CN Toolkit v2.3.5：彻底根治鼠标悬停「后台任务」等非模态浮层误触「执行过程」反复展开弹跳的振荡 Bug；并将过程收纳（80ms→0ms）、配额微标（240ms→0ms）、上下文/速率微标（带会话快照缓存与去自激重排）升级为切对话首帧 Paint 前同步挂载，大幅提升切换对话流畅度。"
 }
