@@ -1,7 +1,7 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "description": "开源 Antigravity 客户端免改 App 中文增强与效率工具箱：基于官方 CDP 通道、零滑动「设置 | 工具」双分页面板与本地复合加速 MCP，无须修改 app.asar 即可启用界面全量汉化、原生风格上下文监控圆环、底栏当前模型 5 小时+周配额微徽标、执行过程自动收纳、本机 12 周用量热力图、防阶段误报长任务提醒、对话一键导出 Markdown、脑区临时缓存安全瘦身、简洁排版防刷屏规范、下一句提示词预知、思考内容极速译中、侧边栏中文标题与终端安全守卫。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.2.4",
-  "tag": "v2.2.4",
-  "publishedAt": "2026-11-30T06:11:17.864Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.4/kupa-cn-toolkit-v2.2.4.zip",
-  "sha256": "ebb93cfc14617a4f48040dccf4b6542db42e4fcbe7971b201d291c129eb02729",
-  "size": 560149,
+  "version": "2.2.5",
+  "tag": "v2.2.5",
+  "publishedAt": "2026-11-30T06:48:46.165Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.2.5/kupa-cn-toolkit-v2.2.5.zip",
+  "sha256": "2a47b9d2e4f21287fbe06462800390e55cce3fc43f1c37d1e140b78d8460b002",
+  "size": 561400,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.2.4：重构底部输入栏配额微徽标与上下文圆环为纯原生单色「时钟 5h + 日历 周 + 360° 细圆环 上下文」三图标同构样式（去掉违和绿闪电、斜杠与杂色，保持清晰等亮主色与精准描边，彩色语义详情留在悬停毛玻璃浮层）；修复输入框原生「极速」按钮触发挂起权限框误判导致对话最后一条刚完成回复漏折的问题。"
+  "changelog": "Kupa CN Toolkit v2.2.5：采用经 Claude 独立审阅重构的无损版「简洁排版防刷屏」全局规范（rules/clean-reply-rule.md）：明确只管最终回复呈现而不限制内容多少、内容完整优先于简短，正面锁死前提假设/风险副作用/关键命令配置/报错原文/未验证项与待决策事项绝不省略，贴合“执行过程已折叠”的桌面阅读场景，彻底移除会压丢信息的字数/行数/文件条数硬上限，并明令严禁猜测拼造网址；同步支持未手改的 v2.2.2 旧默认规则无损自动升级。"
 }
