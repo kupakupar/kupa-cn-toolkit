@@ -1767,7 +1767,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (trimmed.length > 160) return false;
         if (!/^(?:Thought|Thinking|Explored|Exploring|Ran|Running|Edited|Editing)\\b/i.test(trimmed)) return false;
 
-        if (/^(?:Thought for|Thinking for)\\s+[\\d\\w\\s,.<]+?(?:\\s*[>v›❯〉→∨˅⌄▼▽⋁↓])?\\s*$/i.test(trimmed)) {
+        if (/^(?:Thought for|Thinking for)\\s+[\\d\\w\\s,.<]+?(?:\\s*(?:\\.{1,3}|…))?(?:\\s*[>v›❯〉→∨˅⌄▼▽⋁↓])?\\s*$/i.test(trimmed)) {
             return true;
         }
         if (/^Thinking(?:(?:\\s*\\.)|(?:\\s*…))*\\s*$/i.test(trimmed)) {
@@ -3625,6 +3625,68 @@ function getDynamicProductUiTranslation(value, node = null) {
             match = normalized.match(/^Started\\s+["“](.+?)["”][.。]?$/i);
             if (match) return "已启动“" + match[1] + "”。";
 
+            // Antigravity 2.37 dynamic templates (reactions, mentions, remote automation, plugin/theme apply, link titles)
+            match = normalized.match(/^React\\s+with\\s+(.{1,24})$/i);
+            if (match) return "添加 " + match[1] + " 回应";
+
+            match = normalized.match(/^(\\d+)\\s+others$/i);
+            if (match) return "另外 " + match[1] + " 人";
+
+            match = normalized.match(/^(\\d+)\\s+people$/i);
+            if (match) return match[1] + " 人";
+
+            match = normalized.match(/^Edit\\s+(.{1,80})\\s+in\\s+chat$/i);
+            if (match) return "在对话中编辑 " + match[1];
+
+            match = normalized.match(/^Add\\s*&\\s*apply\\s+(.{1,80})$/i);
+            if (match) return "添加并应用 " + match[1];
+
+            match = normalized.match(/^Enable\\s*&\\s*apply\\s+(.{1,80})$/i);
+            if (match) return "启用并应用 " + match[1];
+
+            match = normalized.match(/^Retry\\s+loading\\s+sign-in\\s+for\\s+(.{1,80})$/i);
+            if (match) return "重试加载 " + match[1] + " 登录";
+
+            match = normalized.match(/^(Adding|Enabling)\\s+(.{1,80}?)(\\s*(?:\\.{3}|…))?$/i);
+            if (match && !map.has(normalized) && !lowerMap.has(normalized.toLowerCase()) && !/^a\\s+/i.test(match[2])) {
+                const verb = /^adding$/i.test(match[1]) ? "正在添加 " : "正在启用 ";
+                return verb + match[2] + (match[3] ? "…" : "");
+            }
+
+            const formatLinkKindZh = (rawKind) => {
+                const k = norm(rawKind);
+                const lower = k.toLowerCase();
+                if (lower === 'google drive file') return ' Google 云端硬盘文件';
+                if (lower === 'google drive link') return ' Google 云端硬盘链接';
+                if (lower === 'google doc') return ' Google 文档';
+                if (lower === 'google sheet') return ' Google 表格';
+                if (lower === 'google slides') return ' Google 幻灯片';
+                if (lower === 'file') return '文件';
+                if (lower === 'document') return '文档';
+                if (lower === 'page') return '页面';
+                if (lower === 'link') return '链接';
+                if (lower === 'thread') return '话题';
+                return ' ' + k + ' ';
+            };
+
+            match = normalized.match(/^Couldn't\\s+fetch\\s+the\\s+(.{1,60}?)'s\\s+title\\.(?:\\s+The\\s+link\\s+was\\s+kept\\s+as-is\\.)?$/i);
+            if (match && !map.has(normalized)) {
+                const hasKept = /kept\\s+as-is/i.test(normalized);
+                return "无法获取此" + formatLinkKindZh(match[1]).replace(/\\s+$/, '') + "的标题" + (hasKept ? "，已保留原链接。" : "。");
+            }
+
+            match = normalized.match(/^Couldn't\\s+load\\s+(.{1,60}?)\\s+title$/i);
+            if (match && !map.has(normalized)) return "无法加载" + formatLinkKindZh(match[1]).replace(/\\s+$/, '') + "标题";
+
+            match = normalized.match(/^Timed\\s+out\\s+fetching\\s+the\\s+(.{1,60}?)'s\\s+title\\.(?:\\s+The\\s+link\\s+was\\s+kept\\s+as-is\\.)?$/i);
+            if (match && !map.has(normalized)) {
+                const hasKept = /kept\\s+as-is/i.test(normalized);
+                return "获取此" + formatLinkKindZh(match[1]).replace(/\\s+$/, '') + "的标题超时" + (hasKept ? "，已保留原链接。" : "。");
+            }
+
+            match = normalized.match(/^You\\s+don't\\s+have\\s+access\\s+to\\s+this\\s+(.{1,60}?),\\s+so\\s+its\\s+title\\s+couldn't\\s+be\\s+added\\.?$/i);
+            if (match && !map.has(normalized)) return "您没有访问此" + formatLinkKindZh(match[1]).replace(/\\s+$/, '') + "的权限，因此无法添加其标题。";
+
             if (node && node.nodeType === Node.ELEMENT_NODE) {
                 match = normalized.match(/^Project:\\s*(.+)$/i);
                 if (match && match[1].length <= 100) return "项目：" + match[1];
@@ -5003,10 +5065,10 @@ function getDynamicProductUiTranslation(value, node = null) {
                 markThoughtContentSibling(node);
                 return "思考了 " + formatActivityDuration(m[1]) + (m[2] ? " " + m[2] : "");
             }
-            m = valNorm.match(new RegExp('^Thinking\\\\s+for\\\\s+(.+?)(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i'));
+            m = valNorm.match(new RegExp('^Thinking\\\\s+for\\\\s+([\\\\d\\\\w\\\\s,.<]+?)(?:\\\\s*(\\\\.{1,3}|…))?(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i'));
             if (m) {
                 markThoughtContentSibling(node);
-                return "已思考 " + formatActivityDuration(m[1]) + (m[2] ? " " + m[2] : "");
+                return "已思考 " + formatActivityDuration(m[1]) + (m[2] ? "…" : "") + (m[3] ? " " + m[3] : "");
             }
             if (/^Thought\\s+Process$/i.test(valNorm)) {
                 markThoughtContentSibling(node);

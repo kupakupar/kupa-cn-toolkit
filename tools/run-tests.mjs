@@ -12,7 +12,6 @@ const E2E_TESTS = new Set([
   'test-cn-dict-236.mjs',
   'test-process-fold.mjs',
   'test-prompt-predict.mjs',
-  'test-task-notify.mjs',
   'verify-visual-v221.mjs',
   'verify-release-banner-ui.mjs',
 ]);

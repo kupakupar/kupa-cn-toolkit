@@ -50,7 +50,7 @@ try {
   // 2. runtime-config SSOT assertions
   const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(runtimeConfig.getPluginVersion(), pkg.version);
-  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 8);
+  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 7);
   const featsAllOff = runtimeConfig.extractCdpFeatures({
     enableCn: false,
     enableContextMonitor: false,
@@ -59,7 +59,6 @@ try {
     enableFileReveal: false,
     enableTopbarWidget: false,
     enablePromptPredict: false,
-    enableTaskNotify: false,
   });
   for (const val of Object.values(featsAllOff)) assert.equal(val, false);
 
@@ -79,10 +78,14 @@ try {
     );
   }
 
-  // 4. rule-templates LF-normalized migration preserves custom edits and migrates CRLF legacy
+  // 4. rule-templates LF-normalized migration preserves custom edits and migrates CRLF legacy (v2.2.5 & v2.3.6)
   const customRule = path.join(tmpDir, 'rules', 'clean-reply-rule.md');
   fs.mkdirSync(path.dirname(customRule), { recursive: true });
   fs.writeFileSync(customRule, ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V225_TEXT.replace(/\n/g, '\r\n'), 'utf8');
+  ruleTemplates.syncCleanReplyRuleFile(true, customRule);
+  assert.equal(fs.readFileSync(customRule, 'utf8'), ruleTemplates.CLEAN_REPLY_RULE_DEFAULT_TEXT);
+
+  fs.writeFileSync(customRule, ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V236_TEXT.replace(/\n/g, '\r\n'), 'utf8');
   ruleTemplates.syncCleanReplyRuleFile(true, customRule);
   assert.equal(fs.readFileSync(customRule, 'utf8'), ruleTemplates.CLEAN_REPLY_RULE_DEFAULT_TEXT);
 

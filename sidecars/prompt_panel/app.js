@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.8';
+  const PANEL_CTRL_VERSION = '2.3.9';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -334,45 +334,6 @@
       if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
       if (b >= 1024) return `${Math.round(b / 1024)} KB`;
       return `${b} B`;
-    }
-
-    function playLocalPreviewChime() {
-      if (typeof window.__agTaskNotifyTestChime === 'function') {
-        try {
-          if (window.__agTaskNotifyTestChime('done')) return true;
-        } catch {}
-      }
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return false;
-        const ctx = new AudioCtx();
-        const now = ctx.currentTime + 0.015;
-        const notes = [
-          { freq: 1046.5, start: 0, dur: 0.2, peak: 0.11 },
-          { freq: 1318.51, start: 0.12, dur: 0.34, peak: 0.13 },
-        ];
-        for (const n of notes) {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(n.freq, now + n.start);
-          gain.gain.setValueAtTime(0.0001, now + n.start);
-          gain.gain.exponentialRampToValueAtTime(n.peak, now + n.start + 0.018);
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(now + n.start);
-          osc.stop(now + n.start + n.dur + 0.02);
-        }
-        setTimeout(() => {
-          try {
-            ctx.close();
-          } catch {}
-        }, 700);
-        return true;
-      } catch {
-        return false;
-      }
     }
 
     async function loadUsageStats({ force = false } = {}) {
@@ -942,8 +903,6 @@
       const guardOk = Boolean(cn.hasPwshGuardRule && st.pwshCommandGuard !== false);
       $('cn-pwsh-guard').checked = guardOk;
       $('cn-prompt-predict').checked = st.enablePromptPredict !== false;
-      $('cn-task-notify').checked = st.enableTaskNotify !== false;
-      $('cn-fast-mcp-rule').checked = Boolean(cn.hasFastMcpRule && st.fastMcpRule !== false);
 
       // 思考过程展开自动译中（详情默认收起为简洁单行摘要，点「调整引擎」才展开）
       const thoughtEnabled = st.autoTranslateThinking !== false;
@@ -1580,26 +1539,6 @@
       saveCnSetting(
         { enablePromptPredict: e.target.checked },
         e.target.checked ? '已开启下一句提示词预知' : '已关闭下一句提示词预知',
-        e.target
-      )
-    );
-    $('cn-task-notify').addEventListener('change', (e) =>
-      saveCnSetting(
-        { enableTaskNotify: e.target.checked },
-        e.target.checked ? '已开启长任务与等待确认提醒' : '已关闭长任务提醒',
-        e.target
-      )
-    );
-    $('task-notify-test-btn').addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const ok = playLocalPreviewChime();
-      toast(ok ? '已播放任务完成提示音' : '当前环境不支持音频播放', ok ? 'success' : 'warn');
-    });
-    $('cn-fast-mcp-rule').addEventListener('change', (e) =>
-      saveCnSetting(
-        { fastMcpRule: e.target.checked },
-        e.target.checked ? '已开启本地 MCP 复合加速省额度规则' : '已关闭本地 MCP 复合加速规则',
         e.target
       )
     );

@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.8",
-  "tag": "v2.3.8",
-  "publishedAt": "2026-12-01T02:59:08.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.8/kupa-cn-toolkit-v2.3.8.zip",
-  "sha256": "b3d23eb35c60107de711a7708190260a9a1d7a15579ae50d9bb283b9b24a1537",
-  "size": 632267,
+  "version": "2.3.9",
+  "tag": "v2.3.9",
+  "publishedAt": "2026-12-01T03:34:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.9/kupa-cn-toolkit-v2.3.9.zip",
+  "sha256": "c4f52e98e281f819029c16d42ea9fcabfd63803ff50cef206edaeee4ee084458",
+  "size": 608469,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.8：全仓系统性架构重构与性能安全加固——汉化注入包瘦身 294 KB 并免观测自身 Shadow DOM、新建 cdp-runtime-core 共享基座与全模块对称热卸载、拆解渲染器与 Sidecar/MCP/配额/脑区清理核心模块、修复控制面板并发开关回滚竞态与后台双轮询、加固 PowerShell/ZIP 升级/MCP ReDoS 与 Stdio 帧同步、修复 120 天账本裁剪复活与 BOM 保留。"
+  "changelog": "Kupa CN Toolkit v2.3.9：适配 Antigravity 2.37.0 补齐 39 条新增静态文案与动态模板汉化（含 Thinking for Ns… 省略号修复）；移除客户端已原生内置的长任务提醒模块，彻底移除受工作区边界限制的本地 MCP 复合加速模块以减负省 Token；修订简洁排版防刷屏规则（明确豁免过程汇报、按场景安排结论位置、文末核心文件限 8 个并支持旧默认规则无损自动升级）。"
 }

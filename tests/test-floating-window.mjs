@@ -573,10 +573,9 @@ function makeMockState(overrides = {}) {
       hasCnLanguageRule: true,
       hasCleanReplyRule: true,
       hasPwshGuardRule: true,
-      hasFastMcpRule: true,
       hasBackup: true,
-      clientVersion: '2.36.0',
-      bundledCnVersion: '2.35.2',
+      clientVersion: '2.37.0',
+      bundledCnVersion: '2.37.0',
       writable: true,
       state: {
         enableCn: true,

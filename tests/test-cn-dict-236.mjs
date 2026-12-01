@@ -21,6 +21,13 @@ assert.equal(dictEn['Waiting for subagent'], '正在等待子智能体');
 assert.equal(dictEn['Not started'], '未开始');
 assert.equal(dictEn['Swarm'], '蜂群');
 assert.equal(dictEn['Orchestrator'], '编排器');
+assert.equal(dictEn['Starter Quota'], '入门配额');
+assert.equal(dictEn['Upgrade to AI Ultra'], '升级到 AI Ultra');
+assert.equal(dictEn['Set up in chat'], '在对话中设置');
+assert.equal(dictEn['Add & apply'], '添加并应用');
+assert.equal(dictEn['Copy thread link'], '复制话题链接');
+assert.equal(dictEn['Enable notifications for agent'], '启用智能体系统通知');
+assert.equal(dictEn['Enable sounds for agent'], '启用智能体提示音');
 
 const locJs = locEngine.generateJs('english');
 new vm.Script(locJs, { filename: 'localization_236.js' });
@@ -108,6 +115,25 @@ const testHtml = `<!doctype html>
   <div id="refs-more">Showing first 12 references</div>
   <div id="browser-latest">Showing latest 5 browser steps</div>
   <div id="open-sub">Open Subagent: Codebase Researcher</div>
+
+  <!-- Antigravity 2.37 static + dynamic UI strings -->
+  <div id="v237-starter">Starter Quota</div>
+  <div id="v237-pro">Higher limits on AI Pro</div>
+  <div id="v237-setup">Set up remote automation in chat</div>
+  <button id="v237-add-apply">Add &amp; apply</button>
+  <button id="v237-copy-thread">Copy thread link</button>
+  <div id="v237-sandbox-sse">Server-Sent Events are not supported in sandbox preview</div>
+  <div data-testid="thinking-collapsible-trigger"><span id="v237-thinking-ellipsis">Thinking for 5s\u2026</span></div>
+  <div data-testid="thinking-collapsible-trigger"><span id="v237-thinking-plain">Thinking\u2026</span></div>
+  <button id="v237-react" aria-label="React with 👍">React with 👍</button>
+  <span id="v237-others">3 others</span>
+  <span id="v237-people">5 people</span>
+  <button id="v237-edit-chat">Edit Daily Digest in chat</button>
+  <button id="v237-apply-theme">Add &amp; apply Ocean Theme</button>
+  <button id="v237-retry-signin">Retry loading sign-in for GitHub</button>
+  <div id="v237-fetch-title">Couldn't fetch the Google Doc's title. The link was kept as-is.</div>
+  <div id="v237-timeout-title">Timed out fetching the file's title.</div>
+  <div id="v237-no-access-title">You don't have access to this page, so its title couldn't be added.</div>
 
   <!-- Protected content zones MUST NOT be corrupted -->
   <div data-testid="user-input-step">
@@ -328,6 +354,24 @@ try {
       refsMore: document.getElementById('refs-more').textContent,
       browserLatest: document.getElementById('browser-latest').textContent,
       openSub: document.getElementById('open-sub').textContent,
+      v237Starter: document.getElementById('v237-starter').textContent,
+      v237Pro: document.getElementById('v237-pro').textContent,
+      v237Setup: document.getElementById('v237-setup').textContent,
+      v237AddApply: document.getElementById('v237-add-apply').textContent,
+      v237CopyThread: document.getElementById('v237-copy-thread').textContent,
+      v237SandboxSse: document.getElementById('v237-sandbox-sse').textContent,
+      v237ThinkingEllipsis: document.getElementById('v237-thinking-ellipsis').textContent,
+      v237ThinkingPlain: document.getElementById('v237-thinking-plain').textContent,
+      v237React: document.getElementById('v237-react').textContent,
+      v237ReactAria: document.getElementById('v237-react').getAttribute('aria-label'),
+      v237Others: document.getElementById('v237-others').textContent,
+      v237People: document.getElementById('v237-people').textContent,
+      v237EditChat: document.getElementById('v237-edit-chat').textContent,
+      v237ApplyTheme: document.getElementById('v237-apply-theme').textContent,
+      v237RetrySignin: document.getElementById('v237-retry-signin').textContent,
+      v237FetchTitle: document.getElementById('v237-fetch-title').textContent,
+      v237TimeoutTitle: document.getElementById('v237-timeout-title').textContent,
+      v237NoAccessTitle: document.getElementById('v237-no-access-title').textContent,
       safeUser1: document.getElementById('safe-user-1').textContent,
       safeUser2: document.getElementById('safe-user-2').textContent,
       safeUser3: document.getElementById('safe-user-3').textContent,
@@ -426,6 +470,26 @@ try {
   assert.equal(v.refsMore, '当前显示前 12 条引用');
   assert.equal(v.browserLatest, '当前显示最近 5 步浏览器操作');
   assert.equal(v.openSub, '打开子智能体：Codebase Researcher');
+
+  // Antigravity 2.37 static + dynamic + Thinking ellipsis assertions
+  assert.equal(v.v237Starter, '入门配额');
+  assert.equal(v.v237Pro, '升级 AI Pro 获得更高额度');
+  assert.equal(v.v237Setup, '在对话中设置远程自动化');
+  assert.equal(v.v237AddApply, '添加并应用');
+  assert.equal(v.v237CopyThread, '复制话题链接');
+  assert.equal(v.v237SandboxSse, '沙箱预览不支持 Server-Sent Events');
+  assert.equal(v.v237ThinkingEllipsis, '已思考 5 秒…');
+  assert.equal(v.v237ThinkingPlain, '思考中...');
+  assert.equal(v.v237React, '添加 👍 回应');
+  assert.equal(v.v237ReactAria, '添加 👍 回应');
+  assert.equal(v.v237Others, '另外 3 人');
+  assert.equal(v.v237People, '5 人');
+  assert.equal(v.v237EditChat, '在对话中编辑 Daily Digest');
+  assert.equal(v.v237ApplyTheme, '添加并应用 Ocean Theme');
+  assert.equal(v.v237RetrySignin, '重试加载 GitHub 登录');
+  assert.equal(v.v237FetchTitle, '无法获取此 Google 文档的标题，已保留原链接。');
+  assert.equal(v.v237TimeoutTitle, '获取此文件的标题超时。');
+  assert.equal(v.v237NoAccessTitle, '您没有访问此页面的权限，因此无法添加其标题。');
 
   // Safety checks: zero corruption of user input / prose / code / file tree
   assert.equal(v.safeUser1, 'Use Hydrogen for better quality with lower quota usage. Leaving on Dec 15.');

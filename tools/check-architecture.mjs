@@ -26,8 +26,8 @@ const require = createRequire(import.meta.url);
 // Explicit runtime distribution whitelist — repo engineering directories
 // (tests/, scripts/, docs/, .github/, package.json, manifest.json, install.*)
 // are strictly excluded from Release ZIP packages.
-export const RUNTIME_ROOT_FILES = ['hooks.json', 'mcp_config.json', 'plugin.json', 'README.md'];
-export const RUNTIME_ROOT_DIRS = ['assets', 'desktop', 'hooks', 'lib', 'mcp', 'rules', 'sidecars', 'skills', 'vendor'];
+export const RUNTIME_ROOT_FILES = ['hooks.json', 'plugin.json', 'README.md'];
+export const RUNTIME_ROOT_DIRS = ['assets', 'desktop', 'hooks', 'lib', 'rules', 'sidecars', 'skills', 'vendor'];
 
 const FORBIDDEN_REL_PATTERNS = [
   /(?:^|\/)\.git(?:\/|$)/i,
@@ -241,11 +241,10 @@ export function runArchitectureGuard() {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/brain-cleaner.mjs')), '缺少 lib/brain-cleaner.mjs');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/conversation-exporter.mjs')), '缺少 lib/conversation-exporter.mjs');
 
-    assert.ok(lineCount('mcp/fast-tools-server.mjs') < 200, `mcp/fast-tools-server.mjs 应保持薄入口 (<200 行)`);
-    const mcpToolsSrc = fs.readFileSync(path.join(REPO_ROOT, 'mcp/tools.mjs'), 'utf8');
-    assert.ok(mcpToolsSrc.includes('validateSafeRegex'), 'mcp/tools.mjs 必须保留 ReDoS 静态正则防护');
-    const mcpTransportSrc = fs.readFileSync(path.join(REPO_ROOT, 'mcp/stdio-transport.mjs'), 'utf8');
-    assert.ok(mcpTransportSrc.includes('-32700'), 'mcp/stdio-transport.mjs 必须在非法 JSON 时返回 JSON-RPC -32700');
+    // v2.3.9 cleanup anti-regression: retired redundant task-notify & broken CWD-locked local MCP
+    for (const retired of ['lib/cdp-task-notify.js', 'mcp_config.json', 'mcp', 'rules/fast-mcp-rule.md']) {
+      assert.ok(!fs.existsSync(path.join(REPO_ROOT, retired)), `已下线的废弃模块不得重新引入: ${retired}`);
+    }
 
     assert.ok(lineCount('sidecars/prompt_panel/main.mjs') < 350, `sidecars/prompt_panel/main.mjs 应保持薄入口 (<350 行)`);
     const controllerSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/controller.mjs'), 'utf8');
@@ -295,7 +294,6 @@ export function runArchitectureGuard() {
       ['rules/cn-language-rule.md', cnCore.CN_RULE_DEFAULT_TEXT],
       ['rules/clean-reply-rule.md', cnCore.CLEAN_REPLY_RULE_DEFAULT_TEXT],
       ['rules/pwsh-command-rule.md', cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT],
-      ['rules/fast-mcp-rule.md', cnCore.FAST_MCP_RULE_DEFAULT_TEXT],
     ];
     for (const [rel, expected] of pairs) {
       const actual = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
