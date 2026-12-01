@@ -19,6 +19,8 @@ import { collectRuntimeFiles } from './check-architecture.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DRY_RUN = process.argv.includes('--dry-run');
+const outDirIdx = process.argv.indexOf('--out-dir');
+const OUT_DIR = outDirIdx >= 0 && process.argv[outDirIdx + 1] ? path.resolve(process.argv[outDirIdx + 1]) : '';
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -117,22 +119,28 @@ try {
   const installSh = fs.readFileSync(path.join(REPO_ROOT, 'install.sh'), 'utf8');
   assert.ok(!installSh.includes('\r'), 'install.sh 不得包含 CRLF');
 
+  if (!DRY_RUN && OUT_DIR) {
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+    const outZip = path.join(OUT_DIR, `kupa-cn-toolkit-v${version}.zip`);
+    const outSums = path.join(OUT_DIR, 'SHA256SUMS.txt');
+    fs.writeFileSync(outZip, zipBuf);
+    fs.writeFileSync(outSums, `${sha256}  kupa-cn-toolkit-v${version}.zip\n`, 'utf8');
+  }
+
   console.log(
     JSON.stringify(
       {
-        mode: DRY_RUN ? 'dry-run' : 'stage',
+        mode: DRY_RUN ? 'dry-run' : OUT_DIR ? 'package' : 'stage',
         version,
         fileCount: zipEntries.length,
         zipBytes: zipBuf.length,
         sha256,
+        ...(OUT_DIR && !DRY_RUN ? { outDir: OUT_DIR } : {}),
       },
       null,
       2
     )
   );
-  if (!DRY_RUN) {
-    console.log('NOTE: Use --dry-run to validate packaging locally; pushing/releasing stays manual.');
-  }
 } finally {
   fs.rmSync(tmpStage, { recursive: true, force: true });
 }

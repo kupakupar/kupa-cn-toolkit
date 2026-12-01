@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.7",
-  "tag": "v2.3.7",
-  "publishedAt": "2026-11-30T18:21:54.971Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.7/kupa-cn-toolkit-v2.3.7.zip",
-  "sha256": "995c37fec40c2073fd81e9041bd546240f3585c90b9472bb0cb682f572f9a058",
-  "size": 600366,
+  "version": "2.3.8",
+  "tag": "v2.3.8",
+  "publishedAt": "2026-12-01T02:59:08.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.8/kupa-cn-toolkit-v2.3.8.zip",
+  "sha256": "b3d23eb35c60107de711a7708190260a9a1d7a15579ae50d9bb283b9b24a1537",
+  "size": 632267,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.7：将底栏 ⚡ 生成速率与 ○ 上下文窗口彻底拆分为两张互不重复的专属毛玻璃浮层（速率浮层展示最近输出速率、会话均速、首字延迟、流式耗时、近期多轮走势/峰值与思考输出；上下文浮层专注构成、占用、模型与缓存命中，移除重复速率行）。"
+  "changelog": "Kupa CN Toolkit v2.3.8：全仓系统性架构重构与性能安全加固——汉化注入包瘦身 294 KB 并免观测自身 Shadow DOM、新建 cdp-runtime-core 共享基座与全模块对称热卸载、拆解渲染器与 Sidecar/MCP/配额/脑区清理核心模块、修复控制面板并发开关回滚竞态与后台双轮询、加固 PowerShell/ZIP 升级/MCP ReDoS 与 Stdio 帧同步、修复 120 天账本裁剪复活与 BOM 保留。"
 }
