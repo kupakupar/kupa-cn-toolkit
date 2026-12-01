@@ -8044,10 +8044,15 @@ function getDynamicProductUiTranslation(value, node = null) {
     }
 
     // 免改 app.asar 将 Antigravity 内置右键菜单切至官方网页 DOM 渲染模式（带图标、子菜单与主题自适应），
-    // 使全应用所有右键菜单均可被汉化引擎实时翻译；销毁或关闭汉化时完整还原。
+    // 使全应用所有右键菜单均可被汉化引擎实时翻译；并在原型层拦截 FeatureRegistry.prototype.get，
+    // 防止 Mendel 实验开关异步加载后重建 new Doa() 实例时把 useNativeMenu 重置回 true；销毁时完整还原。
     let patchedFeatureRegistry = null;
+    let patchedRegistryProto = null;
+    let origProtoGet = null;
     let origFeatureRegistryGet = null;
-    let origUseNativeMenu = null;
+    let patchedProviderFiber = null;
+    let mutatedCmsEntries = [];
+    let clonedCmsMap = new WeakMap();
     let cmsRetryTimer = null;
 
     function findFeatureRegistryFromRoot() {
@@ -8058,7 +8063,7 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (!rk || !rootEl[rk]) return null;
             const queue = [rootEl[rk]];
             const seen = new Set();
-            while (queue.length && seen.size < 2500) {
+            while (queue.length && seen.size < 4000) {
                 const f = queue.shift();
                 if (!f || seen.has(f)) continue;
                 seen.add(f);
@@ -8067,7 +8072,7 @@ function getDynamicProductUiTranslation(value, node = null) {
                     try {
                         const cms = val.get('contextMenuSystem');
                         if (cms && typeof cms === 'object' && 'useNativeMenu' in cms) {
-                            return val;
+                            return { reg: val, providerFiber: f };
                         }
                     } catch (e) {}
                 }
@@ -8076,6 +8081,29 @@ function getDynamicProductUiTranslation(value, node = null) {
             }
         } catch (e) {}
         return null;
+    }
+
+    function triggerFeatureProviderRefresh(providerFiber) {
+        try {
+            const host = providerFiber && providerFiber.return;
+            if (!host || typeof host.type !== 'function') return false;
+            const src = Function.prototype.toString.call(host.type);
+            if (!src.includes('customFlagOverrides') || !src.includes('onDidChange')) return false;
+            for (let h = host.memoizedState, steps = 0; h && steps < 24; h = h.next, steps++) {
+                if (
+                    typeof h.memoizedState === 'number' &&
+                    Number.isInteger(h.memoizedState) &&
+                    h.memoizedState >= 0 &&
+                    h.memoizedState < 100000 &&
+                    h.queue &&
+                    typeof h.queue.dispatch === 'function'
+                ) {
+                    h.queue.dispatch(y => (typeof y === 'number' ? y + 1 : 1));
+                    return true;
+                }
+            }
+        } catch (e) {}
+        return false;
     }
 
     function refreshMountedContextMenuWrappers() {
@@ -8087,7 +8115,7 @@ function getDynamicProductUiTranslation(value, node = null) {
             const queue = [rootEl[rk]];
             const seen = new Set();
             let refreshed = 0;
-            while (queue.length && seen.size < 35000) {
+            while (queue.length && seen.size < 80000) {
                 const f = queue.shift();
                 if (!f || seen.has(f)) continue;
                 seen.add(f);
@@ -8096,7 +8124,7 @@ function getDynamicProductUiTranslation(value, node = null) {
                     if (src.includes('contextMenuSystem') && src.includes('useNativeMenu') && !(f.memoizedProps && f.memoizedProps.nativeOnly)) {
                         let prev2Bool = false;
                         let prev1Bool = false;
-                        for (let h = f.memoizedState, steps = 0; h && steps < 18; h = h.next, steps++) {
+                        for (let h = f.memoizedState, steps = 0; h && steps < 24; h = h.next, steps++) {
                             const hasDispatch = Boolean(h.queue && typeof h.queue.dispatch === 'function');
                             const isBool = typeof h.memoizedState === 'boolean' && hasDispatch;
                             const isEmptyArr = Array.isArray(h.memoizedState) && h.memoizedState.length === 0 && hasDispatch;
@@ -8120,10 +8148,20 @@ function getDynamicProductUiTranslation(value, node = null) {
         return 0;
     }
 
+    function wrapContextMenuResult(res) {
+        if (!res || typeof res !== 'object' || res.useNativeMenu === false) return res;
+        let cached = clonedCmsMap.get(res);
+        if (!cached) {
+            cached = Object.assign({}, res, { useNativeMenu: false });
+            clonedCmsMap.set(res, cached);
+        }
+        return cached;
+    }
+
     function enableDomContextMenuOverride(attempt = 0) {
-        if (patchedFeatureRegistry) return true;
-        const reg = findFeatureRegistryFromRoot();
-        if (!reg) {
+        if (patchedFeatureRegistry || patchedRegistryProto) return true;
+        const found = findFeatureRegistryFromRoot();
+        if (!found || !found.reg) {
             if (attempt < 15) {
                 clearTimeout(cmsRetryTimer);
                 cmsRetryTimer = setTimeout(() => enableDomContextMenuOverride(attempt + 1), 350);
@@ -8131,26 +8169,53 @@ function getDynamicProductUiTranslation(value, node = null) {
             return false;
         }
         try {
+            const { reg, providerFiber } = found;
             const cms = reg.get('contextMenuSystem');
             if (!cms || typeof cms !== 'object') return false;
-            origUseNativeMenu = cms.useNativeMenu;
-            origFeatureRegistryGet = reg.get;
             patchedFeatureRegistry = reg;
-            try { cms.useNativeMenu = false; } catch (e) {}
-            reg.get = function(key) {
-                const res = origFeatureRegistryGet.apply(this, arguments);
-                if (key === 'contextMenuSystem' && res && typeof res === 'object') {
-                    if (res.useNativeMenu !== false) {
-                        try {
-                            res.useNativeMenu = false;
-                        } catch (e) {
-                            return Object.assign({}, res, { useNativeMenu: false });
+            patchedProviderFiber = providerFiber;
+
+            const proto = Object.getPrototypeOf(reg);
+            if (proto && proto !== Object.prototype && typeof proto.get === 'function') {
+                // 类实例（如 Doa）：直接在原型层拦截 get，彻底免疫 Mendel flags 异步重载后新建 Doa 实例
+                patchedRegistryProto = proto;
+                origProtoGet = proto.get;
+                proto.get = function(key) {
+                    const res = origProtoGet.apply(this, arguments);
+                    if (key === 'contextMenuSystem' && res && typeof res === 'object') {
+                        return wrapContextMenuResult(res);
+                    }
+                    return res;
+                };
+            } else {
+                origFeatureRegistryGet = reg.get;
+                reg.get = function(key) {
+                    const res = origFeatureRegistryGet.apply(this, arguments);
+                    if (key === 'contextMenuSystem' && res && typeof res === 'object') {
+                        if (res.useNativeMenu !== false) {
+                            try {
+                                mutatedCmsEntries.push([res, res.useNativeMenu]);
+                                res.useNativeMenu = false;
+                            } catch (e) {
+                                return wrapContextMenuResult(res);
+                            }
                         }
                     }
-                }
-                return res;
-            };
-            refreshMountedContextMenuWrappers();
+                    return res;
+                };
+            }
+
+            if (cms.useNativeMenu !== false) {
+                try {
+                    mutatedCmsEntries.push([cms, cms.useNativeMenu]);
+                    cms.useNativeMenu = false;
+                } catch (e) {}
+            }
+
+            const refreshedViaProvider = triggerFeatureProviderRefresh(providerFiber);
+            if (!refreshedViaProvider) {
+                refreshMountedContextMenuWrappers();
+            }
             return true;
         } catch (e) {
             return false;
@@ -8160,20 +8225,30 @@ function getDynamicProductUiTranslation(value, node = null) {
     function restoreNativeContextMenuOverride() {
         clearTimeout(cmsRetryTimer);
         cmsRetryTimer = null;
-        if (!patchedFeatureRegistry) return;
+        if (!patchedFeatureRegistry && !patchedRegistryProto) return;
         try {
-            const reg = patchedFeatureRegistry;
-            if (typeof origFeatureRegistryGet === 'function') {
-                reg.get = origFeatureRegistryGet;
+            const liveFound = findFeatureRegistryFromRoot();
+            const providerFiber = (liveFound && liveFound.providerFiber) || patchedProviderFiber;
+            if (patchedRegistryProto && typeof origProtoGet === 'function') {
+                patchedRegistryProto.get = origProtoGet;
             }
-            const cms = reg.get('contextMenuSystem');
-            if (cms && typeof cms === 'object' && origUseNativeMenu !== null) {
-                try { cms.useNativeMenu = origUseNativeMenu; } catch (e) {}
+            if (patchedFeatureRegistry && typeof origFeatureRegistryGet === 'function') {
+                patchedFeatureRegistry.get = origFeatureRegistryGet;
             }
+            for (const [cmsObj, origVal] of mutatedCmsEntries) {
+                try { cmsObj.useNativeMenu = origVal; } catch (e) {}
+            }
+            mutatedCmsEntries = [];
+            clonedCmsMap = new WeakMap();
+            patchedRegistryProto = null;
+            origProtoGet = null;
             patchedFeatureRegistry = null;
             origFeatureRegistryGet = null;
-            origUseNativeMenu = null;
-            refreshMountedContextMenuWrappers();
+            patchedProviderFiber = null;
+            const refreshedViaProvider = triggerFeatureProviderRefresh(providerFiber);
+            if (!refreshedViaProvider) {
+                refreshMountedContextMenuWrappers();
+            }
         } catch (e) {}
     }
 

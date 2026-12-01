@@ -41,7 +41,7 @@ const MOCK_STATE = {
     lastError: '',
   },
   shortcuts: { supported: true, anyConfigured: true, dedicatedConfigured: true, officialConfigured: true, shortcuts: [] },
-  desktop: { installed: false, clientVersion: '2.36.0', writable: true },
+  desktop: { installed: false, clientVersion: '2.37.0', writable: true },
   cnToolkit: {
     hasCn: false,
     hasFileReveal: false,
@@ -337,7 +337,7 @@ const server = http.createServer((req, res) => {
     const embedded = url.searchParams.get('embedded') === '1';
     const theme = url.searchParams.get('theme') === 'light' ? 'light' : 'dark';
     const injectedHtml = panelHtml
-      .replace('<html lang="zh-CN">', `<html lang="zh-CN" data-theme="${theme}">`)
+      .replace('<html lang="zh-CN">', `<html lang="zh-CN" data-theme="${theme}" data-color-mode="${theme}">`)
       .replace('<script src="/preload.js"></script>', '')
       .replace('<body>', `<body class="${embedded ? 'kd-embedded' : ''}">`);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -489,26 +489,28 @@ try {
 
   const report = { panelMeasurements: [], composerCheck: null };
 
-  // 1. 测试面板多视口 + 深浅双色零滑动与零横向溢出
+  // 1. 测试面板三分页多视口 + 深浅双色、零横向溢出、顶栏零横跳与工具/维护一屏容纳
   const viewports = [
-    { name: 'float-404x542-dark', w: 404, h: 542, embedded: true, theme: 'dark', shot: true },
-    { name: 'float-404x542-light', w: 404, h: 542, embedded: true, theme: 'light', shot: false },
-    { name: 'narrow-340x640-dark', w: 340, h: 640, embedded: true, theme: 'dark', shot: false },
-    { name: 'wide-620x720-dark', w: 620, h: 720, embedded: false, theme: 'dark', shot: false },
+    { name: 'float-404x546-dark', w: 404, h: 546, embedded: true, theme: 'dark', shotPrefix: 'v2310-panel-dark' },
+    { name: 'float-404x546-light', w: 404, h: 546, embedded: true, theme: 'light', shotPrefix: 'v2310-panel-light' },
+    { name: 'narrow-340x640-dark', w: 340, h: 640, embedded: true, theme: 'dark', shotPrefix: '' },
+    { name: 'wide-620x720-dark', w: 620, h: 720, embedded: false, theme: 'dark', shotPrefix: '' },
   ];
 
   for (const vp of viewports) {
     await openUrl(`http://127.0.0.1:${port}/panel?embedded=${vp.embedded ? 1 : 0}&theme=${vp.theme}`, vp.w, vp.h);
-    const mSettings = await evalJs(`(() => ({
+    const mFeatures = await evalJs(`(() => ({
       scrollH: document.documentElement.scrollHeight,
       clientH: document.documentElement.clientHeight,
       scrollW: document.documentElement.scrollWidth,
       clientW: document.documentElement.clientWidth,
       headerH: Math.round(document.querySelector('.shell-header')?.getBoundingClientRect()?.height || 0),
-      card1H: Math.round(document.getElementById('card-desktop-mount')?.getBoundingClientRect()?.height || 0),
-      card2H: Math.round(document.getElementById('card-cn-features')?.getBoundingClientRect()?.height || 0),
+      tabSegLeft: Math.round(document.getElementById('panel-tab-seg')?.getBoundingClientRect()?.left || 0),
+      setupOpen: document.getElementById('cdp-setup-wrap')?.classList?.contains('open'),
     }))()`);
-    if (vp.shot) await saveShot('v221-panel-settings-dark.png');
+    assert.equal(mFeatures.scrollW <= mFeatures.clientW, true, `${vp.name} 功能页不得横向溢出`);
+    assert.equal(mFeatures.setupOpen, false, `${vp.name} 健康态顶部引导条应折叠为 0px`);
+    if (vp.shotPrefix) await saveShot(`${vp.shotPrefix}-features.png`);
 
     // 切到工具分页
     await evalJs(`document.getElementById('tab-btn-tools').click()`);
@@ -518,12 +520,38 @@ try {
       clientH: document.documentElement.clientHeight,
       scrollW: document.documentElement.scrollWidth,
       clientW: document.documentElement.clientWidth,
+      tabSegLeft: Math.round(document.getElementById('panel-tab-seg')?.getBoundingClientRect()?.left || 0),
       hmCells: document.querySelectorAll('#usage-heatmap .hm-cell').length,
       brainText: document.getElementById('brain-clean-btn')?.textContent?.trim(),
     }))()`);
-    if (vp.shot) await saveShot('v221-panel-tools-dark.png');
+    assert.equal(mTools.scrollW <= mTools.clientW, true, `${vp.name} 工具页不得横向溢出`);
+    assert.equal(mTools.tabSegLeft, mFeatures.tabSegLeft, `${vp.name} 切到工具页顶栏分段控件不得横跳`);
+    if (vp.w === 404 && vp.h === 546) {
+      assert.ok(mTools.scrollH <= mTools.clientH, `${vp.name} 工具页必须一屏装全不裁切图例 (scrollH=${mTools.scrollH} vs clientH=${mTools.clientH})`);
+    }
+    if (vp.shotPrefix) await saveShot(`${vp.shotPrefix}-tools.png`);
 
-    report.panelMeasurements.push({ viewport: vp.name, settings: mSettings, tools: mTools });
+    // 切到维护分页
+    await evalJs(`document.getElementById('tab-btn-maint').click()`);
+    await new Promise((r) => setTimeout(r, 300));
+    const mMaint = await evalJs(`(() => ({
+      scrollH: document.documentElement.scrollHeight,
+      clientH: document.documentElement.clientHeight,
+      scrollW: document.documentElement.scrollWidth,
+      clientW: document.documentElement.clientWidth,
+      tabSegLeft: Math.round(document.getElementById('panel-tab-seg')?.getBoundingClientRect()?.left || 0),
+      gridBtns: document.querySelectorAll('.maint-btn-grid > button').length,
+      clientVer: document.getElementById('info-client-ver')?.textContent?.trim(),
+    }))()`);
+    assert.equal(mMaint.scrollW <= mMaint.clientW, true, `${vp.name} 维护页不得横向溢出`);
+    assert.equal(mMaint.tabSegLeft, mFeatures.tabSegLeft, `${vp.name} 切到维护页顶栏分段控件不得横跳`);
+    assert.equal(mMaint.gridBtns, 4, '维护页快捷操作必须保持 2×2 完整对称');
+    if (vp.w === 404 && vp.h === 546) {
+      assert.ok(mMaint.scrollH <= mMaint.clientH, `${vp.name} 维护页必须一屏装全不裁切信息行 (scrollH=${mMaint.scrollH} vs clientH=${mMaint.clientH})`);
+    }
+    if (vp.shotPrefix) await saveShot(`${vp.shotPrefix}-maint.png`);
+
+    report.panelMeasurements.push({ viewport: vp.name, features: mFeatures, tools: mTools, maint: mMaint });
   }
 
   // 2. 测试底栏微徽标（周+5h）+ 重构 Antigravity 风格上下文显示 + 浮层互斥
@@ -604,12 +632,13 @@ try {
 
   // 核心断言
   for (const pm of report.panelMeasurements) {
-    assert.ok(pm.settings.scrollW <= pm.settings.clientW, `${pm.viewport} 设置页出现横向溢出`);
+    assert.ok(pm.features.scrollW <= pm.features.clientW, `${pm.viewport} 功能页出现横向溢出`);
     assert.ok(pm.tools.scrollW <= pm.tools.clientW, `${pm.viewport} 工具页出现横向溢出`);
+    assert.ok(pm.maint.scrollW <= pm.maint.clientW, `${pm.viewport} 维护页出现横向溢出`);
     assert.equal(pm.tools.hmCells, 84, '12周热力图必须渲染 84 格');
   }
-  const floatDark = report.panelMeasurements.find((p) => p.viewport === 'float-404x542-dark');
-  console.log(`404x542 Settings scrollHeight=${floatDark.settings.scrollH} vs clientHeight=${floatDark.settings.clientH}`);
+  const floatDark = report.panelMeasurements.find((p) => p.viewport === 'float-404x546-dark');
+  console.log(`404x546 Features=${floatDark.features.scrollH}/${floatDark.features.clientH}, Tools=${floatDark.tools.scrollH}/${floatDark.tools.clientH}, Maint=${floatDark.maint.scrollH}/${floatDark.maint.clientH}`);
   assert.deepEqual(domOrder.children.slice(0, 4), ['speed', 'quota-badge', 'ring', 'permissions-selector-trigger']);
   assert.equal(domOrder.speedText, '143t/s');
   assert.equal(quotaPopOpen, true);

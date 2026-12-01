@@ -649,18 +649,20 @@ function makeMockState(overrides = {}) {
     assert.equal(sr.getElementById('cn-clean-reply-rule').checked, true, '简洁排版防刷屏开关默认应勾选');
     assert.equal(sr.getElementById('cdp-setup-wrap').classList.contains('open'), false, '正常已开启态应自动收起引导区');
     assert.equal(sr.getElementById('cn-thought-opts-wrap').classList.contains('open'), false, '思考引擎子选项默认应折叠以保证首屏零滑动');
-    assert.equal(sr.getElementById('pane-settings').classList.contains('hidden'), false, '默认应停留在设置分页');
+    assert.equal(sr.getElementById('pane-features').classList.contains('hidden'), false, '默认应停留在功能分页');
     assert.equal(sr.getElementById('pane-tools').classList.contains('hidden'), true, '工具分页默认应隐藏');
+    assert.equal(sr.getElementById('pane-maint').classList.contains('hidden'), true, '维护分页默认应隐藏');
+    assert.ok(sr.getElementById('cdp-enable-quota-badge'), '功能页应直接包含底栏配额微徽标开关');
 
-    // 验证「设置 | 工具」双分页切换与懒加载
+    // 验证「功能 | 工具 | 维护」三分页切换与懒加载
     sr.getElementById('tab-btn-tools').click();
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(sr.getElementById('pane-tools').classList.contains('hidden'), false, '切换到工具分页后应显示工具页');
-    assert.equal(sr.getElementById('pane-settings').classList.contains('hidden'), true, '切换到工具分页后设置页应隐藏');
+    assert.equal(sr.getElementById('pane-features').classList.contains('hidden'), true, '切换到工具分页后功能页应隐藏');
     assert.ok(calls.some((c) => c.action === 'usage.stats'), '首次进入工具页应懒加载本机用量统计');
     assert.ok(calls.some((c) => c.action === 'brain.scan'), '首次进入工具页应懒加载脑区缓存扫描');
-    sr.getElementById('tab-btn-settings').click();
-    assert.equal(sr.getElementById('pane-settings').classList.contains('hidden'), false);
+    sr.getElementById('tab-btn-features').click();
+    assert.equal(sr.getElementById('pane-features').classList.contains('hidden'), false);
 
     // 验证思考「调整引擎」折叠与展开
     sr.getElementById('cn-thought-config-toggle').click();
@@ -668,10 +670,9 @@ function makeMockState(overrides = {}) {
     sr.getElementById('cn-thought-config-toggle').click();
     assert.equal(sr.getElementById('cn-thought-opts-wrap').classList.contains('open'), false, '再次点击应平滑收起');
 
-    // 展开模块与维护折叠区，验证底栏配额微徽标开关、重新同步模块与安全确认（含 350ms 防连点保护）
-    sr.getElementById('cdp-maint-toggle').click();
-    assert.equal(sr.getElementById('cdp-maint-wrap').classList.contains('open'), true);
-    assert.ok(sr.getElementById('cdp-enable-quota-badge'), '维护区应包含底栏配额微徽标开关');
+    // 切换至维护分页，验证重新同步模块与安全确认（含 350ms 防连点保护）
+    sr.getElementById('tab-btn-maint').click();
+    assert.equal(sr.getElementById('pane-maint').classList.contains('hidden'), false, '切换到维护分页后应显示维护页');
     sr.getElementById('cdp-sync-btn').click();
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(calls.some((c) => c.action === 'cdp.reinject'));
@@ -773,6 +774,9 @@ function makeMockState(overrides = {}) {
       },
     };
 
+    // 预置旧版隐式 pinned:true 几何缓存，验证迁移后保留宽高但解除默认锁定
+    storage.set('kd_float_win_v1', JSON.stringify({ width: 420, height: 580, dock: 'right', pinned: true }));
+
     const bundle = mainHost.buildRendererInjectionBundle();
     vm.runInNewContext(bundle, win);
     await new Promise((r) => setTimeout(r, 50));
@@ -833,6 +837,12 @@ function makeMockState(overrides = {}) {
     assert.ok(fwWin && !fwWin.classList.contains('hidden'));
     assert.ok(fwWin.innerHTML.includes('Kupa CN Toolkit'), '悬浮窗标题应显示 Kupa CN Toolkit');
 
+    // 默认应为未固定态（旧缓存迁移后保留宽度 420px，并解除默认锁定）
+    const pinBtn = sr.getElementById('kd-fw-pin-btn');
+    assert.equal(fwWin.style.width, '420px', '迁移旧几何缓存应保留自定义宽度');
+    assert.equal(pinBtn.classList.contains('on'), false, '悬浮窗默认不应锁定');
+    assert.equal(pinBtn.getAttribute('aria-pressed'), 'false', '默认 aria-pressed 应为 false');
+
     sr.getElementById('cn-thought-config-toggle').click();
     const modelTrigger = sr.getElementById('cn-thought-model-trigger');
     modelTrigger.click();
@@ -843,12 +853,31 @@ function makeMockState(overrides = {}) {
     sr.getElementById('kd-fw-snap-btn').click();
     assert.equal(sr.getElementById('cn-thought-model-panel-wrap').classList.contains('open'), false, '捕获阶段应自动收起模型下拉菜单');
 
-    // 拖拽 blur 复位
+    // 默认未固定态点击外部应平滑收起
+    win.dispatchEvent({ type: 'pointerdown', target: doc.body });
+    assert.equal(fwWin.getAttribute('data-state'), 'closing', '默认未固定态点击外部应平滑退场');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(fwWin.classList.contains('hidden'), true);
+
+    // 重新打开并手动点击固定按钮：点击外部不应收起，Esc 仍可关闭
+    tbBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    pinBtn.click();
+    assert.equal(pinBtn.classList.contains('on'), true, '手动点击固定后应高亮');
+    assert.equal(pinBtn.getAttribute('aria-pressed'), 'true');
+    const savedGeo = JSON.parse(win.localStorage.getItem('kd_float_win_v1'));
+    assert.equal(savedGeo.pinned, true);
+    assert.equal(savedGeo.pinPrefV2, true);
+    win.dispatchEvent({ type: 'pointerdown', target: doc.body });
+    assert.equal(fwWin.classList.contains('hidden'), false, '已固定态点击外部不应收起');
+
+    // 拖拽 blur 复位（已固定态下 blur 仅结束拖拽不关闭窗口）
     const chrome = sr.getElementById('kd-fw-chrome');
     chrome.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', clientX: 900, clientY: 50, target: chrome });
     assert.equal(chrome.classList.contains('dragging'), true);
     win.dispatchEvent({ type: 'blur' });
     assert.equal(chrome.classList.contains('dragging'), false);
+    assert.equal(fwWin.classList.contains('hidden'), false);
 
     // 0x0 隐藏工具栏兜底挂载
     toolbar.rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
@@ -860,16 +889,9 @@ function makeMockState(overrides = {}) {
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(doc.querySelector('[data-kupadesk-topbar="fallback"]'), null);
 
-    // Esc 关闭悬浮窗（先退场 closing，动画结束后 hidden）+ 未固定点击外部收起
+    // Esc 关闭悬浮窗（先退场 closing，动画结束后 hidden）
     doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
     assert.equal(fwWin.getAttribute('data-state'), 'closing', 'Esc 关闭应先进入平滑退场态');
-    await new Promise((r) => setTimeout(r, 200));
-    assert.equal(fwWin.classList.contains('hidden'), true);
-    tbBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
-    sr.getElementById('kd-fw-pin-btn').click();
-    win.dispatchEvent({ type: 'pointerdown', target: doc.body });
-    assert.equal(fwWin.getAttribute('data-state'), 'closing', '未固定态点击外部应平滑退场');
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(fwWin.classList.contains('hidden'), true);
 

@@ -31,7 +31,7 @@
     let currentTheme = 'dark';
 
     function loadFloatGeo() {
-      const def = { width: 404, height: 580, left: null, top: null, dock: 'right', pinned: true };
+      const def = { width: 404, height: 580, left: null, top: null, dock: 'right', pinned: false, pinPrefV2: true };
       try {
         const raw = window.localStorage?.getItem(FLOAT_STORAGE_KEY);
         if (!raw) return def;
@@ -43,7 +43,8 @@
           left: Number.isFinite(Number(parsed.left)) ? Number(parsed.left) : null,
           top: Number.isFinite(Number(parsed.top)) ? Number(parsed.top) : null,
           dock: ['right', 'left', 'float'].includes(parsed.dock) ? parsed.dock : 'right',
-          pinned: parsed.pinned !== false,
+          pinned: parsed.pinPrefV2 === true ? parsed.pinned === true : false,
+          pinPrefV2: true,
         };
       } catch (_e) {
         return def;
@@ -555,8 +556,28 @@
         min-height: 0;
         overflow-y: auto;
         overflow-x: hidden;
+        scrollbar-gutter: stable;
         position: relative;
         background: var(--pi-bg);
+      }
+      .kd-fw-scroll::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      .kd-fw-scroll::-webkit-scrollbar-button {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+      .kd-fw-scroll::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--pi-fg) 20%, transparent);
+        border-radius: 999px;
+      }
+      .kd-fw-scroll::-webkit-scrollbar-thumb:hover {
+        background: color-mix(in srgb, var(--pi-fg) 34%, transparent);
+      }
+      .kd-fw-scroll::-webkit-scrollbar-track {
+        background: transparent;
       }
       .kd-panel-body {
         min-height: 100%;
@@ -1155,7 +1176,7 @@
                 <path d="M9.5 2.5v11"/>
               </svg>
             </button>
-            <button type="button" class="kd-fw-btn on" id="kd-fw-pin-btn" data-fw-act="toggle-pin" aria-pressed="true" title="已固定（点击外部不自动收起）">
+            <button type="button" class="kd-fw-btn" id="kd-fw-pin-btn" data-fw-act="toggle-pin" aria-pressed="false" title="未固定（点击外部自动收起）">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M5.5 2.5h5l-.8 4 1.8 1.8V9.5H8.6v3.7l-.6.8-.6-.8V9.5H4.5V8.3l1.8-1.8z"/>
               </svg>

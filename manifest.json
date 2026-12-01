@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.9",
-  "tag": "v2.3.9",
-  "publishedAt": "2026-12-01T03:34:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.9/kupa-cn-toolkit-v2.3.9.zip",
-  "sha256": "c4f52e98e281f819029c16d42ea9fcabfd63803ff50cef206edaeee4ee084458",
-  "size": 608469,
+  "version": "2.3.10",
+  "tag": "v2.3.10",
+  "publishedAt": "2026-12-01T04:14:20.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.10/kupa-cn-toolkit-v2.3.10.zip",
+  "sha256": "2d60db6c7b713f745a71919a7c1cc2b8647105ed035572d241dd124ec6969235",
+  "size": 610887,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.9：适配 Antigravity 2.37.0 补齐 39 条新增静态文案与动态模板汉化（含 Thinking for Ns… 省略号修复）；移除客户端已原生内置的长任务提醒模块，彻底移除受工作区边界限制的本地 MCP 复合加速模块以减负省 Token；修订简洁排版防刷屏规则（明确豁免过程汇报、按场景安排结论位置、文末核心文件限 8 个并支持旧默认规则无损自动升级）。"
+  "changelog": "Kupa CN Toolkit v2.3.10：全新「功能 | 工具 | 维护」三分页面板重构（11 项功能按「汉化与翻译 / 界面与效率 / 规范与安全」平铺分组、工具页数据优先并整屏零截断、维护页收归低频操作与 2×2 版本诊断卡片、统一无箭头滚动条且切页零位移）；根治右键菜单在 Mendel 异步重载后回退英文原生菜单的问题（原型级补丁 Doa.prototype.get + 补齐「对话链接」词条）；悬浮窗默认改为未固定状态（点击外部自动收起，并平滑迁移旧几何缓存）。"
 }

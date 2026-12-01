@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.9';
+  const PANEL_CTRL_VERSION = '2.3.10';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -30,13 +30,14 @@
         ? root.getElementById(id)
         : root.querySelector(`[id="${id}"]`);
 
+    const TAB_ORDER = ['features', 'tools', 'maint'];
+
     const ui = {
       data: null,
       etag: '',
-      activeTab: 'settings', // 'settings' | 'tools'
+      activeTab: 'features', // 'features' | 'tools' | 'maint'
       toastTimer: null,
       toastBumpTimer: null,
-      maintOpen: false,
       thoughtConfigOpen: false,
       cnNeedsReload: false,
       activeConfirm: '', // '' | 'mainRestart' | 'advRestart' | 'releaseRestart' | 'restore' | 'cleanBrain'
@@ -48,6 +49,7 @@
       dismissedReleaseVersion: '',
       usageData: null,
       usageLoadedAt: 0,
+      usageRefreshing: false,
       brainData: null,
       brainLoadedAt: 0,
       brainScanning: false,
@@ -336,16 +338,22 @@
       return `${b} B`;
     }
 
-    async function loadUsageStats({ force = false } = {}) {
+    async function loadUsageStats({ force = false, silent = true } = {}) {
+      if (ui.usageRefreshing && !force) return;
+      ui.usageRefreshing = true;
+      if (ui.data) renderToolsTab();
       try {
         const res = await apiGet(`/api/usage/stats${force ? '?force=1' : ''}`);
         if (res && typeof res === 'object') {
           ui.usageData = res;
           ui.usageLoadedAt = Date.now();
-          if (ui.data) renderToolsTab();
+          if (!silent) toast('用量统计已刷新', 'success');
         }
-      } catch {
-        // 静默兜底
+      } catch (err) {
+        if (!silent) toast(`刷新用量失败：${err.message}`, 'error');
+      } finally {
+        ui.usageRefreshing = false;
+        if (ui.data) renderToolsTab();
       }
     }
 
@@ -373,8 +381,14 @@
       }
     }
 
+    function normalizeTabName(raw) {
+      if (raw === 'tools') return 'tools';
+      if (raw === 'maint') return 'maint';
+      return 'features';
+    }
+
     function setActiveTab(nextTab, { focusTab = false } = {}) {
-      const target = nextTab === 'tools' ? 'tools' : 'settings';
+      const target = normalizeTabName(nextTab);
       if (ui.activeTab !== target) {
         ui.activeTab = target;
         resetConfirms();
@@ -395,37 +409,29 @@
         renderToolsTab();
       }
       if (focusTab) {
-        $(target === 'tools' ? 'tab-btn-tools' : 'tab-btn-settings')?.focus();
+        $(`tab-btn-${target}`)?.focus();
       }
     }
 
     function renderTabs() {
       const seg = $('panel-tab-seg');
-      const isTools = ui.activeTab === 'tools';
       if (seg) {
         seg.dataset.active = ui.activeTab;
-        const btnS = $('tab-btn-settings');
-        const btnT = $('tab-btn-tools');
-        if (btnS) {
-          btnS.classList.toggle('on', !isTools);
-          btnS.setAttribute('aria-selected', String(!isTools));
-          btnS.setAttribute('tabindex', isTools ? '-1' : '0');
-        }
-        if (btnT) {
-          btnT.classList.toggle('on', isTools);
-          btnT.setAttribute('aria-selected', String(isTools));
-          btnT.setAttribute('tabindex', isTools ? '0' : '-1');
+        for (const key of TAB_ORDER) {
+          const btn = $(`tab-btn-${key}`);
+          if (!btn) continue;
+          const active = ui.activeTab === key;
+          btn.classList.toggle('on', active);
+          btn.setAttribute('aria-selected', String(active));
+          btn.setAttribute('tabindex', active ? '0' : '-1');
         }
       }
-      const paneS = $('pane-settings');
-      const paneT = $('pane-tools');
-      if (paneS) {
-        paneS.classList.toggle('hidden', isTools);
-        paneS.classList.toggle('active', !isTools);
-      }
-      if (paneT) {
-        paneT.classList.toggle('hidden', !isTools);
-        paneT.classList.toggle('active', isTools);
+      for (const key of TAB_ORDER) {
+        const pane = $(`pane-${key}`);
+        if (!pane) continue;
+        const active = ui.activeTab === key;
+        pane.classList.toggle('hidden', !active);
+        pane.classList.toggle('active', active);
       }
     }
 
@@ -439,7 +445,7 @@
       const dot = $('status-dot');
       const pill = $('status-pill');
       dot.className = 'status-dot';
-      pill.className = 'status-pill';
+      pill.className = 'status-pill status-pill-btn';
 
       const hasInjectError = Boolean(
         cdp.connected && (Number(cdp.failedCount || 0) > 0 || (Number(cdp.attachedCount || 0) === 0 && cdp.lastError))
@@ -464,22 +470,22 @@
       }
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
-      const dictVer = cn.bundledCnVersion || '2.36.0';
+      const dictVer = cn.bundledCnVersion || '2.37.0';
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
       const showMeta = Boolean(!cdp.connected || hasInjectError);
       metaEl.classList.toggle('hidden', !showMeta);
       metaEl.textContent = hasInjectError
-        ? `${verTag} · 增强加载异常，可点「重新同步模块」重试`
+        ? `${verTag} · 增强加载异常，可切至「维护」重新同步`
         : `${verTag} · 重启一次即可启用免改包增强`;
       metaEl.title = `${verTag} · 工具箱 v${toolVer} · 词库 v${dictVer}${cdp.port ? ` · 端口 :${cdp.port}` : ''}`;
 
       const refreshBtn = $('refresh-status-btn');
-      const hideRefresh = Boolean(cdp.connected && !hasInjectError && !ui.maintOpen && ui.activeTab !== 'tools' && !ui.refreshing);
-      refreshBtn.classList.toggle('hidden', hideRefresh);
-      refreshBtn.classList.toggle('spinning', ui.refreshing);
-      refreshBtn.disabled = ui.refreshing;
+      if (refreshBtn) {
+        refreshBtn.classList.toggle('spinning', ui.refreshing);
+        refreshBtn.disabled = ui.refreshing;
+      }
     }
 
     function renderToolsTab() {
@@ -513,6 +519,7 @@
         if (ui.brainScanning && !b) {
           if (reclaimBadge) reclaimBadge.classList.add('hidden');
           catList.innerHTML = '';
+          catList.classList.add('hidden');
           cleanBtn.disabled = true;
           cleanBtn.innerHTML = `${SPINNER_HTML}<span>正在扫描可释放空间…</span>`;
         } else if (b) {
@@ -525,21 +532,25 @@
             }
           }
           const cats = Array.isArray(b.categories) ? b.categories.filter((c) => c.bytes > 0) : [];
-          catList.innerHTML = cats.length
-            ? cats
-                .map(
-                  (c) =>
-                    `<span class="brain-cat-pill">${esc(c.label)} <strong class="tabular-nums">${esc(formatBytesCompact(c.bytes))}</strong></span>`
-                )
-                .join('')
-            : '<span class="brain-cat-pill">脑区很干净，暂无可回收临时缓存</span>';
+          if (cats.length > 0) {
+            catList.classList.remove('hidden');
+            catList.innerHTML = cats
+              .map(
+                (c) =>
+                  `<span class="brain-cat-pill">${esc(c.label)} <strong class="tabular-nums">${esc(formatBytesCompact(c.bytes))}</strong></span>`
+              )
+              .join('');
+          } else {
+            catList.innerHTML = '';
+            catList.classList.add('hidden');
+          }
           const busyClean = ui.busyAction === 'cleanBrain';
           cleanBtn.disabled = Boolean(busyClean || ui.busyAction || reclaim < 1024);
           cleanBtn.innerHTML = busyClean
             ? `${SPINNER_HTML}<span>正在安全清理…</span>`
             : reclaim >= 1024
               ? `清理可回收缓存（${formatBytesCompact(reclaim)}）`
-              : '暂无可回收缓存';
+              : '脑区很干净，暂无可回收缓存';
           const confText = $('brain-clean-confirm-text');
           if (confText && reclaim >= 1024) {
             confText.textContent = `将清理 ${b.cleanableConversationCount || 0} 个历史会话的临时缓存（约 ${formatBytesCompact(reclaim)}），近 24 小时活跃会话、完整对话日志、Markdown 产物与上传附件均严格保留。`;
@@ -547,6 +558,7 @@
         } else {
           if (reclaimBadge) reclaimBadge.classList.add('hidden');
           catList.innerHTML = '';
+          catList.classList.add('hidden');
           cleanBtn.disabled = false;
           cleanBtn.textContent = '扫描可释放空间';
         }
@@ -559,6 +571,12 @@
       }
 
       // 本机 12 周用量热力图与缓存节省
+      const usageRefreshBtn = $('usage-refresh-btn');
+      if (usageRefreshBtn) {
+        usageRefreshBtn.classList.toggle('spinning', ui.usageRefreshing);
+        usageRefreshBtn.disabled = ui.usageRefreshing;
+      }
+
       const rawDrop = u?.recentCacheDrop || null;
       const todayHit = Number.isFinite(Number(u?.today?.cacheHitRate)) ? Number(u.today.cacheHitRate) : 100;
       const dropTs = rawDrop?.at ? Date.parse(rawDrop.at) : NaN;
@@ -573,6 +591,7 @@
         setCollapse(dropWrap, Boolean(drop));
       }
 
+      const hmEl = $('usage-heatmap');
       if (u) {
         const rawHit = u.last7d?.requests > 0 ? u.last7d?.cacheHitRate : u.total?.cacheHitRate;
         const hitRate = Number.isFinite(Number(rawHit)) ? Number(rawHit) : 0;
@@ -600,7 +619,6 @@
           hmMeta.textContent = `本机累计 ${formatTokensCompact(u.total?.totalTokens)} Token · ${u.trackedConversations || 0} 个会话`;
         }
 
-        const hmEl = $('usage-heatmap');
         if (hmEl && Array.isArray(u.heatmap)) {
           const hmKey = `${u.updatedAt || ''}:${u.heatmap.length}`;
           if (hmEl.dataset.hmKey !== hmKey) {
@@ -616,6 +634,9 @@
               .join('');
           }
         }
+      } else if (hmEl && hmEl.dataset.hmKey !== 'skeleton') {
+        hmEl.dataset.hmKey = 'skeleton';
+        hmEl.innerHTML = '<span class="hm-cell skel-cell"></span>'.repeat(84);
       }
     }
 
@@ -761,7 +782,7 @@
       const ruleOk = Boolean(cn.hasCnLanguageRule);
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
 
-      // 卡片 1：桌面实时增强
+      // 维护卡 1：桌面实时增强状态
       const dsBadge = $('desktop-mount-badge');
       const dsSub = $('desktop-mount-sub');
       const dsHint = $('desktop-mount-hint');
@@ -776,25 +797,28 @@
         dsBadge.textContent = '已开启';
         const winPart = attachedCount > 0 ? `${attachedCount} 个窗口生效 · ` : '';
         dsSub.textContent = legacyPatched
-          ? '已开启（检测到旧版补丁残留，可在维护中一键清理）'
+          ? '已开启（检测到旧版补丁残留，可在下方一键清理）'
           : `${winPart}免改原文件，更新不丢失`;
       } else if (hasInjectError) {
         dsBadge.classList.add('warn');
         dsBadge.textContent = '加载异常';
-        dsSub.textContent = cdp.lastError || '部分模块加载失败，请展开维护点击「重新同步模块」';
+        dsSub.textContent = cdp.lastError || '部分模块加载失败，请点击下方「重新同步模块」';
       } else {
         dsBadge.classList.add('warn');
         dsBadge.textContent = '未开启';
         dsSub.textContent = '重启一次即可开启免改包中文增强与底栏监控';
       }
 
+      // 全局未开启/异常引导条（健康态完全折叠为 0px）
       const showSetup = !cdpConnected;
       setCollapse($('cdp-setup-wrap'), showSetup);
       if (showSetup) {
+        $('cdp-alert-title').textContent = legacyPatched ? '检测到旧版补丁，建议切换免改包增强' : '桌面实时增强未开启';
+        $('cdp-alert-badge').textContent = legacyPatched ? '旧版补丁' : '需重启';
         $('cdp-mac-cmd-row').classList.toggle('hidden', !isMac);
         dsHint.textContent = isMac
           ? '点击「重启客户端并开启」立即生效，或复制下方终端命令启动。'
-          : '点击「重启并开启增强」会自动配置防覆盖快捷方式并重启一次。';
+          : '点击「重启并开启增强」自动配置防覆盖快捷方式并重启一次。';
         const primaryBtn = $('cdp-primary-btn');
         const busyRestart = ui.busyAction === 'restart';
         primaryBtn.innerHTML = busyRestart
@@ -808,13 +832,10 @@
       setCollapse($('cdp-restart-confirm-wrap'), showSetup && isConfirmOpen('mainRestart'), $('cdp-primary-btn'));
       $('cdp-confirm-restart-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
-      const maintToggle = $('cdp-maint-toggle');
-      maintToggle.setAttribute('aria-expanded', String(ui.maintOpen));
-      $('cdp-maint-toggle-text').textContent = legacyPatched ? '模块与清理' : '模块与维护';
-      setCollapse($('cdp-maint-wrap'), ui.maintOpen, maintToggle);
-
       $('cdp-preset-hint').classList.toggle('hidden', cdpConnected);
-      $('cdp-module-list').classList.toggle('dimmed', !cdpConnected);
+      for (const el of Array.from(root.querySelectorAll('[data-cdp-dep="1"]'))) {
+        el.classList.toggle('cdp-dimmed', !cdpConnected);
+      }
       $('cdp-enable-cn').checked = st.enableCn !== false;
       $('cdp-enable-ctx').checked = st.enableContextMonitor !== false;
       $('cdp-enable-quota-badge').checked = st.enableQuotaBadge !== false;
@@ -828,42 +849,61 @@
       cnReloadBtn.innerHTML = ui.busyAction === 'reload' ? `${SPINNER_HTML}<span>刷新中…</span>` : '立即刷新窗口';
 
       const syncBtn = $('cdp-sync-btn');
-      syncBtn.classList.toggle('hidden', !cdpConnected);
-      syncBtn.disabled = Boolean(ui.busyAction);
+      syncBtn.disabled = Boolean(!cdpConnected || ui.busyAction);
+      syncBtn.title = cdpConnected ? '重新下发全部增强模块到当前窗口' : '开启桌面实时增强后可用';
       syncBtn.innerHTML = ui.busyAction === 'sync' ? `${SPINNER_HTML}<span>同步中…</span>` : '重新同步模块';
 
       const reloadBtn = $('cdp-reload-pages-btn');
-      reloadBtn.classList.toggle('hidden', !cdpConnected);
-      reloadBtn.disabled = Boolean(ui.busyAction);
+      reloadBtn.disabled = Boolean(!cdpConnected || ui.busyAction);
+      reloadBtn.title = cdpConnected ? '刷新已挂载的 Antigravity 界面窗口' : '开启桌面实时增强后可用';
       reloadBtn.innerHTML = ui.busyAction === 'reload' ? `${SPINNER_HTML}<span>刷新中…</span>` : '刷新界面窗口';
 
+      const isMaintTab = ui.activeTab === 'maint';
       const advRestartBtn = $('cdp-restart-only-btn');
       advRestartBtn.disabled = Boolean(ui.busyAction);
-      setCollapse($('cdp-adv-restart-confirm-wrap'), ui.maintOpen && isConfirmOpen('advRestart'), advRestartBtn);
+      setCollapse($('cdp-adv-restart-confirm-wrap'), isMaintTab && isConfirmOpen('advRestart'), advRestartBtn);
       $('cdp-adv-confirm-restart-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
+      const showRestoreSc = Boolean(scConfigured && shortcuts.supported !== false);
+      $('maint-secondary-links').classList.toggle('hidden', !showRestoreSc);
       const restoreScBtn = $('cdp-restore-shortcuts-btn');
-      restoreScBtn.classList.toggle('hidden', !scConfigured || shortcuts.supported === false);
       restoreScBtn.disabled = Boolean(ui.busyAction);
 
       const showLegacyRow = Boolean(legacyPatched || cn.hasBackup);
       $('legacy-asar-row').classList.toggle('hidden', !showLegacyRow);
       const canRestoreAsar = Boolean(!cn.detectError && cn.writable !== false && showLegacyRow);
       $('cn-restore-official-btn').disabled = !canRestoreAsar || Boolean(ui.busyAction);
-      setCollapse($('cn-restore-confirm-wrap'), ui.maintOpen && showLegacyRow && isConfirmOpen('restore'), $('cn-restore-official-btn'));
+      setCollapse($('cn-restore-confirm-wrap'), isMaintTab && showLegacyRow && isConfirmOpen('restore'), $('cn-restore-official-btn'));
       $('cn-confirm-restore-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
       const rel = d.release || null;
+      const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
+      const dictVer = cn.bundledCnVersion || '2.37.0';
+      const relSuffix = rel?.pendingRestart
+        ? `已更新 v${rel.installedVersion}（待重启）`
+        : rel?.hasUpdate
+          ? `可升级 v${rel.latestVersion}`
+          : rel?.checkedAt > 0 && !rel?.lastError
+            ? '已是最新'
+            : '';
+
+      $('info-client-ver').textContent = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
+      $('info-plugin-ver').textContent = relSuffix ? `v${toolVer} · ${relSuffix}` : `v${toolVer}`;
+      $('info-dict-ver').textContent = `v${dictVer}`;
+      const chParts = [];
+      if (cdpConnected && cdp.port) chParts.push(`CDP :${cdp.port}`);
+      else chParts.push('未连接');
+      if (scConfigured) chParts.push('快捷方式已护航');
+      $('info-runtime-ch').textContent = chParts.join(' · ');
+
       const diagParts = [
         cliVer ? `Antigravity v${cliVer}` : 'Antigravity',
-        `工具箱 v${d.pluginVersion || PANEL_CTRL_VERSION}`,
-        `词库 v${cn.bundledCnVersion || '2.36.0'}`,
+        `工具箱 v${toolVer}`,
+        `词库 v${dictVer}`,
       ];
       if (cdpConnected && cdp.port) diagParts.push(`端口 :${cdp.port}`);
       if (scConfigured) diagParts.push('快捷方式已护航');
-      if (rel?.pendingRestart) diagParts.push(`已更新 v${rel.installedVersion}（待重启）`);
-      else if (rel?.hasUpdate) diagParts.push(`可升级 v${rel.latestVersion}`);
-      else if (rel?.checkedAt > 0 && !rel?.lastError) diagParts.push('已是最新');
+      if (relSuffix) diagParts.push(relSuffix);
       $('cdp-diag-line').textContent = diagParts.join(' · ');
 
       // 卡片 2：日常功能开关
@@ -1100,6 +1140,10 @@
     };
     document.addEventListener('keydown', docKeydownHandler, true);
 
+    $('status-pill')?.addEventListener('click', () => {
+      setActiveTab('maint');
+    });
+
     $('panel-tab-seg')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-panel-tab]');
       if (!btn) return;
@@ -1108,10 +1152,16 @@
     $('panel-tab-seg')?.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
-        if (e.key === 'Home') setActiveTab('settings', { focusTab: true });
-        else if (e.key === 'End') setActiveTab('tools', { focusTab: true });
-        else setActiveTab(ui.activeTab === 'settings' ? 'tools' : 'settings', { focusTab: true });
+        const curIdx = Math.max(0, TAB_ORDER.indexOf(ui.activeTab));
+        if (e.key === 'Home') setActiveTab(TAB_ORDER[0], { focusTab: true });
+        else if (e.key === 'End') setActiveTab(TAB_ORDER[TAB_ORDER.length - 1], { focusTab: true });
+        else if (e.key === 'ArrowRight') setActiveTab(TAB_ORDER[(curIdx + 1) % TAB_ORDER.length], { focusTab: true });
+        else setActiveTab(TAB_ORDER[(curIdx - 1 + TAB_ORDER.length) % TAB_ORDER.length], { focusTab: true });
       }
+    });
+
+    $('usage-refresh-btn')?.addEventListener('click', () => {
+      void loadUsageStats({ force: true, silent: false });
     });
 
     $('refresh-status-btn').addEventListener('click', async () => {
@@ -1119,11 +1169,7 @@
       ui.refreshing = true;
       renderHeader();
       try {
-        const tasks = [loadState({ force: true }), loadThoughtModels()];
-        if (ui.activeTab === 'tools') {
-          tasks.push(loadUsageStats({ force: true }), loadBrainScan());
-        }
-        await Promise.all(tasks);
+        await Promise.all([loadState({ force: true }), loadThoughtModels()]);
         toast('状态已更新', 'success');
       } catch (err) {
         toast(`刷新失败：${err.message}`, 'error');
@@ -1253,16 +1299,7 @@
 
     $('release-confirm-restart-btn').addEventListener('click', () => void executeCdpRestart('releaseRestart'));
 
-    // ---------- 卡片 1 事件 ----------
-    $('cdp-maint-toggle').addEventListener('click', () => {
-      ui.maintOpen = !ui.maintOpen;
-      if (!ui.maintOpen && (isConfirmOpen('advRestart') || isConfirmOpen('restore'))) {
-        resetConfirms();
-      }
-      renderHeader();
-      renderClientView();
-    });
-
+    // ---------- 维护与引导事件 ----------
     $('cdp-copy-mac-btn').addEventListener('click', async () => {
       const cmd = 'open -a Antigravity --args --remote-debugging-port=0';
       try {
@@ -1288,7 +1325,7 @@
     async function executeCdpRestart(expectedKind) {
       const isArmedOpen =
         (expectedKind === 'mainRestart' && isConfirmOpen('mainRestart')) ||
-        (expectedKind === 'advRestart' && ui.maintOpen && isConfirmOpen('advRestart')) ||
+        (expectedKind === 'advRestart' && ui.activeTab === 'maint' && isConfirmOpen('advRestart')) ||
         (expectedKind === 'releaseRestart' && isConfirmOpen('releaseRestart'));
       if (ui.busyAction || !ui.confirmArmed || !isArmedOpen) return;
       ui.busyAction = 'restart';
@@ -1427,7 +1464,7 @@
       $('cn-restore-official-btn')?.focus();
     });
     $('cn-confirm-restore-btn').addEventListener('click', async () => {
-      if (ui.busyAction || !ui.confirmArmed || !ui.maintOpen || !isConfirmOpen('restore')) return;
+      if (ui.busyAction || !ui.confirmArmed || ui.activeTab !== 'maint' || !isConfirmOpen('restore')) return;
       ui.busyAction = 'restoreAsar';
       renderClientView();
       try {
@@ -1718,7 +1755,9 @@
 
     return {
       switchView(view) {
-        if (view === 'tools' || view === 'settings') setActiveTab(view);
+        if (view === 'features' || view === 'settings' || view === 'tools' || view === 'maint') {
+          setActiveTab(view);
+        }
       },
       setConversationId(id) {
         ui.activeConversationId = typeof id === 'string' ? id.trim() : '';

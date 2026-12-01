@@ -277,20 +277,23 @@ try {
   assert.equal(m2.badge, '已更新');
   assert.equal(m2.btn, '立即重启生效');
 
-  // Open 维护抽屉 to inspect 检查更新 button + diag line
-  await evalJs(`document.getElementById('cdp-maint-toggle').click();`);
-  await new Promise((r) => setTimeout(r, 450));
+  // Switch to 维护分页 to inspect 检查更新 button + structured version info + diag line
+  await evalJs(`document.getElementById('tab-btn-maint').click();`);
+  await new Promise((r) => setTimeout(r, 350));
   const m3 = await evalJs(`(() => {
     const chk = document.getElementById('release-check-btn');
     const diag = document.getElementById('cdp-diag-line');
+    const pv = document.getElementById('info-plugin-ver');
     return {
       checkText: chk.textContent.trim(),
       diagText: diag.textContent.trim(),
+      pluginVerText: pv.textContent.trim(),
       overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     };
   })()`);
   assert.equal(m3.checkText, '检查更新');
   assert.ok(m3.diagText.includes('已更新 v2.3.1（待重启）'));
+  assert.ok(m3.pluginVerText.includes('已更新 v2.3.1（待重启）'));
   assert.equal(m3.overflowX, false);
   await shot('v230-release-banner-ready-maint-dark.png');
 

@@ -595,6 +595,81 @@ try {
   });
   assert.equal(afterReinjectMut.result.value, '正在等待子智能体');
   console.log('PASS [4] __agCnLocalizationDestroy 完整还原原生菜单与无泄漏热重载校验');
+
+  // 5. Prototype-level Doa interception test: survive Mendel async flag reload creating a brand-new FeatureRegistry instance!
+  const protoCheck = await send('Runtime.evaluate', {
+    expression: `(() => {
+      window.__agCnLocalizationDestroy();
+      class MockDoa {
+        constructor(useNative) {
+          this._useNative = useNative;
+          this.getCache = new Map();
+        }
+        get(k) {
+          if (this.getCache.has(k)) return this.getCache.get(k);
+          const v = k === 'contextMenuSystem' ? { enabled: true, useNativeMenu: this._useNative } : null;
+          this.getCache.set(k, v);
+          return v;
+        }
+      }
+      function MockFeatureProviderHost() { return 'customFlagOverrides onDidChange'; }
+      let providerBumps = 0;
+      const hostFiber = {
+        type: MockFeatureProviderHost,
+        memoizedState: {
+          memoizedState: 0,
+          queue: { dispatch(fn) { providerBumps += 1; this._last = typeof fn === 'function' ? fn(0) : fn; } },
+          next: null,
+        },
+      };
+      const initialReg = new MockDoa(false); // 启动初期 Mendel flags 未就绪
+      const providerFiber = {
+        type: {},
+        return: hostFiber,
+        memoizedProps: { value: initialReg },
+        child: null,
+        sibling: null,
+      };
+      document.getElementById('root')['__reactContainer$test'] = providerFiber;
+      window.__mockDoaCtx = { MockDoa, providerFiber, getBumps: () => providerBumps };
+      return true;
+    })()`,
+    returnByValue: true,
+  });
+  assert.equal(protoCheck.result.value, true);
+
+  await send('Runtime.evaluate', { expression: locJs, returnByValue: true });
+  const afterMendelReload = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const { MockDoa, getBumps } = window.__mockDoaCtx;
+      // 模拟 300ms 后 Mendel flags 到达，Foa.Provider 重新构造全新 new Doa(useNative=true)
+      const freshRegAfterMendel = new MockDoa(true);
+      const cms1 = freshRegAfterMendel.get('contextMenuSystem');
+      const cms2 = freshRegAfterMendel.get('contextMenuSystem');
+      const bumpsOnInject = getBumps();
+      window.__agCnLocalizationDestroy();
+      const freshRegAfterDestroy = new MockDoa(true);
+      const cmsAfterDestroy = freshRegAfterDestroy.get('contextMenuSystem');
+      const bumpsAfterDestroy = getBumps();
+      return {
+        useNativeAfterMendel: cms1.useNativeMenu,
+        enabledAfterMendel: cms1.enabled,
+        referentiallyStable: cms1 === cms2,
+        bumpsOnInject,
+        useNativeAfterDestroy: cmsAfterDestroy.useNativeMenu,
+        bumpsAfterDestroy,
+      };
+    })()`,
+    returnByValue: true,
+  });
+  const pc = afterMendelReload.result.value;
+  assert.equal(pc.useNativeAfterMendel, false, 'Mendel 异步重载新建 Doa 实例后必须仍强制 useNativeMenu=false');
+  assert.equal(pc.enabledAfterMendel, true, '必须保留 contextMenuSystem.enabled=true');
+  assert.equal(pc.referentiallyStable, true, '同一对象重复调用 get("contextMenuSystem") 必须保持引用稳定');
+  assert.equal(pc.bumpsOnInject, 1, '注入时应触发一次 FeatureProvider 刷新以覆盖全树组件');
+  assert.equal(pc.useNativeAfterDestroy, true, '销毁后新建 Doa 实例必须恢复原生 useNativeMenu=true');
+  assert.equal(pc.bumpsAfterDestroy, 2, '销毁时应再次触发 FeatureProvider 刷新还原全树组件');
+  console.log('PASS [5] Doa 原型级拦截免疫 Mendel 异步重建实例与无损还原校验');
 } finally {
   ws.close();
   edgeProc.kill();
@@ -602,4 +677,4 @@ try {
   try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
 }
 
-console.log('ALL 4/4 2.36 CN LOCALIZATION TESTS PASSED');
+console.log('ALL 5/5 2.37 CN LOCALIZATION TESTS PASSED');
