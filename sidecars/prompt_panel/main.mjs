@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { createCdpInjector } from '../../lib/cdp-injector.mjs';
 import { parseLsEndpoint } from '../../lib/ls-rpc.mjs';
+import { flushPromptPredictStore } from '../../lib/prompt-predictor.mjs';
 import { createQuotaUsageService } from '../../lib/quota-usage.mjs';
 import { createSelfUpdater } from '../../lib/self-updater.mjs';
 import { createLoopbackBridgeServer } from './bridge-server.mjs';
@@ -163,6 +164,7 @@ function shutdown() {
   if (cdpInjector) {
     try { cdpInjector.stop(); } catch {}
   }
+  try { flushPromptPredictStore(); } catch {}
   bridgeServer.stop();
 }
 

@@ -31,20 +31,23 @@
     let currentTheme = 'dark';
 
     function loadFloatGeo() {
-      const def = { width: 404, height: 580, left: null, top: null, dock: 'right', pinned: false, pinPrefV2: true };
+      const def = { width: 404, height: 580, left: null, top: null, dock: 'anchor', pinned: false, pinPrefV2: true, dockPrefV2: true };
       try {
         const raw = window.localStorage?.getItem(FLOAT_STORAGE_KEY);
         if (!raw) return def;
         const parsed = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object') return def;
+        const rawDock = ['anchor', 'right', 'left', 'float'].includes(parsed.dock) ? parsed.dock : 'anchor';
+        const dock = parsed.dockPrefV2 === true ? rawDock : rawDock === 'right' ? 'anchor' : rawDock;
         return {
           width: Number.isFinite(Number(parsed.width)) ? Number(parsed.width) : def.width,
           height: Number.isFinite(Number(parsed.height)) ? Number(parsed.height) : def.height,
           left: Number.isFinite(Number(parsed.left)) ? Number(parsed.left) : null,
           top: Number.isFinite(Number(parsed.top)) ? Number(parsed.top) : null,
-          dock: ['right', 'left', 'float'].includes(parsed.dock) ? parsed.dock : 'right',
+          dock,
           pinned: parsed.pinPrefV2 === true ? parsed.pinned === true : false,
           pinPrefV2: true,
+          dockPrefV2: true,
         };
       } catch (_e) {
         return def;
@@ -821,17 +824,37 @@
       const minH = Math.min(320, maxH);
       const h = Math.max(minH, Math.min(floatGeo.height || 580, maxH));
 
+      const anchorRect =
+        anchorEl && anchorEl.isConnected && typeof anchorEl.getBoundingClientRect === 'function'
+          ? anchorEl.getBoundingClientRect()
+          : null;
+      const hasValidAnchor = Boolean(
+        anchorRect &&
+          Number.isFinite(anchorRect.right) &&
+          Number.isFinite(anchorRect.bottom) &&
+          anchorRect.width > 0 &&
+          anchorRect.height > 0
+      );
+
       let top = floatGeo.top;
-      if (!Number.isFinite(top)) {
-        const anchorRect = anchorEl && anchorEl.isConnected ? anchorEl.getBoundingClientRect() : null;
-        top = anchorRect && anchorRect.bottom >= 36 && anchorRect.bottom <= 110 ? Math.round(anchorRect.bottom + 8) : 74;
+      if (floatGeo.dock === 'anchor' && hasValidAnchor && anchorRect.bottom >= 24 && anchorRect.bottom <= vh - 160) {
+        top = Math.round(anchorRect.bottom + 8);
+      } else if (!Number.isFinite(top)) {
+        top = hasValidAnchor && anchorRect.bottom >= 24 && anchorRect.bottom <= vh - 160 ? Math.round(anchorRect.bottom + 8) : 74;
       }
       top = Math.max(38, Math.min(Math.round(top), Math.max(38, vh - Math.min(h, 120))));
       const clampedH = Math.min(h, Math.max(minH, vh - top - 12));
 
       let left;
       const maxLeft = Math.max(margin, vw - w - margin);
-      if (floatGeo.dock === 'right') {
+      if (floatGeo.dock === 'anchor') {
+        if (hasValidAnchor) {
+          // 锚定到所点击标题栏 K 图标正下方并右缘对齐（分屏下不飞去整窗最右侧）
+          left = Math.max(margin, Math.min(Math.round(anchorRect.right - w), maxLeft));
+        } else {
+          left = maxLeft;
+        }
+      } else if (floatGeo.dock === 'right') {
         left = maxLeft;
       } else if (floatGeo.dock === 'left') {
         left = margin;
@@ -1083,7 +1106,7 @@
     }
 
     function snapFloatingRight() {
-      floatGeo.dock = 'right';
+      floatGeo.dock = 'anchor';
       floatGeo.top = null;
       applyFloatGeo(floatLastAnchor, { animateFlip: true });
       saveFloatGeo();
@@ -1159,7 +1182,7 @@
         ? `<img class="kd-fw-logo" id="kd-fw-logo" src="${esc(logoUrl)}" width="15" height="15" alt="" aria-hidden="true">`
         : '';
       win.innerHTML = `
-        <div class="kd-fw-chrome" id="kd-fw-chrome" title="拖动移动位置 · 靠左右边自动吸附 · 双击右侧贴边复位">
+        <div class="kd-fw-chrome" id="kd-fw-chrome" title="拖动移动位置 · 靠左右边自动吸附 · 双击复位到图标下方">
           <div class="kd-fw-title">
             <svg class="kd-fw-grip" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <circle cx="5" cy="4" r="1.2"/><circle cx="11" cy="4" r="1.2"/>
@@ -1170,7 +1193,7 @@
             <span>Kupa CN Toolkit</span>
           </div>
           <div class="kd-fw-actions">
-            <button type="button" class="kd-fw-btn" id="kd-fw-snap-btn" data-fw-act="snap-right" title="右侧贴边复位">
+            <button type="button" class="kd-fw-btn" id="kd-fw-snap-btn" data-fw-act="snap-right" title="复位到图标下方">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="2.5" y="2.5" width="11" height="11" rx="2"/>
                 <path d="M9.5 2.5v11"/>
@@ -1372,6 +1395,11 @@
         return;
       }
       if (floatOpen) {
+        if (opts.anchorEl && floatLastAnchor && opts.anchorEl !== floatLastAnchor) {
+          floatLastAnchor = opts.anchorEl;
+          applyFloatGeo(opts.anchorEl, { animateFlip: true });
+          return;
+        }
         closeFloatingPanel();
         return;
       }

@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.10';
+  const PANEL_CTRL_VERSION = '2.3.11';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -943,6 +943,7 @@
       const guardOk = Boolean(cn.hasPwshGuardRule && st.pwshCommandGuard !== false);
       $('cn-pwsh-guard').checked = guardOk;
       $('cn-prompt-predict').checked = st.enablePromptPredict !== false;
+      $('cn-prompt-presets').checked = st.enablePromptPresets !== false;
 
       // 思考过程展开自动译中（详情默认收起为简洁单行摘要，点「调整引擎」才展开）
       const thoughtEnabled = st.autoTranslateThinking !== false;
@@ -1576,6 +1577,13 @@
       saveCnSetting(
         { enablePromptPredict: e.target.checked },
         e.target.checked ? '已开启下一句提示词预知' : '已关闭下一句提示词预知',
+        e.target
+      )
+    );
+    $('cn-prompt-presets').addEventListener('change', (e) =>
+      saveCnSetting(
+        { enablePromptPresets: e.target.checked },
+        e.target.checked ? '已开启快捷提示词预设' : '已关闭快捷提示词预设',
         e.target
       )
     );

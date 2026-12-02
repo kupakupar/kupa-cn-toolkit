@@ -301,10 +301,21 @@
               <label class="option-row" data-cdp-dep="1">
                 <div class="option-info">
                   <div class="option-title">下一句提示词预知</div>
-                  <div class="option-desc">回复后浮出灰字预测，按 Tab 填入</div>
+                  <div class="option-desc">回复后浮出灰字预测，本地持久化，按 Tab 填入</div>
                 </div>
                 <span class="switch">
                   <input type="checkbox" id="cn-prompt-predict" checked>
+                  <span class="switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+
+              <label class="option-row" data-cdp-dep="1">
+                <div class="option-info">
+                  <div class="option-title">快捷提示词预设</div>
+                  <div class="option-desc">输入框旁保存长段预设，一键填入微调</div>
+                </div>
+                <span class="switch">
+                  <input type="checkbox" id="cn-prompt-presets" checked>
                   <span class="switch-track" aria-hidden="true"></span>
                 </span>
               </label>

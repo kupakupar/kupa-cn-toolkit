@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.10",
-  "tag": "v2.3.10",
-  "publishedAt": "2026-12-01T04:14:20.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.10/kupa-cn-toolkit-v2.3.10.zip",
-  "sha256": "2d60db6c7b713f745a71919a7c1cc2b8647105ed035572d241dd124ec6969235",
-  "size": 610887,
+  "version": "2.3.11",
+  "tag": "v2.3.11",
+  "publishedAt": "2026-12-02T10:10:33.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.11/kupa-cn-toolkit-v2.3.11.zip",
+  "sha256": "318126d02462fc7f62d0287043436a399c70a7491a3e6141b034fe3bef581b4f",
+  "size": 633089,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.10：全新「功能 | 工具 | 维护」三分页面板重构（11 项功能按「汉化与翻译 / 界面与效率 / 规范与安全」平铺分组、工具页数据优先并整屏零截断、维护页收归低频操作与 2×2 版本诊断卡片、统一无箭头滚动条且切页零位移）；根治右键菜单在 Mendel 异步重载后回退英文原生菜单的问题（原型级补丁 Doa.prototype.get + 补齐「对话链接」词条）；悬浮窗默认改为未固定状态（点击外部自动收起，并平滑迁移旧几何缓存）。"
+  "changelog": "Kupa CN Toolkit v2.3.11：新增输入框旁纯本地「快捷提示词预设」（支持自定义命名、保存 32,000 字长段多行提示词、一键从当前输入框导入、搜索/置顶/编辑/二次确认防误删、点击一键填入输入框微调不自动发送）；全面升级「下一句提示词预知」（极轻弱化 Tab 细描边徽标、纯 CSS 双主题即时跟随、后端 HMAC 匿名单槽原子落盘实现关闭重启零耗额恢复与 Esc 忽略态持久化，并同步修复模型候选误匹配 Gemini Pro、随机 nonce 防注入、输出安全拦截、稳定指纹抗抖动与时间衰减退避等 7 项深度审查 P1 问题）；修复分屏模式下点击标题栏 K 图标悬浮窗飞去整窗最右侧的定位 Bug，改为默认锚定在所点击图标正下方。"
 }

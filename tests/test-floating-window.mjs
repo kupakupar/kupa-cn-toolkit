@@ -828,7 +828,9 @@ function makeMockState(overrides = {}) {
     assert.equal(syncedPrefs.engine, 'model');
     assert.equal(syncedPrefs.modelId, 'MODEL_CLAUDE_4_SONNET');
 
-    // 4. 点击顶部按钮打开悬浮窗，验证单页控件、Logo、账号模型合并、拖拽 blur 复位与 Esc 关闭
+    // 4. 点击顶部按钮打开悬浮窗，验证单页控件、分屏锚定对齐、Logo、账号模型合并、拖拽 blur 复位与 Esc 关闭
+    // 模拟分屏场景：K 按钮位于 1280px 窗口中段（right=620），悬浮窗应紧贴按钮右缘展开而非飞去屏幕最右缘
+    tbHost.rect = { left: 592, top: 8, right: 620, bottom: 36, width: 28, height: 28 };
     tbBtn.click();
     await new Promise((r) => setTimeout(r, 80));
     const floatHost = doc.getElementById('kupadesk-float-host');
@@ -836,6 +838,8 @@ function makeMockState(overrides = {}) {
     const fwWin = sr.getElementById('kd-fw-win');
     assert.ok(fwWin && !fwWin.classList.contains('hidden'));
     assert.ok(fwWin.innerHTML.includes('Kupa CN Toolkit'), '悬浮窗标题应显示 Kupa CN Toolkit');
+    assert.equal(fwWin.getAttribute('data-dock'), 'anchor', '旧版隐式 dock:right 应平滑迁移为 anchor 模式');
+    assert.equal(fwWin.style.left, '200px', '分屏下悬浮窗应右缘对齐所点击 K 按钮（620 - 420 = 200px），绝不飞去屏幕最右缘');
 
     // 默认应为未固定态（旧缓存迁移后保留宽度 420px，并解除默认锁定）
     const pinBtn = sr.getElementById('kd-fw-pin-btn');

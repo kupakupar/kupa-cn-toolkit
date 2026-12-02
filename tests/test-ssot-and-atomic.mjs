@@ -50,7 +50,7 @@ try {
   // 2. runtime-config SSOT assertions
   const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(runtimeConfig.getPluginVersion(), pkg.version);
-  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 7);
+  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 8);
   const featsAllOff = runtimeConfig.extractCdpFeatures({
     enableCn: false,
     enableContextMonitor: false,
@@ -59,6 +59,7 @@ try {
     enableFileReveal: false,
     enableTopbarWidget: false,
     enablePromptPredict: false,
+    enablePromptPresets: false,
   });
   for (const val of Object.values(featsAllOff)) assert.equal(val, false);
 
@@ -67,6 +68,7 @@ try {
   assert.ok(teardownExpr.includes('__agFileRevealDestroy'), 'teardown 必须覆盖 __agFileRevealDestroy');
   assert.ok(teardownExpr.includes('__agQuotaBadgeDestroy'));
   assert.ok(teardownExpr.includes('__agProcessFoldDestroy'));
+  assert.ok(teardownExpr.includes('__agPromptPresetsDestroy'));
 
   // 3. cn-core strict unified boolean validation (no silent Boolean("false") -> true)
   const dataDir = path.join(tmpDir, 'cn-data');

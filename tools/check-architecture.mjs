@@ -218,6 +218,21 @@ export function runArchitectureGuard() {
     assert.ok(mainHostSrc.includes('cdp-runtime-core.js'), 'desktop/main-host.cjs 必须注入 lib/cdp-runtime-core.js');
     const ppSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-prompt-predict.js'), 'utf8');
     assert.ok(!ppSrc.includes('data-kupadesk-float'), 'lib/cdp-prompt-predict.js 禁止保留废弃选择器 data-kupadesk-float');
+    const ppEngineSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/prompt-predictor.mjs'), 'utf8');
+    const extractRegexArray = (src, varName) => {
+      const m = src.match(new RegExp(`const\\s+${varName}\\s*=\\s*\\[([\\s\\S]*?)\\];`));
+      assert.ok(m, `缺少敏感凭据规则表 ${varName}`);
+      return m[1]
+        .split(/\r?\n/)
+        .map((l) => l.trim().replace(/,$/, ''))
+        .filter((l) => l.startsWith('/'));
+    };
+    assert.deepEqual(
+      extractRegexArray(ppSrc, 'CLIENT_SECRET_PATTERNS'),
+      extractRegexArray(ppEngineSrc, 'SECRET_PATTERNS'),
+      'lib/cdp-prompt-predict.js 与 lib/prompt-predictor.mjs 的敏感凭据脱敏规则表必须保持严格一致'
+    );
+    assert.ok(!ppEngineSrc.includes("push('', '默认模型')"), 'prompt-predictor.mjs 禁止静默降级到未指定的默认主力模型');
 
     // Batch 5 renderer decomposition & panel CSS/state invariants
     const widgetLines = fs.readFileSync(path.join(REPO_ROOT, 'desktop/renderer-widget.js'), 'utf8').split(/\r?\n/).length;

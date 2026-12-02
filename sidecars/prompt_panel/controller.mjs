@@ -9,7 +9,18 @@ import { createRequire } from 'node:module';
 import { cleanBrainCache, scanBrainCache } from '../../lib/brain-cleaner.mjs';
 import { exportConversationToFile } from '../../lib/conversation-exporter.mjs';
 import { callLocalLsRpc } from '../../lib/ls-rpc.mjs';
-import { invalidatePromptPredictions, predictNextPrompt } from '../../lib/prompt-predictor.mjs';
+import {
+  deletePromptPreset,
+  listPromptPresets,
+  markPromptPresetUsed,
+  savePromptPreset,
+} from '../../lib/prompt-presets.mjs';
+import {
+  dismissPromptPrediction,
+  invalidatePromptPredictions,
+  lookupSavedPrediction,
+  predictNextPrompt,
+} from '../../lib/prompt-predictor.mjs';
 
 const require = createRequire(import.meta.url);
 const { getPluginVersion, getLsConfigFromEnv, CDP_BUNDLE_SETTING_KEYS } = require('../../lib/runtime-config.cjs');
@@ -52,12 +63,30 @@ export function createSidecarController({
   cleanBrainCacheFn = cleanBrainCache,
   exportConversationFn = exportConversationToFile,
   predictNextPromptFn = predictNextPrompt,
+  lookupSavedPredictionFn = lookupSavedPrediction,
+  dismissPromptPredictionFn = dismissPromptPrediction,
   invalidatePromptPredictionsFn = invalidatePromptPredictions,
+  listPromptPresetsFn = listPromptPresets,
+  savePromptPresetFn = savePromptPreset,
+  deletePromptPresetFn = deletePromptPreset,
+  markPromptPresetUsedFn = markPromptPresetUsed,
 } = {}) {
   let desktopStatusCache = { at: 0, value: null };
   let cnStatusCache = { at: 0, value: null };
   let shortcutsStatusCache = { at: 0, value: null };
+  let promptPredictEnabledCache = { at: 0, value: null };
   let shortcutAutoHealAttempted = false;
+
+  function isPromptPredictEnabled() {
+    const now = Date.now();
+    if (promptPredictEnabledCache.value !== null && now - promptPredictEnabledCache.at < 1000) {
+      return promptPredictEnabledCache.value;
+    }
+    const cur = cnCore?.readState?.();
+    const enabled = cur ? cur.enablePromptPredict !== false : false;
+    promptPredictEnabledCache = { at: now, value: enabled };
+    return enabled;
+  }
 
   function getCachedShortcutsStatus({ force = false } = {}) {
     if (!cdpLauncher || typeof cdpLauncher.inspectShortcuts !== 'function') {
@@ -245,11 +274,31 @@ export function createSidecarController({
       case 'thought.listModels': {
         return await listCnTranslationModels();
       }
+      case 'promptPresets.list': {
+        return listPromptPresetsFn();
+      }
+      case 'promptPresets.save': {
+        return savePromptPresetFn(data || {});
+      }
+      case 'promptPresets.delete': {
+        return deletePromptPresetFn(data || {});
+      }
+      case 'promptPresets.use': {
+        return markPromptPresetUsedFn(data || {});
+      }
+      case 'prompt.predict.lookup': {
+        if (!isPromptPredictEnabled()) {
+          return { hit: false, state: '', suggestion: '', disabled: true };
+        }
+        return lookupSavedPredictionFn(data || {}, { isEnabledFn: isPromptPredictEnabled });
+      }
+      case 'prompt.predict.dismiss': {
+        if (!isPromptPredictEnabled()) {
+          return { ok: false, disabled: true };
+        }
+        return dismissPromptPredictionFn(data || {}, { isEnabledFn: isPromptPredictEnabled });
+      }
       case 'prompt.predict': {
-        const isPromptPredictEnabled = () => {
-          const cur = cnCore?.readState?.();
-          return cur ? cur.enablePromptPredict !== false : false;
-        };
         if (!isPromptPredictEnabled()) {
           return { suggestion: '', disabled: true };
         }
@@ -370,6 +419,10 @@ export function createSidecarController({
           const prevState = cnCore.readState();
           const cnStatus = cnCore.updateSettings(data || {});
           cnStatusCache = { at: Date.now(), value: cnStatus };
+          promptPredictEnabledCache = {
+            at: Date.now(),
+            value: cnStatus?.state ? cnStatus.state.enablePromptPredict !== false : null,
+          };
 
           if (cnStatus?.state?.enablePromptPredict === false) {
             invalidatePromptPredictionsFn();
@@ -411,6 +464,7 @@ export function createSidecarController({
           const res = cnCore.dispatchAction(data || {});
           cnStatusCache = { at: 0, value: null };
           desktopStatusCache = { at: 0, value: null };
+          promptPredictEnabledCache = { at: 0, value: null };
           return res;
         } catch (err) {
           throw actionError(400, err?.message || '调度中文增强操作失败', 'cn_action_failed');
@@ -510,6 +564,7 @@ export function createSidecarController({
           }
           cnStatusCache = { at: 0, value: null };
           desktopStatusCache = { at: 0, value: null };
+          promptPredictEnabledCache = { at: 0, value: null };
           return { ...(await buildStateResponse('', { force: true })), applyResult };
         } catch (err) {
           throw actionError(400, err?.message || '自动升级失败', 'release_apply_failed');
