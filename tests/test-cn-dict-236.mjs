@@ -185,6 +185,26 @@ const testHtml = `<!doctype html>
     <div role="menuitem" data-testid="conversation-group-new"><span id="cm-new-group">New Group</span></div>
     <div role="menuitemcheckbox" data-testid="conversation-group-Archive"><span id="cm-custom-group">Archive</span></div>
   </div>
+
+  <!-- Antigravity 2.38.0 原生上下文与配额指示器 + 新增功能文案验证 -->
+  <button id="v238-native-indicator" data-testid="context-usage-indicator" aria-label="Context window 74% full">74%</button>
+  <div id="v238-ctx-panel" data-testid="context-usage-panel">
+    <div id="v238-ctx-title">Context Window</div>
+    <span id="v238-ctx-pct">74% used</span>
+    <span id="v238-ctx-tokens">377.9K of 512K tokens</span>
+    <dt id="v238-ctx-inst">Instructions and tools</dt>
+    <dt id="v238-ctx-free">Free</dt>
+    <p id="v238-ctx-compact">Compacted since the last response; counts update after the next one.</p>
+  </div>
+  <span id="v238-outside-free">Free</span>
+  <div id="v238-banked-title">Banked Resets</div>
+  <span id="v238-banked-avail">3 available</span>
+  <div id="v238-banked-confirm">Use 1 banked reset?</div>
+  <div id="v238-chrome-import">Import cookies from Chrome (Default)</div>
+  <div id="v238-hide-seasonal">Hide Seasonal Touches</div>
+  <div id="v238-hide-identity">Hide name and email</div>
+  <div id="v238-computer-app">Computer app access</div>
+  <div id="v238-api-restart">Changes take effect after restarting Antigravity.</div>
 </body>
 </html>`;
 
@@ -417,6 +437,22 @@ try {
       cmsRegGetAfterInject: window.__mockCmsState.reg.get('contextMenuSystem').useNativeMenu,
       normalDispatchAfterInject: window.__mockCmsState.normalDispatchCalls,
       nativeOnlyDispatchAfterInject: window.__mockCmsState.nativeOnlyDispatchCalls,
+      v238IndicatorAria: document.getElementById('v238-native-indicator').getAttribute('aria-label'),
+      v238CtxTitle: document.getElementById('v238-ctx-title').textContent,
+      v238CtxPct: document.getElementById('v238-ctx-pct').textContent,
+      v238CtxTokens: document.getElementById('v238-ctx-tokens').textContent,
+      v238CtxInst: document.getElementById('v238-ctx-inst').textContent,
+      v238CtxFree: document.getElementById('v238-ctx-free').textContent,
+      v238CtxCompact: document.getElementById('v238-ctx-compact').textContent,
+      v238OutsideFree: document.getElementById('v238-outside-free').textContent,
+      v238BankedTitle: document.getElementById('v238-banked-title').textContent,
+      v238BankedAvail: document.getElementById('v238-banked-avail').textContent,
+      v238BankedConfirm: document.getElementById('v238-banked-confirm').textContent,
+      v238ChromeImport: document.getElementById('v238-chrome-import').textContent,
+      v238HideSeasonal: document.getElementById('v238-hide-seasonal').textContent,
+      v238HideIdentity: document.getElementById('v238-hide-identity').textContent,
+      v238ComputerApp: document.getElementById('v238-computer-app').textContent,
+      v238ApiRestart: document.getElementById('v238-api-restart').textContent,
     }))()`,
     returnByValue: true,
   });
@@ -488,6 +524,24 @@ try {
   assert.equal(v.v237ApplyTheme, '添加并应用 Ocean Theme');
   assert.equal(v.v237RetrySignin, '重试加载 GitHub 登录');
   assert.equal(v.v237FetchTitle, '无法获取此 Google 文档的标题，已保留原链接。');
+
+  // Antigravity 2.38.0 static + dynamic + scoped context panel assertions
+  assert.equal(v.v238IndicatorAria, '上下文窗口已用 74%');
+  assert.equal(v.v238CtxTitle, '上下文窗口');
+  assert.equal(v.v238CtxPct, '已用 74%');
+  assert.equal(v.v238CtxTokens, '377.9K / 512K tokens');
+  assert.equal(v.v238CtxInst, '指令与工具');
+  assert.equal(v.v238CtxFree, '可用空间');
+  assert.equal(v.v238CtxCompact, '自上次回复后已压缩；计数将在下一次回复后更新。');
+  assert.equal(v.v238OutsideFree, 'Free', '上下文面板外的独立 Free 不得误译为可用空间');
+  assert.equal(v.v238BankedTitle, '储备重置');
+  assert.equal(v.v238BankedAvail, '可用 3 次');
+  assert.equal(v.v238BankedConfirm, '使用 1 次储备重置？');
+  assert.equal(v.v238ChromeImport, '从 Chrome 导入 Cookie (Default)');
+  assert.equal(v.v238HideSeasonal, '隐藏节日彩蛋');
+  assert.equal(v.v238HideIdentity, '隐藏姓名与邮箱');
+  assert.equal(v.v238ComputerApp, '桌面应用访问权限');
+  assert.equal(v.v238ApiRestart, '更改将在重启 Antigravity 后生效。');
   assert.equal(v.v237TimeoutTitle, '获取此文件的标题超时。');
   assert.equal(v.v237NoAccessTitle, '您没有访问此页面的权限，因此无法添加其标题。');
 
@@ -670,6 +724,33 @@ try {
   assert.equal(pc.useNativeAfterDestroy, true, '销毁后新建 Doa 实例必须恢复原生 useNativeMenu=true');
   assert.equal(pc.bumpsAfterDestroy, 2, '销毁时应再次触发 FeatureProvider 刷新还原全树组件');
   console.log('PASS [5] Doa 原型级拦截免疫 Mendel 异步重建实例与无损还原校验');
+
+  // Test 6: context_monitor.js 开启时自动隐藏 2.38.0 原生重复上下文圆环，卸载时立刻无损恢复
+  const ctxMod = require(path.join(PLUGIN_ROOT, 'vendor', 'antigravity-desktop-cn', 'context_monitor.js'));
+  const ctxInject = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const btn = document.getElementById('v238-native-indicator');
+      const beforeDisplay = getComputedStyle(btn).display;
+      window.__agCtxBridge = { getMetrics: async () => ({ status: 'idle' }) };
+      window.__kupadeskDesktopBridge = { invoke: async () => ({ ok: true, data: {} }) };
+      ${ctxMod.RENDERER_INJECT_SOURCE}
+      const whileMountedDisplay = getComputedStyle(btn).display;
+      const hasHideStyle = Boolean(document.getElementById('ag-ctx-hide-native-indicator'));
+      window.__agCtxMonitorDestroy();
+      const afterDestroyDisplay = getComputedStyle(btn).display;
+      const hideStyleAfterDestroy = Boolean(document.getElementById('ag-ctx-hide-native-indicator'));
+      return { beforeDisplay, whileMountedDisplay, hasHideStyle, afterDestroyDisplay, hideStyleAfterDestroy };
+    })()`,
+    returnByValue: true,
+  });
+  const cm = ctxInject.result?.value;
+  assert.ok(cm, 'context_monitor 隐藏测试执行异常: ' + JSON.stringify(ctxInject));
+  assert.notEqual(cm.beforeDisplay, 'none', '注入前原生圆环应可见');
+  assert.equal(cm.hasHideStyle, true, '注入后应挂载专属隐藏样式');
+  assert.equal(cm.whileMountedDisplay, 'none', '开启我们上下文监控时必须隐藏重复的官方原生圆环');
+  assert.equal(cm.hideStyleAfterDestroy, false, '热卸载后必须移除隐藏样式');
+  assert.notEqual(cm.afterDestroyDisplay, 'none', '热卸载后官方原生圆环必须立刻无损恢复可见');
+  console.log('PASS [6] context_monitor.js 自动隐藏 2.38.0 官方重复圆环与热卸载无损恢复校验');
 } finally {
   ws.close();
   edgeProc.kill();
@@ -677,4 +758,4 @@ try {
   try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
 }
 
-console.log('ALL 5/5 2.37 CN LOCALIZATION TESTS PASSED');
+console.log('ALL 6/6 2.38 CN LOCALIZATION & NATIVE INDICATOR TESTS PASSED');

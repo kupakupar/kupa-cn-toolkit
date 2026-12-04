@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.11",
-  "tag": "v2.3.11",
-  "publishedAt": "2026-12-02T10:10:33.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.11/kupa-cn-toolkit-v2.3.11.zip",
-  "sha256": "318126d02462fc7f62d0287043436a399c70a7491a3e6141b034fe3bef581b4f",
-  "size": 633089,
+  "version": "2.3.12",
+  "tag": "v2.3.12",
+  "publishedAt": "2026-12-04T15:31:21.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.12/kupa-cn-toolkit-v2.3.12.zip",
+  "sha256": "216e4a6868c5893cd34bc05c51ae5c1ee81ad90a09caf7552996d1ab7296fee6",
+  "size": 637030,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.11：新增输入框旁纯本地「快捷提示词预设」（支持自定义命名、保存 32,000 字长段多行提示词、一键从当前输入框导入、搜索/置顶/编辑/二次确认防误删、点击一键填入输入框微调不自动发送）；全面升级「下一句提示词预知」（极轻弱化 Tab 细描边徽标、纯 CSS 双主题即时跟随、后端 HMAC 匿名单槽原子落盘实现关闭重启零耗额恢复与 Esc 忽略态持久化，并同步修复模型候选误匹配 Gemini Pro、随机 nonce 防注入、输出安全拦截、稳定指纹抗抖动与时间衰减退避等 7 项深度审查 P1 问题）；修复分屏模式下点击标题栏 K 图标悬浮窗飞去整窗最右侧的定位 Bug，改为默认锚定在所点击图标正下方。"
+  "changelog": "Kupa CN Toolkit v2.3.12：全面适配 Antigravity 2.38.0（补全 105 条新增静态词条与 11 条动态/上下文限定模板，覆盖原生上下文窗口弹窗、Banked Resets 储备重置、节日彩蛋、Chrome Cookie 导入、桌面应用权限、Gemini API 密钥、受限模式及语音通话评分，词库基线升至 2.38.0）；开启我们的上下文监控时自动以纯 CSS 零冲突隐藏 2.38.0 重复的官方原生小圆环，关闭开关或卸载时立刻无损恢复。"
 }

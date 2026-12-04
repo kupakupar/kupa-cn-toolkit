@@ -1407,6 +1407,21 @@ function rendererBootstrap() {
             * { box-sizing: border-box; }
         `;
 
+        const NATIVE_HIDE_STYLE_ID = 'ag-ctx-hide-native-indicator';
+        function ensureNativeIndicatorHiddenStyle() {
+            if (destroyed) return;
+            if (document.getElementById(NATIVE_HIDE_STYLE_ID)) return;
+            const hostParent = document.head || document.documentElement;
+            if (!hostParent) return;
+            const st = document.createElement('style');
+            st.id = NATIVE_HIDE_STYLE_ID;
+            st.setAttribute('data-kupa-own', '1');
+            st.setAttribute('data-ag-localization-skip', 'true');
+            // Antigravity 2.38.0+ 原生上下文圆环与本模块重复：开启时纯 CSS 隐藏，关闭开关/卸载时立即无损恢复
+            st.textContent = '[data-testid="context-usage-indicator"] { display: none !important; }';
+            hostParent.appendChild(st);
+        }
+
         function getPortalMountParent() {
             return document.body || document.documentElement;
         }
@@ -3283,6 +3298,7 @@ function rendererBootstrap() {
         }
 
         function isOwnUiTarget(target) {
+            if (target && target.id === NATIVE_HIDE_STYLE_ID) return true;
             if (target && target.closest && target.closest('[data-kupa-prompt-ghost="1"], [data-kupa-quota-badge], #kupa-quota-popover-host')) return true;
             if (cardPortal && (target === cardPortal || cardPortal.contains(target))) return true;
             for (const inst of instances.values()) {
@@ -3348,6 +3364,7 @@ function rendererBootstrap() {
             if (destroyed || observerStarted) return;
             if (document.documentElement) {
                 observerStarted = true;
+                ensureNativeIndicatorHiddenStyle();
                 domObserver.observe(document.documentElement, {
                     childList: true,
                     subtree: true,
@@ -3381,6 +3398,7 @@ function rendererBootstrap() {
         };
         const onDomReady = () => {
             if (destroyed) return;
+            ensureNativeIndicatorHiddenStyle();
             attachDomObserverWhenReady();
             sync();
         };
@@ -3445,6 +3463,10 @@ function rendererBootstrap() {
                 cardPortal = null;
                 cardRoot = null;
             }
+            try {
+                const hideSt = document.getElementById(NATIVE_HIDE_STYLE_ID);
+                if (hideSt) hideSt.remove();
+            } catch {}
             window.__agCtxMonitorInstalled = false;
             delete window.__agCtxMonitorDestroy;
         };

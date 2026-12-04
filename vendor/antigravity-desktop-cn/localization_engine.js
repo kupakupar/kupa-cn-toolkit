@@ -621,6 +621,37 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
         match = normalized.match(/^(\\d+(?:\\.\\d+)?%)\\s+left$/i);
         if (match) return match[1] + " 剩余";
+
+        // 2.38.0 原生上下文与配额指示器、储备重置及浏览器导入动态文案
+        match = normalized.match(/^(\\d+(?:\\.\\d+)?)%\\s+used$/i);
+        if (match) return "已用 " + match[1] + "%";
+
+        match = normalized.match(/^(\\d+(?:\\.\\d+)?[KM]?)\\s+of\\s+(\\d+(?:\\.\\d+)?[KM]?)\\s+tokens$/i);
+        if (match) return match[1] + " / " + match[2] + " tokens";
+
+        match = normalized.match(/^Context\\s+window\\s+about\\s+(\\d+)%\\s+full,\\s+compacted\\s+since\\s+the\\s+last\\s+response$/i);
+        if (match) return "上下文窗口已用约 " + match[1] + "%（自上次回复后已压缩）";
+
+        match = normalized.match(/^Context\\s+window\\s+(\\d+)%\\s+full$/i);
+        if (match) return "上下文窗口已用 " + match[1] + "%";
+
+        match = normalized.match(/^(\\d+)%\\s+of\\s+the\\s+context\\s+window\\s+used$/i);
+        if (match) return "已使用 " + match[1] + "% 的上下文窗口";
+
+        match = normalized.match(/^(\\d+)\\s+available$/i);
+        if (match) return "可用 " + match[1] + " 次";
+
+        match = normalized.match(/^Use\\s+(\\d+)\\s+banked\\s+resets?\\?$/i);
+        if (match) return "使用 " + match[1] + " 次储备重置？";
+
+        match = normalized.match(/^Import\\s+cookies\\s+from\\s+Chrome\\s*\\(([^)]{1,80})\\)$/i);
+        if (match) return "从 Chrome 导入 Cookie (" + match[1] + ")";
+
+        match = normalized.match(/^Remove\\s+context\\s+from\\s+(.{1,120})$/i);
+        if (match) return "移除来自 " + match[1] + " 的上下文";
+
+        match = normalized.match(/^Changes\\s+take\\s+effect\\s+after\\s+restarting\\s+(.{1,60}?)\\.?$/i);
+        if (match) return "更改将在重启 " + match[1] + " 后生效。";
         return null;
     }
 
@@ -2968,6 +2999,13 @@ function getDynamicProductUiTranslation(value, node = null) {
         if (sideOriginTextTrans) return sideOriginTextTrans;
         const retryTrans = getModelUnavailableRetryTranslation(normalized);
         if (retryTrans) return retryTrans;
+
+        if (normalized === "Free" && node) {
+            const hostEl = node.nodeType === 1 ? node : node.parentElement;
+            if (hostEl && typeof hostEl.closest === "function" && hostEl.closest('[data-testid="context-usage-panel"]')) {
+                return "可用空间";
+            }
+        }
 
         let match = normalized.match(/^(.+?)\\s+needs?\\s+the\\s+terminal\\s+sandbox,\\s*which\\s+isn't\\s+available\\s+on\\s+this\\s+host\\.$/i);
         if (match && match[1].length <= 80) {
