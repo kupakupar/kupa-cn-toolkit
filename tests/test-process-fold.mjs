@@ -693,6 +693,68 @@ try {
   assert.equal(perfGuard.historicAttrMutations, 0, '流式正文更新绝不可重复重写历史已完成轮次的 DOM 属性');
   console.log('Test 4d (去 :has() + 历史轮次零重复属性重写性能防线) PASSED');
 
+  // 场景 8c（v2.3.14 P0 回归）：外层分屏槽位挂载运行中分屏绝不可击穿无关空闲分屏；planHostNode 失去步骤卡后必须清净 data-kupa-plan-keep
+  const p0Guard = await evalJs(`(async () => {
+    const outerSlot = document.createElement('div');
+    outerSlot.className = 'split-slot';
+    outerSlot.innerHTML = '<div data-testid="conversation-view" id="pane-new-busy"><div data-testid="agent-response"><h6 class="sr-only">智能体处理中</h6><div data-step-list="true"><div data-step-index="9801"><p>新分屏运行中...</p></div></div></div><button type="button" data-testid="input-cancel-button" style="display:inline-block">停止</button></div>';
+    document.body.appendChild(outerSlot);
+    await new Promise((r) => setTimeout(r, 140));
+    const paneLeftStillFolded = document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded');
+    outerSlot.remove();
+    await new Promise((r) => setTimeout(r, 140));
+
+    // 移除 #turn-multi 的步骤卡与胶囊，验证旧节点上的 data-kupa-plan-keep 必须清零
+    const multiList = document.querySelector('#turn-multi [data-step-list]');
+    const oldPlan = multiList.querySelector('[data-testid="step-plan"]');
+    const oldChip = multiList.querySelector('[data-testid="step-plan-chip"]');
+    const oldPlanParent = oldPlan?.parentElement;
+    const oldChipParent = oldChip?.parentElement;
+    oldPlan?.remove();
+    oldChip?.remove();
+    await new Promise((r) => setTimeout(r, 140));
+    const leftoverPlanKeep = multiList.querySelectorAll('[data-kupa-plan-keep]').length;
+    // 还原 DOM 以不影响后续断言
+    if (oldChip && oldChipParent) oldChipParent.appendChild(oldChip);
+    if (oldPlan && oldPlanParent) oldPlanParent.appendChild(oldPlan);
+    await new Promise((r) => setTimeout(r, 140));
+    return { paneLeftStillFolded, leftoverPlanKeep };
+  })()`);
+  assert.equal(p0Guard.paneLeftStillFolded, 'true', 'P0-2: 外层分屏槽位挂载运行中分屏绝不可跨屏解折叠空闲分屏末轮');
+  assert.equal(p0Guard.leftoverPlanKeep, 0, 'P0-3: 步骤卡移除后必须彻底清理旧节点上的 data-kupa-plan-keep');
+  console.log('Test 4e (v2.3.14 P0 分屏槽位隔离 + data-kupa-plan-keep 零残留回归) PASSED');
+
+  // 场景 8d（v2.3.14 剪枝审批扫描回归）：窗格级轮外审批卡受保护，历史轮次残留审批卡绝不误阻末尾轮次折叠
+  const pendingPruneGuard = await evalJs(`(async () => {
+    const paneLeft = document.getElementById('pane-left');
+    const outerCard = document.createElement('div');
+    outerCard.setAttribute('data-testid', 'command-approval-card');
+    outerCard.style.cssText = 'display:block;width:200px;height:40px;';
+    outerCard.innerHTML = '<button type="button">批准执行</button>';
+    paneLeft.appendChild(outerCard);
+    await new Promise((r) => setTimeout(r, 140));
+    const duringOuterCard = document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded');
+    outerCard.remove();
+    await new Promise((r) => setTimeout(r, 140));
+    const afterOuterRemoved = document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded');
+
+    // 在历史轮次 #turn-single-thought 的 agent-response 内挂一个旧审批卡，验证剪枝遍历直接跳过历史轮次、不影响本分屏末尾轮次 #turn-media-en 折叠
+    const histCard = document.createElement('div');
+    histCard.setAttribute('data-testid', 'permission-prompt-card');
+    histCard.style.cssText = 'display:block;width:200px;height:40px;';
+    histCard.innerHTML = '<button type="button">已处理</button>';
+    document.querySelector('#turn-single-thought [data-testid="agent-response"]').appendChild(histCard);
+    await new Promise((r) => setTimeout(r, 140));
+    const lastStillFolded = document.querySelector('#turn-media-en [data-step-list]').getAttribute('data-kupa-folded');
+    histCard.remove();
+    await new Promise((r) => setTimeout(r, 140));
+    return { duringOuterCard, afterOuterRemoved, lastStillFolded };
+  })()`);
+  assert.equal(pendingPruneGuard.duringOuterCard, null, '剪枝扫描仍必须命中窗格内、轮次之外的审批卡片并保护末尾轮次');
+  assert.equal(pendingPruneGuard.afterOuterRemoved, 'true', '窗格审批卡片移除后末尾轮次必须自动重新折叠');
+  assert.equal(pendingPruneGuard.lastStillFolded, 'true', '历史轮次内的旧审批节点绝不可阻断末尾轮次折叠');
+  console.log('Test 4f (v2.3.14 剪枝等待确认扫描回归) PASSED');
+
   // 场景 9：热关闭 -> 零残留卸载 -> 再热开启重注入恢复（ON -> OFF -> ON 完整闭环）
   await evalJs(`window.__kupaSetFeatures({ processFold: false })`);
   await new Promise((r) => setTimeout(r, 100));

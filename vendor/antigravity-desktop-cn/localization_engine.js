@@ -178,6 +178,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     const longScannedValues = new WeakMap();
     const unmatchedLongStrings = new Set();
     let blockedCacheVersion = 4;
+    let inInitialTreeWalk = false;
     const blockedZoneCache = new WeakMap();
     const skillContextCache = new WeakMap();
 
@@ -874,45 +875,78 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         ) {
             return false;
         }
-        // 工具组折叠标题行结构极浅（通常 <= 10 个子孙），严格限制遍历上限 24 节点，杜绝误扫整个长对话滚动区导致 O(N²)
+        // 按层 BFS 浅扫（上限 32 节点），跳过 SVG 图标路径与自有注入节点，避免被右侧 SVG 饿死或误扫整棵长对话树
         let visited = 0;
-        const stack = [el];
-        while (stack.length > 0 && visited < 24) {
-            const cur = stack.pop();
+        const queue = [el];
+        for (let qi = 0; qi < queue.length && visited < 32; qi++) {
+            const cur = queue[qi];
             const ch = cur.children;
             if (!ch) continue;
             for (let i = 0; i < ch.length; i++) {
                 const c = ch[i];
+                const cTag = c.tagName ? c.tagName.toUpperCase() : '';
+                if (cTag === 'SVG' || isKupaDeskOwnElement(c)) continue;
                 visited++;
-                if (visited > 24) return false;
+                if (visited > 32) return false;
                 const cTid = c.getAttribute ? c.getAttribute('data-testid') : null;
                 if (cTid === 'tool-group-collapsible' || cTid === 'progress-updates-collapsible') {
                     return true;
                 }
                 if (c.children && c.children.length > 0 && c.children.length <= 8) {
-                    stack.push(c);
+                    queue.push(c);
                 }
             }
         }
         return false;
     }
 
-    function containsToolActivityNode(el) {
+    const TOOL_ACTIVITY_TEST_IDS = new Set([
+        'tool-group-collapsible',
+        'progress-updates-collapsible',
+        'run-command-step',
+        'view-file-step',
+        'mcp-tool-step',
+        'browser-subagent-step',
+        'agent-loading',
+    ]);
+    const TOOL_SCAN_LEAF_SKIP_TAGS = new Set([
+        'SVG', 'PATH', 'CODE', 'PRE', 'P', 'SPAN', 'STRONG', 'EM', 'B', 'I', 'A', 'BR', 'HR',
+    ]);
+
+    function isOwnToolActivityNode(el) {
         if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
         const tid = el.getAttribute ? el.getAttribute('data-testid') : null;
-        if (tid === 'tool-group-collapsible' || tid === 'progress-updates-collapsible' ||
-            tid === 'run-command-step' || tid === 'view-file-step' ||
-            tid === 'mcp-tool-step' || tid === 'browser-subagent-step' ||
-            tid === 'agent-loading' ||
-            (el.hasAttribute && el.hasAttribute('data-step-rows')) ||
-            (el.classList && el.classList.contains('shimmer-text-content'))) {
-            return true;
-        }
+        if (tid && TOOL_ACTIVITY_TEST_IDS.has(tid)) return true;
+        if (el.hasAttribute && el.hasAttribute('data-step-rows')) return true;
+        if (el.classList && el.classList.contains('shimmer-text-content')) return true;
+        return false;
+    }
+
+    function containsToolActivityNode(el) {
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+        if (isOwnToolActivityNode(el)) return true;
         if (el.previousElementSibling && isToolGroupHeaderElement(el.previousElementSibling)) {
             return true;
         }
-        if (typeof el.querySelector === 'function') {
-            return Boolean(el.querySelector('[data-testid="tool-group-collapsible"], [data-testid="progress-updates-collapsible"], [data-testid="run-command-step"], [data-testid="view-file-step"], [data-testid="mcp-tool-step"], [data-testid="browser-subagent-step"], [data-testid="agent-loading"], [data-step-rows], .shimmer-text-content'));
+        // 有界 BFS 跳过纯正文/代码/SVG 叶子节点，避免对数百段思考正文执行无界 9 选择器 querySelector
+        let visited = 0;
+        const queue = [el];
+        for (let qi = 0; qi < queue.length && visited < 96; qi++) {
+            const cur = queue[qi];
+            const ch = cur.children;
+            if (!ch) continue;
+            for (let i = 0; i < ch.length; i++) {
+                const c = ch[i];
+                if (isKupaDeskOwnElement(c)) continue;
+                if (isOwnToolActivityNode(c)) return true;
+                const cTag = c.tagName ? c.tagName.toUpperCase() : '';
+                if (TOOL_SCAN_LEAF_SKIP_TAGS.has(cTag)) continue;
+                visited++;
+                if (visited > 96) return false;
+                if (c.children && c.children.length > 0) {
+                    queue.push(c);
+                }
+            }
         }
         return false;
     }
@@ -938,29 +972,48 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         return nonOwnCount === 2;
     }
 
+    function applyThoughtHardBlock(el) {
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
+        const alreadySkipped = el.getAttribute(SKIP_TRANSLATION_ATTR) === 'true';
+        const prevCached = blockedZoneCache.get(el);
+        if (!alreadySkipped) {
+            el.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
+        }
+        blockedZoneCache.set(el, -1);
+        // 冷挂载前向遍历时 next 子孙尚未入缓存，零版本失效；运行期动态标硬阻断或目标已有非 -1 缓存时必须递增版本防子孙脏读
+        if (prevCached !== -1 && (prevCached !== undefined || (!inInitialTreeWalk && !alreadySkipped && el.children && el.children.length > 0))) {
+            blockedCacheVersion++;
+        }
+    }
+
+    function tryMarkThoughtBodySibling(headerEl) {
+        if (!headerEl || !headerEl.parentElement) return false;
+        const parent = headerEl.parentElement;
+        const next = headerEl.nextElementSibling;
+        if (next && !isKupaDeskOwnElement(next) && hasOnlyThoughtHeaderAndBody(parent) && headerEl === parent.firstElementChild) {
+            const nextTag = next.tagName ? next.tagName.toUpperCase() : '';
+            if ((nextTag === 'DIV' || nextTag === 'SECTION') && !containsToolActivityNode(next)) {
+                if (headerEl.getAttribute('data-ag-thought-header') !== 'true') {
+                    headerEl.setAttribute('data-ag-thought-header', 'true');
+                }
+                applyThoughtHardBlock(next);
+                return true;
+            }
+        }
+        return false;
+    }
+
     function markThoughtContentSibling(node) {
         if (!node) return;
         try {
             let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-            const markHardBlockedEl = (el) => {
-                if (!el) return;
-                const prevCached = blockedZoneCache.get(el);
-                if (el.getAttribute(SKIP_TRANSLATION_ATTR) !== 'true') {
-                    el.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
-                }
-                blockedZoneCache.set(el, -1);
-                // 仅当目标或其子孙此前已被缓存为非阻断态时才递增版本，避免冷挂载 80 轮思考区反复清空全树缓存
-                if (prevCached !== undefined && prevCached !== -1) {
-                    blockedCacheVersion++;
-                }
-            };
-            for (let depth = 0; depth < 3 && curr; depth++) {
+            for (let depth = 0; depth < 4 && curr; depth++) {
                 if (curr === document.body || curr === document.documentElement) break;
                 const tag = curr.tagName ? curr.tagName.toUpperCase() : '';
                 if (tag === 'DETAILS') {
                     for (const child of curr.children) {
                         if (child.tagName !== 'SUMMARY' && !containsToolActivityNode(child)) {
-                            markHardBlockedEl(child);
+                            applyThoughtHardBlock(child);
                         }
                     }
                     return;
@@ -974,22 +1027,19 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
                 const prev = curr.previousElementSibling;
                 if ((next && next.tagName && next.tagName.toUpperCase() === 'SVG') ||
                     (prev && prev.tagName && prev.tagName.toUpperCase() === 'SVG')) {
-                    if (curr.parentElement && curr.parentElement !== document.body && curr.parentElement.getAttribute('data-ag-thought-header') !== 'true') {
-                        curr.parentElement.setAttribute('data-ag-thought-header', 'true');
-                    }
-                }
-                const parent = curr.parentElement;
-                if (next && !isKupaDeskOwnElement(next) && parent && hasOnlyThoughtHeaderAndBody(parent) && curr === parent.firstElementChild) {
-                    const nextTag = next.tagName ? next.tagName.toUpperCase() : '';
-                    if ((nextTag === 'DIV' || nextTag === 'SECTION') && !containsToolActivityNode(next)) {
-                        if (curr.getAttribute('data-ag-thought-header') !== 'true') {
-                            curr.setAttribute('data-ag-thought-header', 'true');
+                    if (curr.parentElement && curr.parentElement !== document.body) {
+                        if (curr.parentElement.getAttribute('data-ag-thought-header') !== 'true') {
+                            curr.parentElement.setAttribute('data-ag-thought-header', 'true');
                         }
-                        markHardBlockedEl(next);
-                        return;
+                        if (tryMarkThoughtBodySibling(curr.parentElement)) {
+                            return;
+                        }
                     }
                 }
-                curr = parent;
+                if (tryMarkThoughtBodySibling(curr)) {
+                    return;
+                }
+                curr = curr.parentElement;
             }
         } catch (e) {}
     }
@@ -1110,17 +1160,30 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         return false;
     }
 
+    const PROSE_CONTROL_ROLES = new Set(['button', 'menuitem', 'tab', 'switch']);
+    const PROSE_CONTROL_SELECTOR = 'button, summary, [role="button"], [role="menuitem"], [role="tab"], [role="switch"]';
+    const PROSE_INLINE_LEAF_TAGS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'STRONG', 'EM', 'B', 'I', 'SPAN', 'A']);
+
     // 0 = unblocked, 1 = soft-blocked (user-input-step / contenteditable / monaco-editor outer),
     // 2 = hard-blocked (SKIP_TRANSLATION_ATTR / BLOCKED_TAGS / view-lines / terminal: zero subtree work),
-    // 3 = prose-blocked (planner-response-text: skip AI markdown text in O(1), still allow inner buttons like Copy)
+    // 3 = prose-blocked (planner-response-text: skip AI markdown text in O(1), still allow inner buttons/summary controls)
+    // Cache encoding: -1 = 2 (hard), v*2 = 0 (unblocked), -v*2 = 1 (soft), -(v*2+1) = 3 (prose, versioned)
     function getElementBlockedState(el) {
         if (!el || el.nodeType !== Node.ELEMENT_NODE) return 0;
+        const v0 = blockedCacheVersion * 2;
         const cached = blockedZoneCache.get(el);
         if (cached !== undefined) {
             if (cached === -1) return 2;
-            if (cached === -2) return 3;
-            if (cached === blockedCacheVersion) return 0;
-            if (cached === -blockedCacheVersion) return 1;
+            if (cached === v0) return 0;
+            if (cached === -v0) return 1;
+            if (cached === -(v0 + 1)) {
+                const dynRole = el.getAttribute ? el.getAttribute('role') : null;
+                if (dynRole && PROSE_CONTROL_ROLES.has(dynRole)) {
+                    blockedZoneCache.set(el, v0);
+                    return 0;
+                }
+                return 3;
+            }
         }
 
         if (el.hasAttribute(SKIP_TRANSLATION_ATTR)) {
@@ -1143,8 +1206,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         const prev = el.previousElementSibling;
         const prevTestId = prev ? prev.getAttribute?.('data-testid') : null;
         if (!isKupaDeskOwnElement(el) && prev && (prev.hasAttribute('data-ag-thought-header') || prevTestId === 'thinking-collapsible-trigger') && el.parentElement && hasOnlyThoughtHeaderAndBody(el.parentElement) && !containsToolActivityNode(el)) {
-            el.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
-            blockedZoneCache.set(el, -1);
+            applyThoughtHardBlock(el);
             return 2;
         }
 
@@ -1160,7 +1222,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
         const testId = el.getAttribute('data-testid');
         if (testId === 'planner-response-text') {
-            blockedZoneCache.set(el, -2);
+            blockedZoneCache.set(el, -(v0 + 1));
             return 3;
         }
         if (testId === 'file-title-name' || testId === 'code-gutter' || prevTestId === 'file-title-name' || prevTestId === 'file-tree-node-icon' || el.hasAttribute('data-line-tokens')) {
@@ -1258,15 +1320,15 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             return 2;
         }
         if (parentState === 3) {
-            if (tag === 'BUTTON' || role === 'button') {
-                blockedZoneCache.set(el, blockedCacheVersion);
+            if (tag === 'BUTTON' || tag === 'SUMMARY' || (role && PROSE_CONTROL_ROLES.has(role))) {
+                blockedZoneCache.set(el, v0);
                 return 0;
             }
-            blockedZoneCache.set(el, -2);
+            blockedZoneCache.set(el, -(v0 + 1));
             return 3;
         }
         const finalState = (ownSoftBlocked || parentState === 1) ? 1 : 0;
-        blockedZoneCache.set(el, finalState === 1 ? -blockedCacheVersion : blockedCacheVersion);
+        blockedZoneCache.set(el, finalState === 1 ? -v0 : v0);
         return finalState;
     }
 
@@ -5073,7 +5135,7 @@ function getDynamicProductUiTranslation(value, node = null) {
         for (let depth = 0; curr && depth < 18; depth++) {
             if (curr === document.body || curr === document.documentElement) break;
             const role = curr.getAttribute ? curr.getAttribute('role') : null;
-            if (role === 'tooltip' || role === 'dialog' || role === 'menu') {
+            if (role === 'tooltip' || role === 'menu') {
                 return res;
             }
             const tag = curr.tagName ? curr.tagName.toUpperCase() : '';
@@ -7061,7 +7123,17 @@ function getDynamicProductUiTranslation(value, node = null) {
                 }
                 return;
             }
-            if (blockedState === 0 || node.tagName === 'BUTTON' || node.getAttribute?.('role') === 'button' || node.tagName === 'INPUT' || node.tagName === 'TEXTAREA') {
+            const attrRole = node.getAttribute ? node.getAttribute('role') : null;
+            const attrTag = node.tagName ? node.tagName.toUpperCase() : '';
+            if (
+                blockedState === 0 ||
+                attrTag === 'BUTTON' ||
+                attrTag === 'SUMMARY' ||
+                (attrRole && PROSE_CONTROL_ROLES.has(attrRole)) ||
+                attrTag === 'INPUT' ||
+                attrTag === 'TEXTAREA' ||
+                (blockedState === 3 && (node.hasAttribute('data-tooltip') || node.hasAttribute('aria-label')))
+            ) {
                 for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
                     const v = node.getAttribute(attr);
                     if (v) {
@@ -7158,6 +7230,19 @@ function getDynamicProductUiTranslation(value, node = null) {
         return false;
     }
 
+    function hasModelRetryHint(el) {
+        if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+        const bounded = getBoundedTextContent(el, 8, 120);
+        if (bounded && /retrying/i.test(bounded)) return true;
+        let tail = el.lastElementChild;
+        for (let d = 0; tail && d < 4; d++) {
+            const tailText = getBoundedTextContent(tail, 6, 120);
+            if (tailText && /retrying/i.test(tailText)) return true;
+            tail = tail.lastElementChild;
+        }
+        return false;
+    }
+
     function translateNode(node, parentContainersScanned = false, visitedElements = null) {
         try {
             if (!node) return;
@@ -7173,7 +7258,7 @@ function getDynamicProductUiTranslation(value, node = null) {
                     visitedElements.add(node);
                 }
                 if (node.hasAttribute(SKIP_TRANSLATION_ATTR)) {
-                    if (isPureThoughtSkipContext(node)) {
+                    if (!isKupaDeskOwnElement(node) && hasModelRetryHint(node) && isPureThoughtSkipContext(node)) {
                         translateModelRetryInsideThought(node);
                     }
                     return;
@@ -7184,9 +7269,8 @@ function getDynamicProductUiTranslation(value, node = null) {
                 }
                 const prev = node.previousElementSibling;
                 if (!isKupaDeskOwnElement(node) && prev && prev.hasAttribute('data-ag-thought-header') && node.parentElement && hasOnlyThoughtHeaderAndBody(node.parentElement) && !containsToolActivityNode(node)) {
-                    node.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
-                    blockedZoneCache.set(node, -1);
-                    if (isPureThoughtSkipContext(node)) {
+                    applyThoughtHardBlock(node);
+                    if (hasModelRetryHint(node) && isPureThoughtSkipContext(node)) {
                         translateModelRetryInsideThought(node);
                     }
                     return;
@@ -7277,24 +7361,24 @@ function getDynamicProductUiTranslation(value, node = null) {
 
                 const blockedState = getElementBlockedState(node);
                 if (blockedState === 2) {
-                    if (isPureThoughtSkipContext(node)) {
+                    if (hasModelRetryHint(node) && isPureThoughtSkipContext(node)) {
                         translateModelRetryInsideThought(node);
                     }
                     return;
                 }
                 if (blockedState === 3) {
-                    // AI Markdown 正文区：段落/列表/文本标签零遍历跳过，仅在容器含按钮（如代码块 Copy）时进入按钮翻译
-                    if (tag === 'P' || tag === 'LI' || tag === 'UL' || tag === 'OL' ||
-                        tag === 'H1' || tag === 'H2' || tag === 'H3' || tag === 'H4' || tag === 'H5' || tag === 'H6' ||
-                        tag === 'STRONG' || tag === 'EM' || tag === 'B' || tag === 'I' || tag === 'SPAN' ||
-                        tag === 'A' || tag === 'BLOCKQUOTE' || tag === 'TABLE' || tag === 'TR' || tag === 'TD' || tag === 'TH') {
+                    // AI Markdown 正文区：行内/叶子文本标签 O(1) 跳过；容器仅做一次定向按钮/折叠控件查询，兼顾列表内代码块 Copy 与 <details><summary>
+                    if (node.hasAttribute('data-tooltip') || node.hasAttribute('aria-label')) {
+                        translateElementAttributes(node);
+                    }
+                    if (PROSE_INLINE_LEAF_TAGS.has(tag)) {
                         return;
                     }
-                    if (typeof node.querySelector === 'function' && !node.querySelector('button, [role="button"]')) {
-                        return;
-                    }
-                    for (const child of node.childNodes) {
-                        if (child.nodeType === Node.ELEMENT_NODE) translateNode(child, true, visitedElements);
+                    if (typeof node.querySelectorAll === 'function') {
+                        const ctrls = node.querySelectorAll(PROSE_CONTROL_SELECTOR);
+                        for (let ci = 0; ci < ctrls.length; ci++) {
+                            translateNode(ctrls[ci], false, visitedElements);
+                        }
                     }
                     return;
                 }
@@ -7793,7 +7877,7 @@ function getDynamicProductUiTranslation(value, node = null) {
                         return prefix + ": I/O 超时 (i/o timeout)";
                     });
                 } else if (/[a-zA-Z]{2,}/.test(valNorm)) {
-                    if (valNorm.length > 21 && valNorm.includes(' ') && !unmatchedLongStrings.has(valNorm) && longScannedValues.get(node) !== originalVal && /[A-Za-z][ -~]{19,}/.test(valNorm)) {
+                    if (valNorm.length > 21 && valNorm.length <= 2048 && valNorm.includes(' ') && !unmatchedLongStrings.has(valNorm) && longScannedValues.get(node) !== originalVal && /[A-Za-z][ -~]{19,}/.test(valNorm)) {
                         longScannedValues.set(node, originalVal);
                         const beforeLong = newVal;
                         const toks = valNorm.match(LONG_TOKEN_RE);
@@ -7829,7 +7913,10 @@ function getDynamicProductUiTranslation(value, node = null) {
                             }
                         }
                         if (newVal === beforeLong) {
-                            if (unmatchedLongStrings.size > 2000) unmatchedLongStrings.clear();
+                            if (unmatchedLongStrings.size >= 2000) {
+                                const oldest = unmatchedLongStrings.values().next().value;
+                                if (oldest !== undefined) unmatchedLongStrings.delete(oldest);
+                            }
                             unmatchedLongStrings.add(valNorm);
                         }
                     }
@@ -7964,7 +8051,12 @@ function getDynamicProductUiTranslation(value, node = null) {
 
         engineStarted = true;
         try {
-            translateNode(target);
+            inInitialTreeWalk = true;
+            try {
+                translateNode(target);
+            } finally {
+                inInitialTreeWalk = false;
+            }
             observer.observe(target, obsOpts);
         } catch (e) {}
         try {

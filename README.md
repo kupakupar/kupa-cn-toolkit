@@ -1,6 +1,6 @@
 # Kupa CN Toolkit（Antigravity 中文增强与效率工具箱）
 
-**Kupa CN Toolkit v2.3.13** 是一款开源、零私有云依赖、**不改动客户端原文件**的 Antigravity 中文增强与效率工具箱，内置 GitHub Releases 更新检测与一键升级，一次启用后软件自动更新不再丢失汉化与入口。
+**Kupa CN Toolkit v2.3.14** 是一款开源、零私有云依赖、**不改动客户端原文件**的 Antigravity 中文增强与效率工具箱，内置 GitHub Releases 更新检测与一键升级，一次启用后软件自动更新不再丢失汉化与入口。
 
 ## 快速上手
 

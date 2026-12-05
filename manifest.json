@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.13",
-  "tag": "v2.3.13",
-  "publishedAt": "2026-12-05T05:53:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.13/kupa-cn-toolkit-v2.3.13.zip",
-  "sha256": "e45a7834bea6d22ab5f46a20ca644b598a032de4d4e940aa8503e74f6f56ad0e",
-  "size": 642671,
+  "version": "2.3.14",
+  "tag": "v2.3.14",
+  "publishedAt": "2026-12-05T13:46:30.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.14/kupa-cn-toolkit-v2.3.14.zip",
+  "sha256": "41197dd34df64498e88401d310ba66de8aa8f1bcd8b5290aef1c4823a400d3a4",
+  "size": 651436,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.13：长对话全链路渲染与流式输出深度性能优化（80 轮长对话流式主线程脚本耗时从 245.5ms 降至 10.4ms，提速 23.6×，挂载样式重算由 84 次降至 6 次）。核心改动：执行过程收纳改为脏轮次增量扫描与读/写两阶段分离，彻底移除高开销 CSS :has() 与冗余属性写入；界面汉化新增 AI 正文快速剪枝、长词典稀有词索引并修复工具区祖先回溯 O(N²) 扫描与思考区缓存版本抖动；提示词预知/思考译中/挂件/上下文全面降噪并消除 .innerText 同步布局回流。"
+  "changelog": "Kupa CN Toolkit v2.3.14：全链路深度审查加固与极致性能优化（80 轮长对话流式主线程脚本耗时进一步降至 6.83ms，相比 v2.3.12 降低 97.2%，全程 60fps）。核心改动：修复汉化引擎思考区多层级缓存脏读、正文列表按钮/折叠摘要漏翻与工具组多 SVG 误判；彻底消除 Sidecar 每 30 秒同步 PowerShell 阻塞与用量账本同步读盘；修复执行过程收纳多栏分屏击穿、步骤卡残留标记与轮询状态机，等待确认扫描改为剪枝遍历跳过历史轮次；思考译中修复空容器延迟出字漏翻，关闭全局字符监听并改用单块增量刷新；上下文切回长对话恢复增量续读；预设/配额/预知/挂件全链路降噪并放宽隐藏浮窗空闲轮询。"
 }

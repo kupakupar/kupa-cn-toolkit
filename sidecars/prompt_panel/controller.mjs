@@ -27,7 +27,7 @@ const { getPluginVersion, getLsConfigFromEnv, CDP_BUNDLE_SETTING_KEYS } = requir
 const defaultLlmTranslation = require('../../lib/llm-translation.cjs');
 
 const DESKTOP_STATUS_TTL_MS = 30_000;
-const SHORTCUTS_STATUS_TTL_MS = 30_000;
+const SHORTCUTS_STATUS_TTL_MS = 10 * 60_000;
 
 function parseOptionalPositiveNum(raw, fallback) {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : fallback;
@@ -74,6 +74,7 @@ export function createSidecarController({
   let desktopStatusCache = { at: 0, value: null };
   let cnStatusCache = { at: 0, value: null };
   let shortcutsStatusCache = { at: 0, value: null };
+  let shortcutsRefreshInFlight = null;
   let promptPredictEnabledCache = { at: 0, value: null };
   let shortcutAutoHealAttempted = false;
 
@@ -103,6 +104,52 @@ export function createSidecarController({
     } catch (err) {
       return { supported: false, anyConfigured: false, shortcuts: [], error: err?.message || '快捷方式检测失败' };
     }
+  }
+
+  function refreshShortcutsAsync() {
+    if (!cdpLauncher || (typeof cdpLauncher.inspectShortcutsAsync !== 'function' && typeof cdpLauncher.inspectShortcuts !== 'function')) {
+      return Promise.resolve({ supported: false, anyConfigured: false, shortcuts: [], error: '快捷方式管理模块未就绪' });
+    }
+    if (shortcutsRefreshInFlight) return shortcutsRefreshInFlight;
+    const p = Promise.resolve()
+      .then(() =>
+        typeof cdpLauncher.inspectShortcutsAsync === 'function'
+          ? cdpLauncher.inspectShortcutsAsync()
+          : cdpLauncher.inspectShortcuts()
+      )
+      .then((val) => {
+        shortcutsStatusCache = { at: Date.now(), value: val };
+        return val;
+      })
+      .catch((err) => ({
+        supported: false,
+        anyConfigured: false,
+        shortcuts: [],
+        error: err?.message || '快捷方式检测失败',
+      }))
+      .finally(() => {
+        if (shortcutsRefreshInFlight === p) shortcutsRefreshInFlight = null;
+      });
+    shortcutsRefreshInFlight = p;
+    return p;
+  }
+
+  async function getCachedShortcutsStatusAsync({ force = false, allowStale = false } = {}) {
+    if (!cdpLauncher || (typeof cdpLauncher.inspectShortcutsAsync !== 'function' && typeof cdpLauncher.inspectShortcuts !== 'function')) {
+      return { supported: false, anyConfigured: false, shortcuts: [], error: '快捷方式管理模块未就绪' };
+    }
+    const now = Date.now();
+    if (!force && shortcutsStatusCache.value) {
+      if (now - shortcutsStatusCache.at < SHORTCUTS_STATUS_TTL_MS) {
+        return shortcutsStatusCache.value;
+      }
+      if (allowStale) {
+        // 心跳轮询过期时先即时返回旧缓存并在后台异步刷新，杜绝周期性阻塞 Sidecar 事件循环
+        void refreshShortcutsAsync();
+        return shortcutsStatusCache.value;
+      }
+    }
+    return await refreshShortcutsAsync();
   }
 
   function getCachedDesktopStatus({ force = false } = {}) {
@@ -196,7 +243,7 @@ export function createSidecarController({
             injectedFeatures: {},
             lastError: '',
           },
-      shortcuts: getCachedShortcutsStatus({ force }),
+      shortcuts: await getCachedShortcutsStatusAsync({ force, allowStale: !force }),
       desktop: desktopSummary,
       cnToolkit,
       cnTitleStats: titleCoordinator
@@ -214,15 +261,16 @@ export function createSidecarController({
   function autoHealShortcutsOnCdpConnect() {
     if (shortcutAutoHealAttempted || !cdpLauncher || process.platform === 'darwin') return;
     shortcutAutoHealAttempted = true;
-    try {
-      const st = getCachedShortcutsStatus({ force: true });
-      if (st && st.supported && st.exeExists && (!st.officialConfigured || !st.dedicatedConfigured)) {
-        cdpLauncher.configureShortcuts({ createDedicated: true });
-        shortcutsStatusCache = { at: 0, value: null };
-      }
-    } catch {
-      // 静默兜底，绝不干扰主循环
-    }
+    void refreshShortcutsAsync()
+      .then((st) => {
+        if (st && st.supported && st.exeExists && (!st.officialConfigured || !st.dedicatedConfigured)) {
+          cdpLauncher.configureShortcuts({ createDedicated: true });
+          shortcutsStatusCache = { at: 0, value: null };
+        }
+      })
+      .catch(() => {
+        // 静默兜底，绝不干扰主循环
+      });
   }
 
   async function handlePanelAction(action, data = {}) {
@@ -340,7 +388,7 @@ export function createSidecarController({
       case 'cdp.status': {
         return {
           cdp: cdpInjector ? cdpInjector.getStatus() : { mode: 'cdp', connected: false, attachedCount: 0 },
-          shortcuts: getCachedShortcutsStatus({ force: true }),
+          shortcuts: await getCachedShortcutsStatusAsync({ force: true }),
         };
       }
       case 'cdp.configureShortcuts': {

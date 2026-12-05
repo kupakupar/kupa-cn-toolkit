@@ -250,6 +250,29 @@ try {
     assert.equal(recentScanNull.minAgeHours, 24, 'minAgeHours 为 null 时必须回落为默认 24 小时');
     const recentScanEmpty = brainCleaner.scanBrainCache({ brainDir: brainPruneDir, minAgeHours: '' });
     assert.equal(recentScanEmpty.minAgeHours, 24, 'minAgeHours 为空串时必须回落为默认 24 小时');
+    // v2.3.14 P0-6 回归：buildStateResponse 优先使用非阻塞 inspectShortcutsAsync 且在 TTL 内复用缓存不重复调用
+    let syncShortcutCalls = 0;
+    let asyncShortcutCalls = 0;
+    const asyncShortcutCtrl = createSidecarController({
+      pluginRoot: PLUGIN_ROOT,
+      cdpLauncher: {
+        inspectShortcuts: () => {
+          syncShortcutCalls++;
+          return { supported: true, anyConfigured: true, shortcuts: [] };
+        },
+        inspectShortcutsAsync: async () => {
+          asyncShortcutCalls++;
+          return { supported: true, anyConfigured: true, shortcuts: [{ id: 'desktop-official', exists: true, hasCdpFlag: true }] };
+        },
+      },
+    });
+    const st1 = await asyncShortcutCtrl.buildStateResponse('');
+    const st2 = await asyncShortcutCtrl.buildStateResponse('');
+    assert.equal(syncShortcutCalls, 0, '存在 inspectShortcutsAsync 时 buildStateResponse 不得回退同步阻塞调用');
+    assert.equal(asyncShortcutCalls, 1, 'TTL 有效期内重复心跳轮询必须复用快捷方式缓存');
+    assert.equal(st1.shortcuts.anyConfigured, true);
+    assert.equal(st2.shortcuts.anyConfigured, true);
+
     console.log('Part 3 (门面一致、TitleCoordinator、120天账本裁剪与安全窗口) 通过 ✓');
   }
 

@@ -1630,6 +1630,59 @@ try {
     await new Promise((r) => setTimeout(r, 120));
     const animBody = pAnimDone.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
     assert.ok(animBody && animBody.children[1].textContent.includes('模型中文译('), '完成态过渡动画期间末段应立即翻译不被 data-slot-out 误判为流式态');
+
+    // v2.3.14 P0-4 回归：自动展开思考块先挂完全空的 overflow-y-auto 容器、随后再异步插入首段正文时必须自动触发翻译
+    const pEmptyFirst = createThoughtBlock({
+      expanded: true,
+      triggerText: 'Thought for 4s',
+      blocks: [],
+    });
+    // 清空 createThoughtBlock 默认放入的空 inner div，精确复现 0 子节点空滚动容器场景
+    while (pEmptyFirst.scrollDiv.children.length > 0) {
+      pEmptyFirst.scrollDiv.removeChild(pEmptyFirst.scrollDiv.children[0]);
+    }
+    observerInstance.cb([{ type: 'childList', target: pEmptyFirst.wrap, addedNodes: [pEmptyFirst.scrollDiv] }]);
+    await new Promise((r) => setTimeout(r, 90));
+    const lateInner = new MockElement('div');
+    const lateP = Object.assign(new MockElement('p'), {
+      textContent: 'Delayed first paragraph inserted after empty expanded scroll container.',
+    });
+    lateInner.appendChild(lateP);
+    pEmptyFirst.scrollDiv.appendChild(lateInner);
+    observerInstance.cb([{ type: 'childList', target: pEmptyFirst.scrollDiv, addedNodes: [lateInner] }]);
+    await new Promise((r) => setTimeout(r, 150));
+    const lateTransWrap = pEmptyFirst.scrollDiv.children.find((c) => c.getAttribute?.('data-kd-thought-trans') === '1');
+    const lateBody = lateTransWrap?.children.find((c) => c.classList.contains('kd-thought-body'));
+    assert.ok(
+      lateBody && lateBody.children[0] && lateBody.children[0].textContent.includes('模型中文译('),
+      'P0-4: 先挂空滚动容器、后插首段正文的思考块必须自动触发翻译'
+    );
+
+    // v2.3.14 增量单块刷新回归：已展开思考块内部流式新增正文时，必须只刷新当前块而绝不触发全页 button[aria-expanded="true"] 扫描
+    let fullExpandedQueryCount = 0;
+    const origDocQsa = docStub.querySelectorAll;
+    docStub.querySelectorAll = (sel) => {
+      if (sel === 'button[aria-expanded="true"]') fullExpandedQueryCount++;
+      return origDocQsa(sel);
+    };
+    try {
+      const lateP2 = Object.assign(new MockElement('p'), {
+        textContent: 'Second streamed paragraph updated via targeted single-panel refresh.',
+      });
+      lateInner.appendChild(lateP2);
+      observerInstance.cb([
+        { type: 'childList', target: lateInner, addedNodes: [lateP2] },
+        { type: 'characterData', target: new MockText('delta', lateP2) },
+      ]);
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(fullExpandedQueryCount, 0, '已展开思考块内部流式更新绝不可触发全页 button[aria-expanded="true"] 枚举');
+      assert.ok(
+        lateBody && lateBody.children[1] && lateBody.children[1].textContent.includes('模型中文译('),
+        '单块增量刷新必须正常译出新增的第 2 段正文'
+      );
+    } finally {
+      docStub.querySelectorAll = origDocQsa;
+    }
   }
 
   for (const t of timers) clearTimeout(t);

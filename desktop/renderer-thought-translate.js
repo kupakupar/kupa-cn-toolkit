@@ -900,6 +900,33 @@
       return null;
     }
 
+    const pendingEmptyThoughtScrolls = new Map(); // scrollDiv -> { container, btn }
+    const observedThoughtScrolls = new Set();
+
+    function ensureLocalThoughtObserver(container, scrollDiv) {
+      if (destroyed || !scrollDiv || observedThoughtScrolls.has(scrollDiv)) return;
+      const host = window.__kupaDesktopHost;
+      if (!host || typeof host.observeThoughtTarget !== 'function') return;
+      observedThoughtScrolls.add(scrollDiv);
+      host.observeThoughtTarget(container || scrollDiv);
+    }
+
+    function syncLocalThoughtObservers() {
+      if (observedThoughtScrolls.size === 0) return;
+      let changed = false;
+      for (const sd of Array.from(observedThoughtScrolls)) {
+        if (!activeThoughtScrolls.has(sd) && !pendingEmptyThoughtScrolls.has(sd)) {
+          observedThoughtScrolls.delete(sd);
+          changed = true;
+        }
+      }
+      if (changed && observedThoughtScrolls.size === 0) {
+        try {
+          window.__kupaDesktopHost?.resetThoughtTargets?.();
+        } catch (_e) {}
+      }
+    }
+
     function findExpandedThoughtPanels() {
       const buttons = Array.from(document.querySelectorAll('button[aria-expanded="true"]'));
       const seen = new Set();
@@ -912,7 +939,13 @@
         if (seen.has(scrollDiv)) continue;
         if (scrollDiv.hidden || scrollDiv.style?.display === 'none') continue;
         const origNodes = getThoughtOrigNodes(scrollDiv);
-        if (!origNodes.length) continue;
+        if (!origNodes.length) {
+          // 流式思考先挂空滚动容器、后插首段正文时纳入待观察集合并挂局部观察器，杜绝永久漏译
+          pendingEmptyThoughtScrolls.set(scrollDiv, { container, btn });
+          ensureLocalThoughtObserver(container, scrollDiv);
+          continue;
+        }
+        pendingEmptyThoughtScrolls.delete(scrollDiv);
         const innerBox = origNodes.length === 1 ? origNodes[0] : origNodes;
         seen.add(scrollDiv);
         const btnText = getThoughtTriggerLabel(btn);
@@ -1736,6 +1769,7 @@
       st.container = container;
       st.lastBtn = btn;
       activeThoughtScrolls.add(scrollDiv);
+      ensureLocalThoughtObserver(container, scrollDiv);
       scrollDiv.setAttribute?.(LOCALIZATION_SKIP_ATTR, 'true');
 
       const scheduleStreamRetry = (delayMs) => {
@@ -2016,8 +2050,82 @@
       }
     }
 
-    function scanExpandedThoughts() {
+    let pendingFullThoughtScan = false;
+    const dirtyThoughtScrolls = new Set();
+
+    function cleanupCollapsedThoughtScroll(sd) {
+      const st = thoughtPanelStates && thoughtPanelStates.get(sd);
+      if (st) {
+        if (st.streamTimer) {
+          clearTimeout(st.streamTimer);
+          st.streamTimer = null;
+        }
+        if (st.tailTimer) {
+          clearTimeout(st.tailTimer);
+          st.tailTimer = null;
+        }
+        if (st.followUpTimer) {
+          clearTimeout(st.followUpTimer);
+          st.followUpTimer = null;
+        }
+        if (st.abortController) {
+          try {
+            st.abortController.abort();
+          } catch (_e) {}
+          st.abortController = null;
+        }
+        removeThoughtCtrl(st);
+        st.reqSeq++;
+        st.updating = false;
+        st.dirtyWhileUpdating = false;
+        st.partialDeferred = false;
+        st.lastTailText = '';
+        st.lastTailChangedAt = 0;
+        // 复位呈现签名但保留译文缓存，再次展开同一复用 DOM 节点时 0ms 重建工具栏与译文
+        st.signature = '';
+      }
+      activeThoughtScrolls.delete(sd);
+      pendingEmptyThoughtScrolls.delete(sd);
+    }
+
+    function scanExpandedThoughts({ onlyScrolls = null } = {}) {
       if (destroyed) return;
+      if (onlyScrolls && onlyScrolls.size > 0) {
+        let needFullFallback = false;
+        let touched = false;
+        for (const sd of onlyScrolls) {
+          const st = thoughtPanelStates && thoughtPanelStates.get(sd);
+          const pendingMeta = pendingEmptyThoughtScrolls.get(sd);
+          const container = st?.container || pendingMeta?.container || null;
+          const btn = st?.lastBtn || pendingMeta?.btn || null;
+          const btnStillOpen = Boolean(btn && btn.isConnected && btn.getAttribute?.('aria-expanded') === 'true');
+          if (!sd || !sd.isConnected || !btnStillOpen || !container) {
+            cleanupCollapsedThoughtScroll(sd);
+            touched = true;
+            // 按钮仍展开但旧 scrollDiv 已被 React 替换时退回一次全量发现
+            if (btnStillOpen) needFullFallback = true;
+            continue;
+          }
+          if (sd.hidden || sd.style?.display === 'none') continue;
+          if (!isThoughtPrefsReady()) {
+            reloadHostState({ force: true });
+            return;
+          }
+          if (!isThoughtAutoTranslateEnabled()) return;
+          const origNodes = getThoughtOrigNodes(sd);
+          if (!origNodes.length) {
+            pendingEmptyThoughtScrolls.set(sd, { container, btn });
+            ensureLocalThoughtObserver(container, sd);
+            continue;
+          }
+          pendingEmptyThoughtScrolls.delete(sd);
+          const innerBox = origNodes.length === 1 ? origNodes[0] : origNodes;
+          void processThoughtPanel(container, sd, innerBox, btn);
+        }
+        if (touched) syncLocalThoughtObservers();
+        if (!needFullFallback) return;
+      }
+
       for (const sd of Array.from(activeThoughtScrolls)) {
         const st = thoughtPanelStates && thoughtPanelStates.get(sd);
         const stillExpanded = Boolean(
@@ -2028,38 +2136,18 @@
             st.lastBtn.getAttribute?.('aria-expanded') === 'true'
         );
         if (!stillExpanded) {
-          if (st) {
-            if (st.streamTimer) {
-              clearTimeout(st.streamTimer);
-              st.streamTimer = null;
-            }
-            if (st.tailTimer) {
-              clearTimeout(st.tailTimer);
-              st.tailTimer = null;
-            }
-            if (st.followUpTimer) {
-              clearTimeout(st.followUpTimer);
-              st.followUpTimer = null;
-            }
-            if (st.abortController) {
-              try {
-                st.abortController.abort();
-              } catch (_e) {}
-              st.abortController = null;
-            }
-            removeThoughtCtrl(st);
-            st.reqSeq++;
-            st.updating = false;
-            st.dirtyWhileUpdating = false;
-            st.partialDeferred = false;
-            st.lastTailText = '';
-            st.lastTailChangedAt = 0;
-            // 复位呈现签名但保留译文缓存，再次展开同一复用 DOM 节点时 0ms 重建工具栏与译文
-            st.signature = '';
-          }
-          activeThoughtScrolls.delete(sd);
+          cleanupCollapsedThoughtScroll(sd);
         }
       }
+      for (const [sd, meta] of Array.from(pendingEmptyThoughtScrolls.entries())) {
+        const stillOpen = Boolean(
+          sd && sd.isConnected && meta?.btn && meta.btn.isConnected && meta.btn.getAttribute?.('aria-expanded') === 'true'
+        );
+        if (!stillOpen) {
+          pendingEmptyThoughtScrolls.delete(sd);
+        }
+      }
+      syncLocalThoughtObservers();
       if (!isThoughtPrefsReady()) {
         reloadHostState({ force: true });
         return;
@@ -2071,11 +2159,18 @@
       }
     }
 
-    function scheduleThoughtScan(delayMs = 60) {
-      if (destroyed || thoughtScanTimer) return;
+    function scheduleThoughtScan(delayMs = 60, { full = true } = {}) {
+      if (destroyed) return;
+      if (full) pendingFullThoughtScan = true;
+      if (thoughtScanTimer) return;
       thoughtScanTimer = setTimeout(() => {
         thoughtScanTimer = null;
-        if (!destroyed) scanExpandedThoughts();
+        if (destroyed) return;
+        const runFull = pendingFullThoughtScan || dirtyThoughtScrolls.size === 0;
+        const batch = runFull ? null : new Set(dirtyThoughtScrolls);
+        pendingFullThoughtScan = false;
+        dirtyThoughtScrolls.clear();
+        scanExpandedThoughts(runFull ? {} : { onlyScrolls: batch });
       }, delayMs);
     }
 
@@ -2084,28 +2179,64 @@
       '[data-testid="planner-response-text"], [data-testid="agent-input-box"], [role="tooltip"], .monaco-editor';
     const THOUGHT_TRIGGER_HINT_SEL = '[data-testid="thinking-collapsible-trigger"], button[aria-expanded="true"]';
 
-    function isInsideActiveThought(el) {
-      if (!el || activeThoughtScrolls.size === 0 || !thoughtPanelStates) return false;
-      for (const sd of activeThoughtScrolls) {
-        const st = thoughtPanelStates.get(sd);
-        if (
-          (st?.container && typeof st.container.contains === 'function' && st.container.contains(el)) ||
-          (typeof sd.contains === 'function' && sd.contains(el))
-        ) {
-          return true;
+    function findActiveThoughtScroll(el) {
+      if (!el) return null;
+      if (activeThoughtScrolls.size > 0 && thoughtPanelStates) {
+        for (const sd of activeThoughtScrolls) {
+          const st = thoughtPanelStates.get(sd);
+          if (
+            (st?.container && typeof st.container.contains === 'function' && st.container.contains(el)) ||
+            (typeof sd.contains === 'function' && sd.contains(el))
+          ) {
+            return sd;
+          }
         }
       }
-      return false;
+      if (pendingEmptyThoughtScrolls.size > 0) {
+        for (const [sd, meta] of pendingEmptyThoughtScrolls.entries()) {
+          if (
+            (meta?.container && typeof meta.container.contains === 'function' && meta.container.contains(el)) ||
+            (typeof sd.contains === 'function' && sd.contains(el))
+          ) {
+            return sd;
+          }
+        }
+      }
+      return null;
     }
 
     function nodeHasThoughtTrigger(n) {
       if (!n || n.nodeType !== 1 || isOwnNode(n)) return false;
-      if (typeof n.matches === 'function' && n.matches(THOUGHT_TRIGGER_HINT_SEL)) return true;
-      if (typeof n.querySelector === 'function') {
-        return Boolean(n.querySelector(THOUGHT_TRIGGER_HINT_SEL));
+      if (typeof n.matches === 'function' && n.matches(THOUGHT_TRIGGER_HINT_SEL)) {
+        return n.getAttribute?.('data-testid') === 'thinking-collapsible-trigger' || isThoughtTriggerButton(n);
       }
       if (typeof n.querySelectorAll === 'function') {
-        return n.querySelectorAll(THOUGHT_TRIGGER_HINT_SEL).length > 0;
+        const btns = n.querySelectorAll(THOUGHT_TRIGGER_HINT_SEL);
+        for (const b of btns) {
+          if (b && (b.getAttribute?.('data-testid') === 'thinking-collapsible-trigger' || isThoughtTriggerButton(b))) {
+            return true;
+          }
+        }
+        return false;
+      }
+      return false;
+    }
+
+    function isPageRootOrTurnList(el) {
+      if (!el) return true;
+      if (el === document.body || el === document.documentElement) return true;
+      const tid = el.getAttribute?.('data-testid');
+      if (tid === 'conversation-view' || tid === 'agent-response') return true;
+      if (el.getAttribute?.('data-step-list') === 'true') return true;
+      return false;
+    }
+
+    function hasNearbyThoughtTrigger(el) {
+      let cur = el;
+      for (let depth = 0; cur && depth < 3; depth++) {
+        if (isPageRootOrTurnList(cur)) break;
+        if (nodeHasThoughtTrigger(cur)) return true;
+        cur = cur.parentElement;
       }
       return false;
     }
@@ -2113,71 +2244,114 @@
     const handleThoughtMutations = (records) => {
       if (destroyed || !Array.isArray(records)) return;
       let needThought = false;
+      let needFull = false;
       let urgentThought = false;
       for (const r of records) {
+        if (needFull && urgentThought) break;
         const rawTarget = r.target && r.target.nodeType === 3 ? r.target.parentElement : r.target;
         if (!rawTarget || isOwnNode(rawTarget)) continue;
         if (typeof rawTarget.closest === 'function' && rawTarget.closest(THOUGHT_NOISE_SEL)) continue;
         if (r.type === 'characterData') {
-          if (isInsideActiveThought(rawTarget)) {
+          const hitSd = findActiveThoughtScroll(rawTarget);
+          if (hitSd) {
+            dirtyThoughtScrolls.add(hitSd);
             needThought = true;
           }
           continue;
         }
-        if (
-          r.type === 'attributes' &&
-          (r.attributeName === 'class' || r.attributeName === 'style') &&
-          (activeThoughtScrolls.has(r.target) || (r.target.parentElement && activeThoughtScrolls.has(r.target.parentElement)))
-        ) {
-          continue;
-        }
-        if (r.type === 'attributes' && r.attributeName === 'aria-expanded') {
-          if (rawTarget.tagName === 'BUTTON' && (isThoughtTriggerButton(rawTarget) || activeThoughtScrolls.size > 0)) {
-            needThought = true;
-            urgentThought = true;
+        if (r.type === 'attributes') {
+          if (
+            (r.attributeName === 'class' || r.attributeName === 'style') &&
+            (activeThoughtScrolls.has(r.target) || (r.target.parentElement && activeThoughtScrolls.has(r.target.parentElement)))
+          ) {
+            continue;
+          }
+          if (r.attributeName === 'aria-expanded') {
+            if (rawTarget.tagName === 'BUTTON' && isThoughtTriggerButton(rawTarget)) {
+              needThought = true;
+              needFull = true;
+              urgentThought = true;
+            }
+            continue;
+          }
+          // 放行思考面板的 hidden / style / data-testid 显隐变化（如初始 hidden 滚动区切可见）
+          if (
+            !needFull &&
+            (r.attributeName === 'hidden' || r.attributeName === 'style' || r.attributeName === 'data-testid')
+          ) {
+            const hitSd = findActiveThoughtScroll(rawTarget);
+            if (hitSd) {
+              dirtyThoughtScrolls.add(hitSd);
+              needThought = true;
+            } else if (hasNearbyThoughtTrigger(rawTarget)) {
+              needThought = true;
+              needFull = true;
+            }
           }
           continue;
         }
         if (r.type === 'childList') {
+          if (needFull) continue;
           const added = r.addedNodes || [];
           const removed = r.removedNodes || [];
           const changed = [...Array.from(added), ...Array.from(removed)];
           if (changed.length > 0 && changed.every((n) => isOwnNode(n))) continue;
 
-          if (isInsideActiveThought(rawTarget)) {
+          const hitSd = findActiveThoughtScroll(rawTarget);
+          if (hitSd) {
+            dirtyThoughtScrolls.add(hitSd);
             needThought = true;
             continue;
           }
-          if (activeThoughtScrolls.size > 0 && removed.length > 0) {
+          if ((activeThoughtScrolls.size > 0 || pendingEmptyThoughtScrolls.size > 0) && removed.length > 0) {
+            let foundDetached = false;
             for (const sd of activeThoughtScrolls) {
               if (!sd || !sd.isConnected) {
-                needThought = true;
-                break;
+                dirtyThoughtScrolls.add(sd);
+                foundDetached = true;
               }
             }
-            if (needThought) continue;
+            for (const sd of pendingEmptyThoughtScrolls.keys()) {
+              if (!sd || !sd.isConnected) {
+                dirtyThoughtScrolls.add(sd);
+                foundDetached = true;
+              }
+            }
+            if (foundDetached) {
+              needThought = true;
+              continue;
+            }
           }
-          // 兼容流式思考块先渲染展开按钮再插入正文容器（或单测仅传 childList target）的场景
-          if (
-            rawTarget !== document.body &&
-            rawTarget !== document.documentElement &&
-            rawTarget.getAttribute?.('data-testid') !== 'conversation-view' &&
-            (!rawTarget.children || rawTarget.children.length <= 6) &&
-            nodeHasThoughtTrigger(rawTarget)
-          ) {
+          // 向上回溯最多 2 层检查是否位于思考块容器内（兼容先挂空 scrollDiv 后插正文与单测仅传 target）
+          if (hasNearbyThoughtTrigger(rawTarget)) {
             needThought = true;
+            needFull = true;
             continue;
           }
           for (const n of added) {
             if (nodeHasThoughtTrigger(n)) {
               needThought = true;
+              needFull = true;
               break;
             }
           }
         }
       }
-      if (needThought) scheduleThoughtScan(urgentThought ? 20 : 60);
+      if (needThought) scheduleThoughtScan(urgentThought ? 20 : 60, { full: needFull });
     };
+
+    let unsubThoughtTheme = null;
+    if (window.__kupaRuntime?.theme && typeof window.__kupaRuntime.theme.subscribe === 'function') {
+      unsubThoughtTheme = window.__kupaRuntime.theme.subscribe((nextTheme) => {
+        if (destroyed) return;
+        const t = nextTheme || getCurrentTheme();
+        if (activeThoughtMenuEl) activeThoughtMenuEl.dataset.theme = t;
+        for (const sd of activeThoughtScrolls) {
+          const st = thoughtPanelStates && thoughtPanelStates.get(sd);
+          if (st?.ctrlEl) st.ctrlEl.dataset.theme = t;
+        }
+      });
+    }
 
     // 仅在独立运行（未挂载 renderer-widget 共享观测器）时自行创建 MutationObserver，避免双全树监听
     let standaloneObserver = null;
@@ -2257,6 +2431,15 @@
       if (standaloneObserver) {
         try { standaloneObserver.disconnect(); } catch (_e) {}
         standaloneObserver = null;
+      }
+      observedThoughtScrolls.clear();
+      pendingEmptyThoughtScrolls.clear();
+      dirtyThoughtScrolls.clear();
+      pendingFullThoughtScan = false;
+      try { window.__kupaDesktopHost?.resetThoughtTargets?.(); } catch (_e) {}
+      if (typeof unsubThoughtTheme === 'function') {
+        try { unsubThoughtTheme(); } catch (_e) {}
+        unsubThoughtTheme = null;
       }
       window.removeEventListener('pointerdown', onOutsidePointerDown, true);
       window.removeEventListener('blur', onWindowBlur);

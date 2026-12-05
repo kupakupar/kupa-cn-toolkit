@@ -236,6 +236,45 @@ try {
     assert.equal(existsSync(e1.filePath), true);
     assert.equal(existsSync(e2.filePath), true);
   });
+
+  await run('6. quota-usage.mjs uses async fs.promises for brain transcript scan and aggregates cleanly', async () => {
+    const src = readFileSync(new URL('../lib/quota-usage.mjs', import.meta.url), 'utf8');
+    assert.equal(/\b(?:readdirSync|statSync|readFileSync)\b/.test(src), false, 'quota-usage.mjs 不得残留同步目录/日志读盘调用');
+
+    const brainDir = join(tmpRoot, 'brain-async-scan');
+    const dataDir = join(tmpRoot, 'data-async-scan');
+    const convId = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+    const logsDir = join(brainDir, convId, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    // 根目录杂散文件应由 withFileTypes 直接跳过
+    writeFileSync(join(brainDir, 'stray.json'), '{}', 'utf8');
+    const nowIso = new Date().toISOString();
+    writeFileSync(
+      join(logsDir, 'transcript.jsonl'),
+      `${JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        created_at: nowIso,
+        model: 'gemini-4-neon',
+        input_tokens: 1200,
+        cache_read_tokens: 4800,
+        output_tokens: 300,
+      })}\n`,
+      'utf8'
+    );
+
+    const svc = createQuotaUsageService({
+      getLsConfigFn: () => null,
+      getDataDirFn: () => dataDir,
+      getBrainDirFn: () => brainDir,
+    });
+    const stats = await svc.getUsageStats({ force: true });
+    assert.equal(stats.today.requests, 1);
+    assert.equal(stats.today.inputTokens, 1200);
+    assert.equal(stats.today.cacheReadTokens, 4800);
+    assert.equal(stats.today.outputTokens, 300);
+  });
 } finally {
   rmSync(tmpRoot, { recursive: true, force: true });
 }

@@ -596,6 +596,94 @@ try {
   assert.equal(v.nativeOnlyDispatchAfterInject, 0, 'nativeOnly 容器严禁触发重渲染以免拦截划词右键');
   console.log('PASS [3] 全量右键菜单 DOM 汉化、自定义分组保护与免改 asar DOM 菜单切换校验');
 
+  // 3b. v2.3.14 P0/P1 regression: 4-level thought-header cache invalidation, prose list Copy / details summary, right-side SVG tool group BFS
+  const v2314Check = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      // (a) 4-level nested thought header + delayed text mutation in thought body (P0-1)
+      const thOuter = document.createElement('div');
+      thOuter.id = 'v2314-th-outer';
+      const thHeadWrap = document.createElement('div');
+      const thInner = document.createElement('div');
+      const thBtn = document.createElement('button');
+      const thSpan = document.createElement('span');
+      thSpan.textContent = 'Pending';
+      thBtn.appendChild(thSpan);
+      thInner.appendChild(thBtn);
+      const thSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      thHeadWrap.appendChild(thInner);
+      thHeadWrap.appendChild(thSvg);
+      const thBody = document.createElement('div');
+      const thBodySpan = document.createElement('span');
+      thBodySpan.id = 'v2314-th-body-span';
+      thBodySpan.textContent = 'Initial thought';
+      thBody.appendChild(thBodySpan);
+      thOuter.appendChild(thHeadWrap);
+      thOuter.appendChild(thBody);
+      document.body.appendChild(thOuter);
+      await new Promise((r) => setTimeout(r, 40));
+      // Now header turns into Thought for 5s and body mutates to "Settings" (must NOT be mis-translated to "设置")
+      thSpan.firstChild.nodeValue = 'Thought for 5s';
+      await new Promise((r) => setTimeout(r, 40));
+      thBodySpan.firstChild.nodeValue = 'Settings';
+      await new Promise((r) => setTimeout(r, 40));
+
+      // (b) planner-response-text with nested <ul><li> code Copy button and <details><summary> (P1-1)
+      const proseBox = document.createElement('div');
+      proseBox.setAttribute('data-testid', 'planner-response-text');
+      proseBox.className = 'prose';
+      proseBox.innerHTML = '<ul><li><div class="code-wrap"><button id="v2314-li-copy" type="button">Copy</button><pre><code>Settings</code></pre></div></li></ul><details><summary id="v2314-det-sum">Show more</summary><p id="v2314-det-p">Settings</p></details>';
+      document.body.appendChild(proseBox);
+      await new Promise((r) => setTimeout(r, 40));
+
+      // (c) Tool group header with 3 right-side 7-path SVGs + left tool-group-collapsible (P1-2)
+      const tgWrap = document.createElement('div');
+      const tgHead = document.createElement('div');
+      const leftDiv = document.createElement('div');
+      const tgBtn = document.createElement('button');
+      tgBtn.setAttribute('data-testid', 'tool-group-collapsible');
+      tgBtn.textContent = 'Searched 2 files';
+      leftDiv.appendChild(tgBtn);
+      tgHead.appendChild(leftDiv);
+      for (let s = 0; s < 3; s++) {
+        const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        for (let p = 0; p < 7; p++) sv.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+        tgHead.appendChild(sv);
+      }
+      const tgBody = document.createElement('div');
+      const tgStatus = document.createElement('span');
+      tgStatus.id = 'v2314-tg-status';
+      tgStatus.textContent = 'Reading app.js';
+      tgBody.appendChild(tgStatus);
+      tgWrap.appendChild(tgHead);
+      tgWrap.appendChild(tgBody);
+      document.body.appendChild(tgWrap);
+      await new Promise((r) => setTimeout(r, 40));
+
+      const out = {
+        thoughtHeader: thSpan.textContent,
+        thoughtBodySpan: thBodySpan.textContent,
+        liCopyBtn: document.getElementById('v2314-li-copy').textContent,
+        detailsSummary: document.getElementById('v2314-det-sum').textContent,
+        detailsProseP: document.getElementById('v2314-det-p').textContent,
+        toolGroupSibling: tgStatus.textContent,
+      };
+      thOuter.remove();
+      proseBox.remove();
+      tgWrap.remove();
+      return out;
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const v14 = v2314Check.result.value;
+  assert.equal(v14.thoughtHeader, '思考了 5 秒', '4 层嵌套思考标题应正确汉化');
+  assert.equal(v14.thoughtBodySpan, 'Settings', 'P0-1: 4 层思考标题下动态吐字 Settings 绝不可因缓存脏读被误译为 设置');
+  assert.equal(v14.liCopyBtn, '复制', 'P1-1: planner-response-text 列表内代码块 Copy 按钮必须正常汉化');
+  assert.equal(v14.detailsSummary, '显示更多', 'P1-1: planner-response-text 内 <details><summary> 控件必须正常汉化');
+  assert.equal(v14.detailsProseP, 'Settings', 'P1-1: planner-response-text 段落正文绝不可被误汉化');
+  assert.equal(v14.toolGroupSibling, '正在读取 app.js', 'P1-2: 右侧多路径 SVG 不得饿死工具组头 BFS 识别');
+  console.log('PASS [3b] v2.3.14 思考区缓存防脏读 + 正文列表按钮/<summary> + 多 SVG 工具组 BFS 回归');
+
   // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
   await send('Runtime.evaluate', {
     expression: `(() => {

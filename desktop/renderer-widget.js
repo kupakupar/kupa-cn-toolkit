@@ -70,6 +70,8 @@
     let floatAssetsPromise = null;
     let floatOpeningPromise = null;
     let floatLastAnchor = null;
+    let floatAnchorRo = null;
+    let floatAnchorRoTarget = null;
     let floatCloseTimer = null;
     let floatSnapTimer = null;
     let floatGeo = loadFloatGeo();
@@ -779,6 +781,7 @@
         }
       }
       renderAllTopbars();
+      syncFloatAnchorObserver();
     }
 
     async function loadState({ force = false } = {}) {
@@ -1338,6 +1341,7 @@
         }
       }
       renderAllTopbars();
+      syncFloatAnchorObserver();
     }
 
     async function openFloatingPanel({ anchorEl = null } = {}) {
@@ -1366,6 +1370,7 @@
             }
           }
           renderAllTopbars();
+          syncFloatAnchorObserver();
           if (ctrl && typeof ctrl.reload === 'function') {
             void ctrl.reload(true);
           }
@@ -1422,6 +1427,7 @@
         void loadState({ force: true });
       }
       if (floatOpen) applyFloatGeo();
+      syncFloatAnchorObserver();
     }
 
     function scheduleSync() {
@@ -1467,56 +1473,38 @@
       return false;
     }
 
-    const WIDGET_NOISE_SEL =
-      '[data-testid="agent-response"], [role="tooltip"], [data-side], [data-align], [contenteditable="true"], [data-lexical-editor="true"], .monaco-editor';
+    const WIDGET_FLOATING_SEL = '[role="tooltip"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-slot="tooltip-content"], [data-slot="popover-content"]';
+    const WIDGET_NOISE_SEL = `[data-testid="agent-response"], [contenteditable="true"], [data-lexical-editor="true"], .monaco-editor, ${WIDGET_FLOATING_SEL}`;
+    const WIDGET_TOPBAR_ATTR_SEL = '[data-testid="pane-titlebar-toolbar"], [data-testid="conversation-view"], [data-testid="conversation-header"], header';
+
+    function isWidgetFloatingNode(n) {
+      if (!n || n.nodeType !== 1) return false;
+      const role = n.getAttribute?.('role');
+      return role === 'tooltip' || (role === 'dialog' && n.hasAttribute?.('data-side') && n.getAttribute?.('aria-modal') !== 'true') || Boolean(n.matches?.(WIDGET_FLOATING_SEL));
+    }
 
     const domObserver = new MutationObserver((records) => {
       if (destroyed) return;
       let needSync = false;
       let urgentTopbar = false;
       for (const r of records) {
+        if (r.type === 'characterData') continue;
         const rawTarget = r.target && r.target.nodeType === 3 ? r.target.parentElement : r.target;
         if (!rawTarget || isOwnNode(rawTarget)) continue;
-        if (r.type === 'characterData') continue;
-        if (
-          r.type === 'attributes' &&
-          (r.attributeName === 'class' || r.attributeName === 'style')
-        ) {
-          // 仅关注根元素主题切换，忽略正文/悬浮提示/按钮 hover 动画触发的 class/style 抖动
-          if (rawTarget === document.documentElement || rawTarget === document.body) {
-            needSync = true;
-          }
+        if (r.type === 'attributes' && r.attributeName === 'aria-expanded') continue;
+        if (r.type === 'attributes' && (r.attributeName === 'class' || r.attributeName === 'style')) {
+          if (rawTarget === document.documentElement || rawTarget === document.body || rawTarget.matches?.(WIDGET_TOPBAR_ATTR_SEL)) needSync = true;
           continue;
         }
-        if (r.type === 'attributes' && r.attributeName === 'aria-expanded') continue;
         if (typeof rawTarget.closest === 'function' && rawTarget.closest(WIDGET_NOISE_SEL)) continue;
         if (r.type === 'childList') {
-          const added = r.addedNodes || [];
-          const removed = r.removedNodes || [];
-          const changed = [...Array.from(added), ...Array.from(removed)];
-          if (
-            changed.length > 0 &&
-            changed.every(
-              (n) =>
-                isOwnNode(n) ||
-                (n &&
-                  n.nodeType === 1 &&
-                  (n.getAttribute?.('role') === 'tooltip' || n.hasAttribute?.('data-side') || n.hasAttribute?.('data-align')))
-            )
-          ) {
-            continue;
-          }
+          const changed = [...Array.from(r.addedNodes || []), ...Array.from(r.removedNodes || [])];
+          if (changed.length > 0 && changed.every((n) => isOwnNode(n) || isWidgetFloatingNode(n))) continue;
         }
         needSync = true;
-        if (r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
+        if (!urgentTopbar && r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
           for (const n of r.addedNodes) {
-            if (
-              n &&
-              n.nodeType === 1 &&
-              (n.tagName === 'HEADER' ||
-                n.matches?.('[data-testid="conversation-view"], [data-testid="conversation-header"]') ||
-                n.querySelector?.('header, [data-testid="conversation-header"]'))
-            ) {
+            if (n && n.nodeType === 1 && (n.tagName === 'HEADER' || n.matches?.('[data-testid="conversation-view"], [data-testid="conversation-header"], [data-testid="pane-titlebar-toolbar"]') || n.querySelector?.('header, [data-testid="conversation-header"], [data-testid="pane-titlebar-toolbar"]'))) {
               urgentTopbar = true;
               break;
             }
@@ -1525,26 +1513,39 @@
       }
       if (urgentTopbar) {
         syncTopbarTriggers();
+        scheduleSync();
       } else if (needSync) {
         scheduleSync();
       }
       if (window.__kupaThoughtTranslate && typeof window.__kupaThoughtTranslate.onMutations === 'function') {
-        try {
-          window.__kupaThoughtTranslate.onMutations(records);
-        } catch (_e) {}
+        try { window.__kupaThoughtTranslate.onMutations(records); } catch (_e) {}
       }
     });
 
     let cancelDomRootWait = null;
+    let domObserverRoot = null;
+    const thoughtObservedTargets = new Set();
     const startDomObserver = (targetRoot) => {
       if (destroyed || !targetRoot) return;
+      domObserverRoot = targetRoot;
       domObserver.observe(targetRoot, {
         childList: true,
         subtree: true,
-        characterData: true,
+        characterData: false,
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden', 'data-cascade-id', 'data-testid', 'aria-expanded'],
+        attributeFilter: ['class', 'style', 'hidden', 'data-cascade-id', 'data-testid', 'aria-expanded', 'data-theme', 'data-color-mode'],
       });
+    };
+    const observeThoughtTarget = (target) => {
+      if (destroyed || !target || thoughtObservedTargets.has(target)) return;
+      thoughtObservedTargets.add(target);
+      try { domObserver.observe(target, { childList: true, subtree: true, characterData: true }); } catch (_e) {}
+    };
+    const resetThoughtTargets = () => {
+      if (destroyed || thoughtObservedTargets.size === 0) return;
+      thoughtObservedTargets.clear();
+      if (!domObserverRoot) return;
+      try { domObserver.disconnect(); startDomObserver(domObserverRoot); } catch (_e) {}
     };
     if (document.documentElement) {
       startDomObserver(document.documentElement);
@@ -1610,6 +1611,33 @@
     document.addEventListener('keydown', onDocKeyDown);
     window.addEventListener('resize', onWindowResize);
 
+    function syncFloatAnchorObserver() {
+      if (typeof ResizeObserver !== 'function') return;
+      const nextTarget =
+        floatOpen && floatLastAnchor && floatLastAnchor.isConnected
+          ? floatLastAnchor.closest?.('[data-testid="conversation-view"], header') || floatLastAnchor.parentElement || floatLastAnchor
+          : null;
+      if (nextTarget === floatAnchorRoTarget) return;
+      if (floatAnchorRo) {
+        try { floatAnchorRo.disconnect(); } catch (_e) {}
+        floatAnchorRo = null;
+      }
+      floatAnchorRoTarget = nextTarget;
+      if (nextTarget) {
+        floatAnchorRo = new ResizeObserver(() => {
+          if (!destroyed && floatOpen) onWindowResize();
+        });
+        try { floatAnchorRo.observe(nextTarget); } catch (_e) {}
+      }
+    }
+
+    let unsubTheme = null;
+    if (window.__kupaRuntime?.theme && typeof window.__kupaRuntime.theme.subscribe === 'function') {
+      unsubTheme = window.__kupaRuntime.theme.subscribe(() => {
+        if (!destroyed) detectTheme();
+      });
+    }
+
     let unsubFeatures = null;
     if (typeof window.__kupaOnFeaturesChange === 'function') {
       unsubFeatures = window.__kupaOnFeaturesChange(() => {
@@ -1619,16 +1647,23 @@
       });
     }
 
+    const onVisibilityChange = () => {
+      if (destroyed || document.hidden || pluginDisabled || floatOpen) return;
+      if (Date.now() - lastFetchAt >= 12000) void loadState({ force: false });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     const pollInterval = setInterval(() => {
       if (destroyed) return;
       // 悬浮窗打开且页面可见时由嵌入控制面板单通道轮询，杜绝稳态双轮询
       if (floatOpen && !document.hidden) return;
       const now = Date.now();
-      const interval = document.hidden ? 10000 : 2500;
+      // 首次拉取成功前保持 2.5s 快速建连；稳态隐藏悬浮窗放宽至 12s（后台 25s）降低空闲 CDP 通信噪声
+      const interval = !stateLoadedOnce ? 2500 : document.hidden ? 25000 : 12000;
       if (!pluginDisabled && now - lastFetchAt >= interval) {
         void loadState({ force: false });
       }
-    }, 1000);
+    }, 2500);
 
     let preloadTimer = null;
     const bootUi = () => {
@@ -1654,6 +1689,8 @@
       bridgeCall,
       reloadState: (opts) => loadState(opts),
       showToast,
+      observeThoughtTarget,
+      resetThoughtTargets,
       applyStateFromSetting: (res) => {
         if (destroyed) return;
         if (res && typeof res === 'object' && !res.unchanged) {
@@ -1690,7 +1727,17 @@
       window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('keydown', onDocKeyDown);
       window.removeEventListener('resize', onWindowResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('DOMContentLoaded', bootUi);
+      if (floatAnchorRo) {
+        try { floatAnchorRo.disconnect(); } catch (_e) {}
+        floatAnchorRo = null;
+        floatAnchorRoTarget = null;
+      }
+      if (typeof unsubTheme === 'function') {
+        try { unsubTheme(); } catch (_e) {}
+        unsubTheme = null;
+      }
       if (typeof unsubFeatures === 'function') {
         try { unsubFeatures(); } catch (_e) {}
         unsubFeatures = null;

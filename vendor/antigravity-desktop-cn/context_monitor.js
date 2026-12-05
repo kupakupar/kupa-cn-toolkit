@@ -12,7 +12,7 @@ function createContextMonitorService(getLsEndpointFn) {
     const portProtocols = new Map();
     const sessionCache = new Map();
     const inflightRequests = new Map();
-    let summariesCache = { endpointKey: '', pending: null };
+    let summariesCache = { endpointKey: '', at: 0, data: null, pending: null };
     let modelCatalogCache = { endpointKey: '', map: new Map(), fetchedAt: 0, pending: null };
 
     // -------------------------------------------------------------------------
@@ -267,6 +267,8 @@ function createContextMonitorService(getLsEndpointFn) {
             raise();
         };
 
+        const STR_CTRL_SCAN_RE = /["\\\x00-\x1f]/g;
+
         return {
             write(chunk) {
                 let pos = 0;
@@ -292,11 +294,12 @@ function createContextMonitorService(getLsEndpointFn) {
                             }
                             continue;
                         }
-                        const scan = /["\\\x00-\x1f]/g;
-                        scan.lastIndex = pos;
-                        const hit = scan.exec(chunk);
+                        STR_CTRL_SCAN_RE.lastIndex = pos;
+                        const hit = STR_CTRL_SCAN_RE.exec(chunk);
                         const segEnd = hit ? hit.index : chunk.length;
-                        appendStringChunk(chunk.slice(pos, segEnd));
+                        if ((tk.isKey || tk.schema === SCALAR || tk.schema === DURATION) && !tk.truncated && segEnd > pos) {
+                            appendStringChunk(chunk.slice(pos, segEnd));
+                        }
                         pos = segEnd;
                         if (!hit) continue;
                         const ctrl = chunk[pos++];
@@ -762,16 +765,29 @@ function createContextMonitorService(getLsEndpointFn) {
         };
     }
 
-    async function getSummaries(endpoint) {
+    async function getSummaries(endpoint, { ttlMs = 1500, force = false, requireId = '' } = {}) {
         if (summariesCache.endpointKey !== endpoint.key) {
-            summariesCache = { endpointKey: endpoint.key, pending: null };
+            summariesCache = { endpointKey: endpoint.key, at: 0, data: null, pending: null };
             sessionCache.clear();
+        }
+        const now = Date.now();
+        if (
+            summariesCache.data &&
+            (!force || (requireId && summariesCache.data[requireId] && now - summariesCache.at < 1000)) &&
+            now - summariesCache.at < ttlMs
+        ) {
+            return summariesCache.data;
         }
         if (summariesCache.pending) return summariesCache.pending;
         summariesCache.pending = callLsRpc(endpoint, 'GetAllCascadeTrajectories', { excludeSubtrajectories: false })
-            .then((res) => (res && res.trajectorySummaries && typeof res.trajectorySummaries === 'object')
-                ? res.trajectorySummaries
-                : {})
+            .then((res) => {
+                const data = (res && res.trajectorySummaries && typeof res.trajectorySummaries === 'object')
+                    ? res.trajectorySummaries
+                    : {};
+                summariesCache.data = data;
+                summariesCache.at = Date.now();
+                return data;
+            })
             .finally(() => {
                 summariesCache.pending = null;
             });
@@ -917,7 +933,9 @@ function createContextMonitorService(getLsEndpointFn) {
             return { status: 'new', running: false, conversationId: null, context: null, cache: null, speed: null, breakdown: null };
         }
         const id = rawId.toLowerCase();
-        const summaries = await getSummaries(endpoint);
+        const prevCached = sessionCache.get(id);
+        const summaryTtlMs = prevCached && prevCached.settled ? 3500 : 1500;
+        const summaries = await getSummaries(endpoint, { ttlMs: summaryTtlMs, force: Boolean(force), requireId: id });
         const summary = summaries[id];
         if (!summary) {
             return { status: 'new', running: false, conversationId: id, context: null, cache: null, speed: null, breakdown: null };
@@ -939,10 +957,10 @@ function createContextMonitorService(getLsEndpointFn) {
             }
         }
 
+        // force=true 仅绕过 verifiedAt 静默缓存，仍保留增量游标（若轨迹回退则由下方 scan.emptyAtStart 自动全量兜底）
         const canIncremental = Boolean(
             cached &&
             cached.endpointKey === endpoint.key &&
-            !force &&
             cached.offset > 0 &&
             (
                 (stepCount !== null && cached.stepCount !== null && stepCount > cached.stepCount) ||
@@ -1017,7 +1035,7 @@ function createContextMonitorService(getLsEndpointFn) {
 
     function clearCache() {
         sessionCache.clear();
-        summariesCache = { endpointKey: '', pending: null };
+        summariesCache = { endpointKey: '', at: 0, data: null, pending: null };
         modelCatalogCache = { endpointKey: '', map: new Map(), fetchedAt: 0, pending: null };
     }
 
@@ -3298,47 +3316,47 @@ function rendererBootstrap() {
         }
 
         function isOwnUiTarget(target) {
-            if (target && target.id === NATIVE_HIDE_STYLE_ID) return true;
-            if (target && target.closest && target.closest('[data-kupa-prompt-ghost="1"], [data-kupa-quota-badge], #kupa-quota-popover-host')) return true;
-            if (cardPortal && (target === cardPortal || cardPortal.contains(target))) return true;
+            if (!target) return false;
+            if (window.__kupaRuntime?.isOwnNode && window.__kupaRuntime.isOwnNode(target)) return true;
+            const el = target.nodeType === 1 ? target : target.parentElement;
+            if (!el) return false;
+            if (el.id === NATIVE_HIDE_STYLE_ID) return true;
+            if (el.closest && el.closest('[data-kupa-own="1"], [data-kupa-prompt-ghost="1"], [data-kupa-quota-badge], #kupa-quota-popover-host')) return true;
+            if (cardPortal && (el === cardPortal || cardPortal.contains(el))) return true;
             for (const inst of instances.values()) {
-                if (target === inst.host || inst.host.contains(target)) return true;
-                if (target === inst.speedHost || inst.speedHost.contains(target)) return true;
+                if (el === inst.host || inst.host.contains(el)) return true;
+                if (el === inst.speedHost || inst.speedHost.contains(el)) return true;
             }
             return false;
+        }
+
+        const FLOATING_POPOVER_SEL =
+            '[role="tooltip"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-slot="tooltip-content"], [data-slot="popover-content"]';
+
+        function isFloatingPopoverNode(n) {
+            if (!n || n.nodeType !== 1) return false;
+            const role = n.getAttribute?.('role');
+            if (role === 'tooltip') return true;
+            if (role === 'dialog' && n.hasAttribute?.('data-side') && n.getAttribute?.('aria-modal') !== 'true') return true;
+            return Boolean(n.matches?.(FLOATING_POPOVER_SEL));
         }
 
         function isNoisyChatTarget(target) {
             if (!target || !target.closest) return false;
             return Boolean(
                 target.closest(
-                    '[data-testid="agent-response"], [data-step-list="true"], [contenteditable="true"], [data-lexical-editor="true"], pre, code, .monaco-editor, [role="tooltip"], [data-side], [data-align]'
+                    `[data-testid="agent-response"], [data-step-list="true"], [contenteditable="true"], [data-lexical-editor="true"], pre, code, .monaco-editor, ${FLOATING_POPOVER_SEL}`
                 )
             );
         }
 
-        function hasUrgentComposerMutation(records) {
-            for (const r of records) {
-                if (!r) continue;
-                if (r.type === 'attributes' && r.attributeName === 'data-cascade-id') return true;
-                if (r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
-                    for (const n of r.addedNodes) {
-                        if (!n || n.nodeType !== 1) continue;
-                        if (
-                            n.matches?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"], [data-testid="conversation-view"]') ||
-                            n.querySelector?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"]')
-                        ) {
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        }
+        const ATTR_RELEVANT_CONTAINER_SEL =
+            '[data-testid="agent-input-box"], [data-testid="conversation-view"], [data-testid="subagent-tab-conversation"], [role="tabpanel"], .agy-composer-footer';
 
         const domObserver = new MutationObserver((records) => {
             if (destroyed) return;
             let relevant = false;
+            let urgent = false;
             for (const r of records) {
                 const el = r?.target?.nodeType === 1 ? r.target : r?.target?.parentElement;
                 if (!el || isOwnUiTarget(el) || isNoisyChatTarget(el)) continue;
@@ -3347,29 +3365,38 @@ function rendererBootstrap() {
                     (r.attributeName === 'class' || r.attributeName === 'style') &&
                     el !== document.documentElement &&
                     el !== document.body &&
-                    !el.matches?.('[data-testid="agent-input-box"], [data-testid="conversation-view"]')
+                    !el.matches?.(ATTR_RELEVANT_CONTAINER_SEL)
                 ) {
                     continue;
                 }
                 if (r.type === 'childList') {
-                    const changed = [...Array.from(r.addedNodes || []), ...Array.from(r.removedNodes || [])];
-                    if (
-                        changed.length > 0 &&
-                        changed.every(
-                            (n) =>
-                                isOwnUiTarget(n) ||
-                                (n && n.nodeType === 1 && (n.getAttribute?.('role') === 'tooltip' || n.hasAttribute?.('data-side') || n.hasAttribute?.('data-align')))
-                        )
-                    ) {
+                    const added = r.addedNodes || [];
+                    const removed = r.removedNodes || [];
+                    const changed = [...Array.from(added), ...Array.from(removed)];
+                    if (changed.length > 0 && changed.every((n) => isOwnUiTarget(n) || isFloatingPopoverNode(n))) {
                         continue;
                     }
+                    if (!urgent) {
+                        for (const n of added) {
+                            if (!n || n.nodeType !== 1 || isOwnUiTarget(n) || isFloatingPopoverNode(n)) continue;
+                            if (
+                                n.matches?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"], [data-testid="conversation-view"]') ||
+                                n.querySelector?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"]')
+                            ) {
+                                urgent = true;
+                                break;
+                            }
+                        }
+                    }
+                } else if (r.type === 'attributes' && r.attributeName === 'data-cascade-id') {
+                    urgent = true;
                 }
                 relevant = true;
-                break;
+                if (urgent) break;
             }
             if (!relevant) return;
             // 切对话新挂载输入栏或切换 cascadeId 时在浏览器首帧 Paint 前同步挂入速度/圆环微标，消除 1 帧闪原版与 -- 闪烁
-            if (hasUrgentComposerMutation(records)) {
+            if (urgent) {
                 if (layoutRafId) {
                     cancelAnimationFrame(layoutRafId);
                     layoutRafId = 0;
@@ -3380,6 +3407,16 @@ function rendererBootstrap() {
             }
             scheduleSync();
         });
+
+        let unsubTheme = null;
+        if (window.__kupaRuntime?.theme && typeof window.__kupaRuntime.theme.subscribe === 'function') {
+            unsubTheme = window.__kupaRuntime.theme.subscribe(() => {
+                if (destroyed) return;
+                for (const inst of instances.values()) {
+                    renderInstance(inst);
+                }
+            });
+        }
 
         let observerStarted = false;
         function attachDomObserverWhenReady() {
@@ -3411,12 +3448,17 @@ function rendererBootstrap() {
                 if (pinnedOpen || hoverOpen) closeCard();
             }
         };
+        let resizeRafId = 0;
         const onWinResize = () => {
-            if (destroyed) return;
-            for (const inst of instances.values()) {
-                fitInstanceLayout(inst);
-            }
-            positionCard();
+            if (destroyed || resizeRafId) return;
+            resizeRafId = requestAnimationFrame(() => {
+                resizeRafId = 0;
+                if (destroyed) return;
+                for (const inst of instances.values()) {
+                    fitInstanceLayout(inst);
+                }
+                positionCard();
+            });
         };
         const onDomReady = () => {
             if (destroyed) return;
@@ -3431,10 +3473,24 @@ function rendererBootstrap() {
         window.addEventListener('resize', onWinResize);
         window.addEventListener(POPOVER_OPEN_EVENT, onOtherPopoverOpen);
 
+        let pollTick = 0;
         const pollTimer = setInterval(() => {
             if (destroyed) return;
             attachDomObserverWhenReady();
-            sync();
+            pollTick++;
+            if (!document.hidden) {
+                // 已有 domObserver 与 focusin 实时接管，稳态轮询仅在无实例、实例断连或每 5 秒兜底同步一次，避免每秒回流
+                let needFallbackSync = instances.size === 0 || pollTick % 5 === 0;
+                if (!needFallbackSync) {
+                    for (const [box, inst] of instances.entries()) {
+                        if (!box.isConnected || !inst.host.isConnected) {
+                            needFallbackSync = true;
+                            break;
+                        }
+                    }
+                }
+                if (needFallbackSync) sync();
+            }
             const now = Date.now();
             for (const inst of instances.values()) {
                 const interval = document.hidden ? 10000 : (inst.latestPayload && inst.latestPayload.running ? 1100 : 2200);
@@ -3460,10 +3516,18 @@ function rendererBootstrap() {
                 cancelAnimationFrame(layoutRafId);
                 layoutRafId = 0;
             }
+            if (resizeRafId) {
+                cancelAnimationFrame(resizeRafId);
+                resizeRafId = 0;
+            }
             layoutScheduled = false;
             if (cardPctRaf) {
                 cancelAnimationFrame(cardPctRaf);
                 cardPctRaf = 0;
+            }
+            if (typeof unsubTheme === 'function') {
+                try { unsubTheme(); } catch {}
+                unsubTheme = null;
             }
             try { domObserver.disconnect(); } catch {}
             document.removeEventListener('DOMContentLoaded', onDomReady);
