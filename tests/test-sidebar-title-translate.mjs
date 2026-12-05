@@ -226,7 +226,7 @@ try {
     let activeTitle = 'Monster Hunter Wilds Combo Mod';
     const annotationWrites = [];
 
-    const mockRpc = async (method, body) => {
+    const mockRpcDefault = async (method, body) => {
       if (method === 'GetAllCascadeTrajectories') {
         return {
           trajectorySummaries: {
@@ -234,22 +234,28 @@ try {
           },
         };
       }
-      if (method === 'GetModelResponse') {
-        return { response: '怪物猎人荒野连招 Mod' };
-      }
       if (method === 'UpdateConversationAnnotations') {
         annotationWrites.push(body);
         activeTitle = body.annotations.title;
         return {};
       }
-      return {};
+      throw new Error(`默认免费引擎下不应调用内部模型 RPC: ${method}`);
     };
 
     const firstRun = await autoTitleMod.runAutoTitle(
       { conversationId: 'conv-v235-1', lastUserInput: 'Help me build a combo mod' },
-      { dataDir: hookData, lsAddress: '127.0.0.1:9999', callRpc: mockRpc }
+      {
+        dataDir: hookData,
+        lsAddress: '127.0.0.1:9999',
+        callRpc: mockRpcDefault,
+        fetchFn: async () => ({
+          ok: true,
+          json: async () => [[['怪物猎人荒野连招 Mod']]],
+        }),
+      }
     );
     assert.equal(firstRun.renamed, true);
+    assert.equal(firstRun.source, 'google');
     assert.equal(firstRun.title, '怪物猎人荒野连招 Mod');
     assert.equal(annotationWrites.length, 1);
 
@@ -257,37 +263,36 @@ try {
     activeTitle = 'User Preferred English Title';
     const secondRun = await autoTitleMod.runAutoTitle(
       { conversationId: 'conv-v235-1', lastUserInput: 'Follow-up turn' },
-      { dataDir: hookData, lsAddress: '127.0.0.1:9999', callRpc: mockRpc }
+      { dataDir: hookData, lsAddress: '127.0.0.1:9999', callRpc: mockRpcDefault }
     );
     assert.deepEqual(secondRun, { skipped: 'not_eligible' });
     assert.equal(annotationWrites.length, 1, '手动改回英文后不得再次写回');
 
-    // 切换为免费 Google 引擎时 hooks/auto-title.mjs 也同步生效
-    cnCore.writeState({ thoughtTranslateEngine: 'google' }, hookData);
-    const googleHookRun = await autoTitleMod.runAutoTitle(
-      { conversationId: 'conv-v235-google', lastUserInput: 'Debug root detection' },
+    // 手动切换为 AI 模型引擎时 hooks/auto-title.mjs 也同步生效
+    cnCore.writeState({ thoughtTranslateEngine: 'model' }, hookData);
+    const modelHookRun = await autoTitleMod.runAutoTitle(
+      { conversationId: 'conv-v235-model', lastUserInput: 'Debug root detection' },
       {
         dataDir: hookData,
         lsAddress: '127.0.0.1:9999',
         callRpc: async (method, body) => {
           if (method === 'GetAllCascadeTrajectories') {
-            return { trajectorySummaries: { 'conv-v235-google': { annotations: { title: 'Damai Root Detection Bypass' } } } };
+            return { trajectorySummaries: { 'conv-v235-model': { annotations: { title: 'Damai Root Detection Bypass' } } } };
+          }
+          if (method === 'GetModelResponse') {
+            return { response: '大麦 Root 检测绕过' };
           }
           if (method === 'UpdateConversationAnnotations') {
             annotationWrites.push(body);
             return {};
           }
-          throw new Error(`不应在 google 模式下调用 ${method}`);
+          return {};
         },
-        fetchFn: async () => ({
-          ok: true,
-          json: async () => [[['大麦 Root 检测绕过']]],
-        }),
       }
     );
-    assert.equal(googleHookRun.renamed, true);
-    assert.equal(googleHookRun.source, 'google');
-    assert.equal(googleHookRun.title, '大麦 Root 检测绕过');
+    assert.equal(modelHookRun.renamed, true);
+    assert.equal(modelHookRun.source, 'llm');
+    assert.equal(modelHookRun.title, '大麦 Root 检测绕过');
   }
   console.log('Test 4 (hooks/auto-title v2.35.1、手动重命名保护与引擎联动) PASSED');
 

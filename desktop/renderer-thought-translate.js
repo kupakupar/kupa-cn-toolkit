@@ -194,7 +194,7 @@
 
     function getThoughtTranslateEngine() {
       const raw = thoughtPrefOverrides.engine || getStateData()?.cnToolkit?.state?.thoughtTranslateEngine;
-      return raw === 'google' ? 'google' : 'model';
+      return raw === 'model' ? 'model' : 'google';
     }
 
     function getThoughtTranslateModelId() {
@@ -1252,7 +1252,7 @@
         )
         .map((m) => ({ id: m.id, label: m.label || m.id }));
       const groups = [
-        { title: '推荐极速', items: fastItems },
+        { title: 'AI 模型（实验 · 调用客户端内部接口）', items: fastItems },
         ...(acctItems.length ? [{ title: '账号可用模型', items: acctItems }] : []),
         { title: '对话跟随', items: [{ id: 'current', label: '跟随当前对话模型' }] },
       ];
@@ -1270,9 +1270,9 @@
         .join('');
 
       const isGoogle = curEngine === 'google';
-      const toggleEngineBtn = `<button type="button" class="kd-thought-menu-item${isGoogle ? ' on' : ''}" data-kd-menu-engine="${isGoogle ? 'model' : 'google'}"><span>${isGoogle ? '改用 AI 模型翻译（更自然）' : '免费在线翻译（不消耗额度）'}</span><span>${isGoogle ? '✓' : ''}</span></button>`;
+      const freeEngineBtn = `<div class="kd-thought-menu-hd">默认推荐</div><button type="button" class="kd-thought-menu-item${isGoogle ? ' on' : ''}" data-kd-menu-engine="google"><span>免费在线翻译（不耗额度）</span><span>${isGoogle ? '✓' : ''}</span></button>`;
 
-      menuEl.innerHTML = `${groupHtml}<div class="kd-thought-menu-sep"></div>${toggleEngineBtn}`;
+      menuEl.innerHTML = `${freeEngineBtn}<div class="kd-thought-menu-sep"></div>${groupHtml}`;
 
       menuEl.onclick = (e) => {
         const itemBtn = e.target && typeof e.target.closest === 'function' ? e.target.closest('button') : null;
@@ -1290,6 +1290,7 @@
           saveThoughtPref({ thoughtTranslateEngine: 'model', thoughtTranslateModelId: pickedModel });
           void processThoughtPanel(container, scrollDiv, inner, curSt.lastBtn, { force: true, manualTrigger: true });
         } else if (pickedEngine) {
+          if (pickedEngine === getThoughtTranslateEngine() && curSt.status !== 'error') return;
           curSt.signature = '';
           curSt.status = 'idle';
           saveThoughtPref({ thoughtTranslateEngine: pickedEngine });

@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.14';
+  const PANEL_CTRL_VERSION = '2.3.15';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -947,7 +947,7 @@
 
       // 思考过程展开自动译中（详情默认收起为简洁单行摘要，点「调整引擎」才展开）
       const thoughtEnabled = st.autoTranslateThinking !== false;
-      const thoughtEngine = st.thoughtTranslateEngine === 'google' ? 'google' : 'model';
+      const thoughtEngine = st.thoughtTranslateEngine === 'model' ? 'model' : 'google';
       const thoughtModelId =
         st.thoughtTranslateModelId || (st.thoughtTranslateModel === 'current' ? 'current' : 'auto');
       if (!thoughtEnabled) {
@@ -968,7 +968,7 @@
       if (summaryEl) {
         summaryEl.textContent = thoughtEnabled
           ? thoughtEngine === 'google'
-            ? '免费在线翻译（不耗额度）'
+            ? '免费在线翻译（默认推荐，不耗额度）'
             : `AI 模型 · ${activeModelOpt.label.replace(/\s*\([^)]+\)/, '')}`
           : '展开即译、收起即停';
       }
@@ -1606,11 +1606,13 @@
       const btn = e.target.closest('[data-thought-engine]');
       if (!btn) return;
       const nextEngine = btn.dataset.thoughtEngine === 'google' ? 'google' : 'model';
-      const curEngine = ui.data?.cnToolkit?.state?.thoughtTranslateEngine === 'google' ? 'google' : 'model';
+      const curEngine = ui.data?.cnToolkit?.state?.thoughtTranslateEngine === 'model' ? 'model' : 'google';
       if (nextEngine === curEngine) return;
       saveCnSetting(
         { thoughtTranslateEngine: nextEngine },
-        nextEngine === 'model' ? '已切换为 AI 模型翻译' : '已切换为免费在线翻译（不消耗额度）'
+        nextEngine === 'model'
+          ? '已切换为 AI 模型翻译（实验：调用客户端内部接口）'
+          : '已切换为免费在线翻译（不消耗额度）'
       );
     });
     $('cn-thought-model-trigger').addEventListener('click', () => {

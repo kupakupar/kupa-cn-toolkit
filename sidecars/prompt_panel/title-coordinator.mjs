@@ -220,7 +220,7 @@ export function createTitleCoordinator({
           pending.map((it) => ({ title: it.effectiveTitle })),
           { state: cnState, invokeRpc }
         );
-        const source = cnState.thoughtTranslateEngine === 'google' ? 'google' : 'llm';
+        const source = cnState.thoughtTranslateEngine === 'model' ? 'llm' : 'google';
         const pairs = pending
           .map((it, idx) => ({
             convId: it.convId,
@@ -300,7 +300,7 @@ export function createTitleCoordinator({
           throw makeActionError(502, err?.message || '历史标题批量翻译失败', 'title_translate_failed');
         }
 
-        const source = cnState.thoughtTranslateEngine === 'google' ? 'google' : 'llm';
+        const source = cnState.thoughtTranslateEngine === 'model' ? 'llm' : 'google';
         const pairs = [];
         let untranslated = 0;
         for (let i = 0; i < pending.length; i++) {

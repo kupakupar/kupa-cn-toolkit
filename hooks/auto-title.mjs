@@ -89,7 +89,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
 
   const effectiveTitle = getEffectiveTrajectoryTitle(summaryObj);
   const firstPrompt = extractFirstUserRequest(payload.transcriptPath, payload.lastUserInput);
-  const preferredSource = state.thoughtTranslateEngine === 'google' ? 'google' : 'llm';
+  const preferredSource = state.thoughtTranslateEngine === 'model' ? 'llm' : 'google';
 
   let nextTitle = '';
   let source = 'rule';

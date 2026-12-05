@@ -21,7 +21,7 @@ try {
   const cnCore = require(path.join(PLUGIN_ROOT, 'lib/cn-core.cjs'));
   const stDefault = cnCore.readState(tmpCnDir);
   assert.equal(stDefault.autoTranslateThinking, true, 'autoTranslateThinking 默认应为 true');
-  assert.equal(stDefault.thoughtTranslateEngine, 'model', 'thoughtTranslateEngine 默认应为 model');
+  assert.equal(stDefault.thoughtTranslateEngine, 'google', 'thoughtTranslateEngine 默认应为 google（免费翻译通道）');
   assert.equal(stDefault.thoughtTranslateModel, 'fast', 'thoughtTranslateModel 默认应为 fast');
   assert.equal(stDefault.thoughtTranslateModelId, 'auto', 'thoughtTranslateModelId 默认应为 auto');
   assert.equal(stDefault.thoughtTranslateTrigger, 'auto-expanded', 'thoughtTranslateTrigger 默认应为 auto-expanded');
@@ -29,14 +29,14 @@ try {
   const afterCustom = cnCore.updateSettings(
     {
       autoTranslateThinking: false,
-      thoughtTranslateEngine: 'google',
+      thoughtTranslateEngine: 'model',
       thoughtTranslateModelId: 'MODEL_PLACEHOLDER_M403',
       thoughtTranslateTrigger: 'auto-expanded',
     },
     { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }
   );
   assert.equal(afterCustom.state.autoTranslateThinking, false);
-  assert.equal(afterCustom.state.thoughtTranslateEngine, 'google');
+  assert.equal(afterCustom.state.thoughtTranslateEngine, 'model');
   assert.equal(afterCustom.state.thoughtTranslateModelId, 'MODEL_PLACEHOLDER_M403');
   assert.equal(afterCustom.state.thoughtTranslateModel, 'fast');
   assert.equal(afterCustom.state.thoughtTranslateTrigger, 'auto-expanded');
@@ -64,14 +64,14 @@ try {
   const afterEnable = cnCore.updateSettings(
     {
       autoTranslateThinking: true,
-      thoughtTranslateEngine: 'model',
+      thoughtTranslateEngine: 'google',
       thoughtTranslateModelId: 'auto',
       thoughtTranslateTrigger: 'manual-expand',
     },
     { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }
   );
   assert.equal(afterEnable.state.autoTranslateThinking, true);
-  assert.equal(afterEnable.state.thoughtTranslateEngine, 'model');
+  assert.equal(afterEnable.state.thoughtTranslateEngine, 'google');
   assert.equal(afterEnable.state.thoughtTranslateModelId, 'auto');
   assert.equal(afterEnable.state.thoughtTranslateTrigger, 'manual-expand');
 

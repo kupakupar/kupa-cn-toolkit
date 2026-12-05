@@ -923,7 +923,7 @@ button { cursor: pointer; }
   transition: transform var(--dur-base) var(--ease-spring);
   pointer-events: none;
 }
-.segmented[data-active="google"] .seg-thumb {
+.segmented[data-active="model"] .seg-thumb {
   transform: translate3d(100%, 0, 0);
 }
 .seg-btn {

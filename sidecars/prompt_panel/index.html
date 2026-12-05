@@ -207,14 +207,14 @@
                     <div id="cn-thought-opts" class="sub-option-box">
                       <div class="sub-option-row">
                         <span class="sub-option-label">翻译方式</span>
-                        <div class="segmented" id="cn-thought-engine-seg" data-active="model" role="group" aria-label="思考翻译方式">
+                        <div class="segmented" id="cn-thought-engine-seg" data-active="google" role="group" aria-label="思考翻译方式">
                           <span class="seg-thumb" aria-hidden="true"></span>
-                          <button type="button" data-thought-engine="model" class="seg-btn on" aria-pressed="true" title="译文更自然，展开时按需调用模型">AI 模型</button>
-                          <button type="button" data-thought-engine="google" class="seg-btn" aria-pressed="false" title="不消耗模型额度">免费在线翻译</button>
+                          <button type="button" data-thought-engine="google" class="seg-btn on" aria-pressed="true" title="默认推荐，不消耗账号额度且不调用内部模型接口">免费在线翻译</button>
+                          <button type="button" data-thought-engine="model" class="seg-btn" aria-pressed="false" title="实验项：调用本地语言服务内部模型接口，存在接口变动或账号风控风险">AI 模型</button>
                         </div>
                       </div>
 
-                      <div id="cn-thought-model-wrap" class="collapse-wrap open" aria-hidden="false">
+                      <div id="cn-thought-model-wrap" class="collapse-wrap" aria-hidden="true">
                         <div class="collapse-inner">
                           <div id="cn-thought-model-row" class="sub-option-row sub-option-row-model">
                             <div class="sub-option-head">
