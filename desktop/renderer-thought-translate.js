@@ -2080,6 +2080,36 @@
     }
 
 
+    const THOUGHT_NOISE_SEL =
+      '[data-testid="planner-response-text"], [data-testid="agent-input-box"], [role="tooltip"], .monaco-editor';
+    const THOUGHT_TRIGGER_HINT_SEL = '[data-testid="thinking-collapsible-trigger"], button[aria-expanded="true"]';
+
+    function isInsideActiveThought(el) {
+      if (!el || activeThoughtScrolls.size === 0 || !thoughtPanelStates) return false;
+      for (const sd of activeThoughtScrolls) {
+        const st = thoughtPanelStates.get(sd);
+        if (
+          (st?.container && typeof st.container.contains === 'function' && st.container.contains(el)) ||
+          (typeof sd.contains === 'function' && sd.contains(el))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function nodeHasThoughtTrigger(n) {
+      if (!n || n.nodeType !== 1 || isOwnNode(n)) return false;
+      if (typeof n.matches === 'function' && n.matches(THOUGHT_TRIGGER_HINT_SEL)) return true;
+      if (typeof n.querySelector === 'function') {
+        return Boolean(n.querySelector(THOUGHT_TRIGGER_HINT_SEL));
+      }
+      if (typeof n.querySelectorAll === 'function') {
+        return n.querySelectorAll(THOUGHT_TRIGGER_HINT_SEL).length > 0;
+      }
+      return false;
+    }
+
     const handleThoughtMutations = (records) => {
       if (destroyed || !Array.isArray(records)) return;
       let needThought = false;
@@ -2087,18 +2117,10 @@
       for (const r of records) {
         const rawTarget = r.target && r.target.nodeType === 3 ? r.target.parentElement : r.target;
         if (!rawTarget || isOwnNode(rawTarget)) continue;
+        if (typeof rawTarget.closest === 'function' && rawTarget.closest(THOUGHT_NOISE_SEL)) continue;
         if (r.type === 'characterData') {
-          if (activeThoughtScrolls.size > 0 && thoughtPanelStates) {
-            for (const sd of activeThoughtScrolls) {
-              const st = thoughtPanelStates.get(sd);
-              const hit =
-                (st?.container && typeof st.container.contains === 'function' && st.container.contains(rawTarget)) ||
-                (typeof sd.contains === 'function' && sd.contains(rawTarget));
-              if (hit) {
-                needThought = true;
-                break;
-              }
-            }
+          if (isInsideActiveThought(rawTarget)) {
+            needThought = true;
           }
           continue;
         }
@@ -2109,15 +2131,49 @@
         ) {
           continue;
         }
-        if (r.type === 'childList') {
-          const changed = [...Array.from(r.addedNodes || []), ...Array.from(r.removedNodes || [])];
-          if (changed.length > 0 && changed.every((n) => isOwnNode(n))) continue;
-        }
         if (r.type === 'attributes' && r.attributeName === 'aria-expanded') {
-          needThought = true;
-          urgentThought = true;
-        } else if (r.type === 'childList') {
-          needThought = true;
+          if (rawTarget.tagName === 'BUTTON' && (isThoughtTriggerButton(rawTarget) || activeThoughtScrolls.size > 0)) {
+            needThought = true;
+            urgentThought = true;
+          }
+          continue;
+        }
+        if (r.type === 'childList') {
+          const added = r.addedNodes || [];
+          const removed = r.removedNodes || [];
+          const changed = [...Array.from(added), ...Array.from(removed)];
+          if (changed.length > 0 && changed.every((n) => isOwnNode(n))) continue;
+
+          if (isInsideActiveThought(rawTarget)) {
+            needThought = true;
+            continue;
+          }
+          if (activeThoughtScrolls.size > 0 && removed.length > 0) {
+            for (const sd of activeThoughtScrolls) {
+              if (!sd || !sd.isConnected) {
+                needThought = true;
+                break;
+              }
+            }
+            if (needThought) continue;
+          }
+          // 兼容流式思考块先渲染展开按钮再插入正文容器（或单测仅传 childList target）的场景
+          if (
+            rawTarget !== document.body &&
+            rawTarget !== document.documentElement &&
+            rawTarget.getAttribute?.('data-testid') !== 'conversation-view' &&
+            (!rawTarget.children || rawTarget.children.length <= 6) &&
+            nodeHasThoughtTrigger(rawTarget)
+          ) {
+            needThought = true;
+            continue;
+          }
+          for (const n of added) {
+            if (nodeHasThoughtTrigger(n)) {
+              needThought = true;
+              break;
+            }
+          }
         }
       }
       if (needThought) scheduleThoughtScan(urgentThought ? 20 : 60);

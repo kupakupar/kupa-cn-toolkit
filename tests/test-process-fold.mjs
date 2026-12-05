@@ -670,6 +670,29 @@ try {
   assert.equal(bgDoneCheck.visible9103, true);
   console.log('Test 4c (v2.3.5/v2.3.6 后台任务悬停防弹跳 + 0ms 同步收纳 + 后台任务完成行归拢) PASSED');
 
+  // 场景 8b（性能回归）：确认样式表已去除高开销 :has()，且流式字符更新不重复触碰已完成历史轮次
+  const perfGuard = await evalJs(`(async () => {
+    const styleText = document.getElementById('kupa-process-fold-style')?.textContent || '';
+    const hasCssHas = styleText.includes(':has(');
+    const planKeepExists = Boolean(document.querySelector('#turn-multi [data-kupa-plan-keep="1"]'));
+    let historicAttrMutations = 0;
+    const multiList = document.querySelector('#turn-multi [data-step-list]');
+    const spy = new MutationObserver((recs) => { historicAttrMutations += recs.length; });
+    spy.observe(multiList, { attributes: true, subtree: true, childList: true });
+    // 向运行中轮次连续注入 10 次正文字符更新，验证历史已完成轮次零属性重写
+    const streamP = document.querySelector('#turn-streaming [data-step-index="6021"] p');
+    for (let i = 0; i < 10; i++) {
+      streamP.firstChild.nodeValue += ' chunk' + i;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    spy.disconnect();
+    return { hasCssHas, planKeepExists, historicAttrMutations };
+  })()`);
+  assert.equal(perfGuard.hasCssHas, false, '样式表不得包含触发 Blink 全局失效的 :has() 选择器');
+  assert.equal(perfGuard.planKeepExists, true, '含步骤卡的过程节点应通过 data-kupa-plan-keep 精准保留胶囊');
+  assert.equal(perfGuard.historicAttrMutations, 0, '流式正文更新绝不可重复重写历史已完成轮次的 DOM 属性');
+  console.log('Test 4d (去 :has() + 历史轮次零重复属性重写性能防线) PASSED');
+
   // 场景 9：热关闭 -> 零残留卸载 -> 再热开启重注入恢复（ON -> OFF -> ON 完整闭环）
   await evalJs(`window.__kupaSetFeatures({ processFold: false })`);
   await new Promise((r) => setTimeout(r, 100));
@@ -679,8 +702,9 @@ try {
     barCount: document.querySelectorAll('[data-kupa-pf-bar="1"]').length,
     foldedCount: document.querySelectorAll('[data-kupa-folded]').length,
     roleCount: document.querySelectorAll('[data-kupa-step-role]').length,
+    planKeepCount: document.querySelectorAll('[data-kupa-plan-keep]').length,
   })`);
-  assert.deepEqual(afterDestroy, { installed: false, styleExists: false, barCount: 0, foldedCount: 0, roleCount: 0 });
+  assert.deepEqual(afterDestroy, { installed: false, styleExists: false, barCount: 0, foldedCount: 0, roleCount: 0, planKeepCount: 0 });
 
   await evalJs(`window.__kupaSetFeatures({ processFold: true })`);
   await evalJs(processFoldSrc);

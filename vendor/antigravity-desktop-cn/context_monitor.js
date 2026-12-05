@@ -3312,7 +3312,7 @@ function rendererBootstrap() {
             if (!target || !target.closest) return false;
             return Boolean(
                 target.closest(
-                    '[data-testid="agent-response"], [data-step-list="true"], [contenteditable="true"], [data-lexical-editor="true"], pre, code, .monaco-editor, [role="tooltip"]'
+                    '[data-testid="agent-response"], [data-step-list="true"], [contenteditable="true"], [data-lexical-editor="true"], pre, code, .monaco-editor, [role="tooltip"], [data-side], [data-align]'
                 )
             );
         }
@@ -3342,6 +3342,28 @@ function rendererBootstrap() {
             for (const r of records) {
                 const el = r?.target?.nodeType === 1 ? r.target : r?.target?.parentElement;
                 if (!el || isOwnUiTarget(el) || isNoisyChatTarget(el)) continue;
+                if (
+                    r.type === 'attributes' &&
+                    (r.attributeName === 'class' || r.attributeName === 'style') &&
+                    el !== document.documentElement &&
+                    el !== document.body &&
+                    !el.matches?.('[data-testid="agent-input-box"], [data-testid="conversation-view"]')
+                ) {
+                    continue;
+                }
+                if (r.type === 'childList') {
+                    const changed = [...Array.from(r.addedNodes || []), ...Array.from(r.removedNodes || [])];
+                    if (
+                        changed.length > 0 &&
+                        changed.every(
+                            (n) =>
+                                isOwnUiTarget(n) ||
+                                (n && n.nodeType === 1 && (n.getAttribute?.('role') === 'tooltip' || n.hasAttribute?.('data-side') || n.hasAttribute?.('data-align')))
+                        )
+                    ) {
+                        continue;
+                    }
+                }
                 relevant = true;
                 break;
             }

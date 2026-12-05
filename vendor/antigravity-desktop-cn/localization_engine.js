@@ -137,10 +137,47 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (entry[0].length > 20) longEntries.push(entry);
     }
     longEntries.sort((a, b) => b[0].length - a[0].length);
+    const LONG_TOKEN_RE = /[A-Za-z0-9_]{3,}/g;
+    const longTokenFreq = new Map();
+    const longEntryTokens = new Array(longEntries.length);
+    for (let i = 0; i < longEntries.length; i++) {
+        const toks = longEntries[i][0].match(LONG_TOKEN_RE);
+        longEntryTokens[i] = toks;
+        if (toks) {
+            const seenTok = new Set(toks);
+            for (const tk of seenTok) {
+                longTokenFreq.set(tk, (longTokenFreq.get(tk) || 0) + 1);
+            }
+        }
+    }
+    const longEntriesByToken = new Map();
+    const longEntriesFallback = [];
+    for (let i = 0; i < longEntries.length; i++) {
+        const toks = longEntryTokens[i];
+        if (!toks || toks.length === 0) {
+            longEntriesFallback.push(i);
+            continue;
+        }
+        let bestTok = toks[0];
+        let bestFreq = longTokenFreq.get(bestTok) || 999999;
+        for (let j = 1; j < toks.length; j++) {
+            const f = longTokenFreq.get(toks[j]) || 999999;
+            if (f < bestFreq || (f === bestFreq && toks[j].length > bestTok.length)) {
+                bestTok = toks[j];
+                bestFreq = f;
+            }
+        }
+        let bucket = longEntriesByToken.get(bestTok);
+        if (!bucket) {
+            bucket = [];
+            longEntriesByToken.set(bestTok, bucket);
+        }
+        bucket.push(i);
+    }
     const translatedValues = new WeakMap();
     const longScannedValues = new WeakMap();
     const unmatchedLongStrings = new Set();
-    let blockedCacheVersion = 2;
+    let blockedCacheVersion = 4;
     const blockedZoneCache = new WeakMap();
     const skillContextCache = new WeakMap();
 
@@ -828,8 +865,34 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (tid === 'tool-group-collapsible' || tid === 'progress-updates-collapsible') {
             return true;
         }
-        if (typeof el.querySelector === 'function') {
-            return Boolean(el.querySelector('[data-testid="tool-group-collapsible"], [data-testid="progress-updates-collapsible"]'));
+        if (
+            tid === 'agent-response' ||
+            tid === 'conversation-view' ||
+            tid === 'agent-input-box' ||
+            (el.hasAttribute && el.hasAttribute('data-step-list')) ||
+            (el.children && el.children.length > 8)
+        ) {
+            return false;
+        }
+        // 工具组折叠标题行结构极浅（通常 <= 10 个子孙），严格限制遍历上限 24 节点，杜绝误扫整个长对话滚动区导致 O(N²)
+        let visited = 0;
+        const stack = [el];
+        while (stack.length > 0 && visited < 24) {
+            const cur = stack.pop();
+            const ch = cur.children;
+            if (!ch) continue;
+            for (let i = 0; i < ch.length; i++) {
+                const c = ch[i];
+                visited++;
+                if (visited > 24) return false;
+                const cTid = c.getAttribute ? c.getAttribute('data-testid') : null;
+                if (cTid === 'tool-group-collapsible' || cTid === 'progress-updates-collapsible') {
+                    return true;
+                }
+                if (c.children && c.children.length > 0 && c.children.length <= 8) {
+                    stack.push(c);
+                }
+            }
         }
         return false;
     }
@@ -879,38 +942,50 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (!node) return;
         try {
             let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+            const markHardBlockedEl = (el) => {
+                if (!el) return;
+                const prevCached = blockedZoneCache.get(el);
+                if (el.getAttribute(SKIP_TRANSLATION_ATTR) !== 'true') {
+                    el.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
+                }
+                blockedZoneCache.set(el, -1);
+                // 仅当目标或其子孙此前已被缓存为非阻断态时才递增版本，避免冷挂载 80 轮思考区反复清空全树缓存
+                if (prevCached !== undefined && prevCached !== -1) {
+                    blockedCacheVersion++;
+                }
+            };
             for (let depth = 0; depth < 3 && curr; depth++) {
                 if (curr === document.body || curr === document.documentElement) break;
                 const tag = curr.tagName ? curr.tagName.toUpperCase() : '';
                 if (tag === 'DETAILS') {
                     for (const child of curr.children) {
                         if (child.tagName !== 'SUMMARY' && !containsToolActivityNode(child)) {
-                            child.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
+                            markHardBlockedEl(child);
                         }
                     }
-                    blockedCacheVersion++;
                     return;
                 }
                 if (depth === 0 || tag === 'SPAN' || tag === 'BUTTON' || tag === 'SUMMARY') {
-                    curr.setAttribute('data-ag-thought-header', 'true');
-                    blockedCacheVersion++;
+                    if (curr.getAttribute('data-ag-thought-header') !== 'true') {
+                        curr.setAttribute('data-ag-thought-header', 'true');
+                    }
                 }
                 const next = curr.nextElementSibling;
                 const prev = curr.previousElementSibling;
                 if ((next && next.tagName && next.tagName.toUpperCase() === 'SVG') ||
                     (prev && prev.tagName && prev.tagName.toUpperCase() === 'SVG')) {
-                    if (curr.parentElement && curr.parentElement !== document.body) {
+                    if (curr.parentElement && curr.parentElement !== document.body && curr.parentElement.getAttribute('data-ag-thought-header') !== 'true') {
                         curr.parentElement.setAttribute('data-ag-thought-header', 'true');
-                        blockedCacheVersion++;
                     }
                 }
                 const parent = curr.parentElement;
                 if (next && !isKupaDeskOwnElement(next) && parent && hasOnlyThoughtHeaderAndBody(parent) && curr === parent.firstElementChild) {
                     const nextTag = next.tagName ? next.tagName.toUpperCase() : '';
                     if ((nextTag === 'DIV' || nextTag === 'SECTION') && !containsToolActivityNode(next)) {
-                        curr.setAttribute('data-ag-thought-header', 'true');
-                        next.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
-                        blockedCacheVersion++;
+                        if (curr.getAttribute('data-ag-thought-header') !== 'true') {
+                            curr.setAttribute('data-ag-thought-header', 'true');
+                        }
+                        markHardBlockedEl(next);
                         return;
                     }
                 }
@@ -1036,12 +1111,14 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     }
 
     // 0 = unblocked, 1 = soft-blocked (user-input-step / contenteditable / monaco-editor outer),
-    // 2 = hard-blocked (SKIP_TRANSLATION_ATTR / BLOCKED_TAGS / view-lines / terminal: zero subtree work)
+    // 2 = hard-blocked (SKIP_TRANSLATION_ATTR / BLOCKED_TAGS / view-lines / terminal: zero subtree work),
+    // 3 = prose-blocked (planner-response-text: skip AI markdown text in O(1), still allow inner buttons like Copy)
     function getElementBlockedState(el) {
         if (!el || el.nodeType !== Node.ELEMENT_NODE) return 0;
         const cached = blockedZoneCache.get(el);
         if (cached !== undefined) {
             if (cached === -1) return 2;
+            if (cached === -2) return 3;
             if (cached === blockedCacheVersion) return 0;
             if (cached === -blockedCacheVersion) return 1;
         }
@@ -1064,7 +1141,8 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             return 2;
         }
         const prev = el.previousElementSibling;
-        if (!isKupaDeskOwnElement(el) && prev && prev.hasAttribute('data-ag-thought-header') && el.parentElement && hasOnlyThoughtHeaderAndBody(el.parentElement) && !containsToolActivityNode(el)) {
+        const prevTestId = prev ? prev.getAttribute?.('data-testid') : null;
+        if (!isKupaDeskOwnElement(el) && prev && (prev.hasAttribute('data-ag-thought-header') || prevTestId === 'thinking-collapsible-trigger') && el.parentElement && hasOnlyThoughtHeaderAndBody(el.parentElement) && !containsToolActivityNode(el)) {
             el.setAttribute(SKIP_TRANSLATION_ATTR, 'true');
             blockedZoneCache.set(el, -1);
             return 2;
@@ -1081,7 +1159,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         }
 
         const testId = el.getAttribute('data-testid');
-        const prevTestId = prev ? prev.getAttribute?.('data-testid') : null;
+        if (testId === 'planner-response-text') {
+            blockedZoneCache.set(el, -2);
+            return 3;
+        }
         if (testId === 'file-title-name' || testId === 'code-gutter' || prevTestId === 'file-title-name' || prevTestId === 'file-tree-node-icon' || el.hasAttribute('data-line-tokens')) {
             blockedZoneCache.set(el, -1);
             return 2;
@@ -1175,6 +1256,14 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (parentState === 2) {
             blockedZoneCache.set(el, -1);
             return 2;
+        }
+        if (parentState === 3) {
+            if (tag === 'BUTTON' || role === 'button') {
+                blockedZoneCache.set(el, blockedCacheVersion);
+                return 0;
+            }
+            blockedZoneCache.set(el, -2);
+            return 3;
         }
         const finalState = (ownSoftBlocked || parentState === 1) ? 1 : 0;
         blockedZoneCache.set(el, finalState === 1 ? -blockedCacheVersion : blockedCacheVersion);
@@ -4983,6 +5072,10 @@ function getDynamicProductUiTranslation(value, node = null) {
         let curr = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         for (let depth = 0; curr && depth < 18; depth++) {
             if (curr === document.body || curr === document.documentElement) break;
+            const role = curr.getAttribute ? curr.getAttribute('role') : null;
+            if (role === 'tooltip' || role === 'dialog' || role === 'menu') {
+                return res;
+            }
             const tag = curr.tagName ? curr.tagName.toUpperCase() : '';
             if (tag === 'CODE' || tag === 'PRE') {
                 return { inToolGroup: false, inToolStep: false, inElapsed: false, inStepPlan: false, inThinkingTrigger: false };
@@ -4996,8 +5089,11 @@ function getDynamicProductUiTranslation(value, node = null) {
                 return { inToolGroup: false, inToolStep: false, inElapsed: false, inStepPlan: false, inThinkingTrigger: false };
             }
             const testId = curr.getAttribute ? curr.getAttribute('data-testid') : null;
-            if (testId === 'user-input-step') {
+            if (testId === 'user-input-step' || testId === 'planner-response-text') {
                 return { inToolGroup: false, inToolStep: false, inElapsed: false, inStepPlan: false, inThinkingTrigger: false };
+            }
+            if (testId === 'conversation-view' || testId === 'agent-input-box' || testId === 'agent-response' || (curr.hasAttribute && curr.hasAttribute('data-step-list'))) {
+                break;
             }
             if (testId === 'thinking-collapsible-trigger') res.inThinkingTrigger = true;
             if (testId === 'tool-group-collapsible' || testId === 'ephemeral-tool-status' || testId === 'progress-updates-collapsible') {
@@ -5086,6 +5182,10 @@ function getDynamicProductUiTranslation(value, node = null) {
         "Canceled deletion of": "已取消删除"
     };
 
+    const THOUGHT_FOR_RE = new RegExp('^Thought\\\\s+for\\\\s+(.+?)(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i');
+    const THINKING_FOR_RE = new RegExp('^Thinking\\\\s+for\\\\s+([\\\\d\\\\w\\\\s,.<]+?)(?:\\\\s*(\\\\.{1,3}|…))?(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i');
+    const TOOL_GROUP_HEADER_RE = new RegExp('^(.+?)(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i');
+
     function getActivityAndThinkingUiTranslation(node, valNorm) {
         if (!valNorm || valNorm.length > 200) return null;
         const parentEl = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
@@ -5098,12 +5198,12 @@ function getDynamicProductUiTranslation(value, node = null) {
 
         // Rule A: Thinking collapsible headers (preserve Thought body sibling isolation)
         if (notContentBody || ctx.inThinkingTrigger) {
-            let m = valNorm.match(new RegExp('^Thought\\\\s+for\\\\s+(.+?)(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i'));
+            let m = valNorm.match(THOUGHT_FOR_RE);
             if (m) {
                 markThoughtContentSibling(node);
                 return "思考了 " + formatActivityDuration(m[1]) + (m[2] ? " " + m[2] : "");
             }
-            m = valNorm.match(new RegExp('^Thinking\\\\s+for\\\\s+([\\\\d\\\\w\\\\s,.<]+?)(?:\\\\s*(\\\\.{1,3}|…))?(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i'));
+            m = valNorm.match(THINKING_FOR_RE);
             if (m) {
                 markThoughtContentSibling(node);
                 return "已思考 " + formatActivityDuration(m[1]) + (m[2] ? "…" : "") + (m[3] ? " " + m[3] : "");
@@ -5144,7 +5244,7 @@ function getDynamicProductUiTranslation(value, node = null) {
 
         // Rule D: Tool group collapsible summary headers
         if (notContentBody && (ctx.inToolGroup || ctx.inToolStep || isCollapsibleActivityHeader(valNorm))) {
-            const headerMatch = valNorm.match(new RegExp('^(.+?)(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i'));
+            const headerMatch = valNorm.match(TOOL_GROUP_HEADER_RE);
             if (headerMatch) {
                 const body = headerMatch[1].trim().replace(/,\\s*$/, '');
                 const arrow = headerMatch[2] || '';
@@ -7182,6 +7282,22 @@ function getDynamicProductUiTranslation(value, node = null) {
                     }
                     return;
                 }
+                if (blockedState === 3) {
+                    // AI Markdown 正文区：段落/列表/文本标签零遍历跳过，仅在容器含按钮（如代码块 Copy）时进入按钮翻译
+                    if (tag === 'P' || tag === 'LI' || tag === 'UL' || tag === 'OL' ||
+                        tag === 'H1' || tag === 'H2' || tag === 'H3' || tag === 'H4' || tag === 'H5' || tag === 'H6' ||
+                        tag === 'STRONG' || tag === 'EM' || tag === 'B' || tag === 'I' || tag === 'SPAN' ||
+                        tag === 'A' || tag === 'BLOCKQUOTE' || tag === 'TABLE' || tag === 'TR' || tag === 'TD' || tag === 'TH') {
+                        return;
+                    }
+                    if (typeof node.querySelector === 'function' && !node.querySelector('button, [role="button"]')) {
+                        return;
+                    }
+                    for (const child of node.childNodes) {
+                        if (child.nodeType === Node.ELEMENT_NODE) translateNode(child, true, visitedElements);
+                    }
+                    return;
+                }
 
                 if (isSwarmBoardDocument()) {
                     if (translateSwarmBoardContainers(node) === 'skip_children') return;
@@ -7247,6 +7363,9 @@ function getDynamicProductUiTranslation(value, node = null) {
 
                 const parentEl = node.parentElement;
                 const parentBlockedState = getElementBlockedState(parentEl);
+                if (parentBlockedState === 3) {
+                    return;
+                }
                 if (parentBlockedState === 2) {
                     if (originalVal.length <= 96 && /^\\s*Model\\s+unavailable,\\s*retrying\\b/i.test(originalVal) && isPureThoughtSkipContext(parentEl)) {
                         const retryTrans = getModelUnavailableRetryTranslation(originalVal);
@@ -7677,9 +7796,36 @@ function getDynamicProductUiTranslation(value, node = null) {
                     if (valNorm.length > 21 && valNorm.includes(' ') && !unmatchedLongStrings.has(valNorm) && longScannedValues.get(node) !== originalVal && /[A-Za-z][ -~]{19,}/.test(valNorm)) {
                         longScannedValues.set(node, originalVal);
                         const beforeLong = newVal;
-                        for (const [key, translated] of longEntries) {
-                            if (key.length < valNorm.length && valNorm.includes(key)) {
-                                newVal = replaceLongDictionaryEntry(newVal, key, translated);
+                        const toks = valNorm.match(LONG_TOKEN_RE);
+                        let candIndices = null;
+                        if (toks) {
+                            const seenTok = new Set();
+                            for (let ti = 0; ti < toks.length; ti++) {
+                                const tk = toks[ti];
+                                if (seenTok.has(tk)) continue;
+                                seenTok.add(tk);
+                                const bucket = longEntriesByToken.get(tk);
+                                if (bucket) {
+                                    if (!candIndices) candIndices = [];
+                                    for (let bi = 0; bi < bucket.length; bi++) candIndices.push(bucket[bi]);
+                                }
+                            }
+                        }
+                        if (longEntriesFallback.length > 0) {
+                            if (!candIndices) candIndices = longEntriesFallback.slice();
+                            else for (let fi = 0; fi < longEntriesFallback.length; fi++) candIndices.push(longEntriesFallback[fi]);
+                        }
+                        if (candIndices && candIndices.length > 0) {
+                            if (candIndices.length > 1) candIndices.sort((a, b) => a - b);
+                            let prevIdx = -1;
+                            for (let ci = 0; ci < candIndices.length; ci++) {
+                                const idx = candIndices[ci];
+                                if (idx === prevIdx) continue;
+                                prevIdx = idx;
+                                const [key, translated] = longEntries[idx];
+                                if (key.length < valNorm.length && valNorm.includes(key)) {
+                                    newVal = replaceLongDictionaryEntry(newVal, key, translated);
+                                }
                             }
                         }
                         if (newVal === beforeLong) {

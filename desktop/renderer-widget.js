@@ -1467,6 +1467,9 @@
       return false;
     }
 
+    const WIDGET_NOISE_SEL =
+      '[data-testid="agent-response"], [role="tooltip"], [data-side], [data-align], [contenteditable="true"], [data-lexical-editor="true"], .monaco-editor';
+
     const domObserver = new MutationObserver((records) => {
       if (destroyed) return;
       let needSync = false;
@@ -1477,30 +1480,45 @@
         if (r.type === 'characterData') continue;
         if (
           r.type === 'attributes' &&
-          (r.attributeName === 'class' || r.attributeName === 'style') &&
-          window.__kupaThoughtTranslate?.isActiveThoughtScroll?.(r.target)
+          (r.attributeName === 'class' || r.attributeName === 'style')
         ) {
+          // 仅关注根元素主题切换，忽略正文/悬浮提示/按钮 hover 动画触发的 class/style 抖动
+          if (rawTarget === document.documentElement || rawTarget === document.body) {
+            needSync = true;
+          }
           continue;
         }
+        if (r.type === 'attributes' && r.attributeName === 'aria-expanded') continue;
+        if (typeof rawTarget.closest === 'function' && rawTarget.closest(WIDGET_NOISE_SEL)) continue;
         if (r.type === 'childList') {
-          const changed = [...Array.from(r.addedNodes || []), ...Array.from(r.removedNodes || [])];
-          if (changed.length > 0 && changed.every((n) => isOwnNode(n))) continue;
+          const added = r.addedNodes || [];
+          const removed = r.removedNodes || [];
+          const changed = [...Array.from(added), ...Array.from(removed)];
+          if (
+            changed.length > 0 &&
+            changed.every(
+              (n) =>
+                isOwnNode(n) ||
+                (n &&
+                  n.nodeType === 1 &&
+                  (n.getAttribute?.('role') === 'tooltip' || n.hasAttribute?.('data-side') || n.hasAttribute?.('data-align')))
+            )
+          ) {
+            continue;
+          }
         }
-        const insideResp = typeof rawTarget.closest === 'function' && Boolean(rawTarget.closest('[data-testid="agent-response"]'));
-        if (!insideResp) {
-          needSync = true;
-          if (r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
-            for (const n of r.addedNodes) {
-              if (
-                n &&
-                n.nodeType === 1 &&
-                (n.tagName === 'HEADER' ||
-                  n.matches?.('[data-testid="conversation-view"], [data-testid="conversation-header"]') ||
-                  n.querySelector?.('header, [data-testid="conversation-header"]'))
-              ) {
-                urgentTopbar = true;
-                break;
-              }
+        needSync = true;
+        if (r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
+          for (const n of r.addedNodes) {
+            if (
+              n &&
+              n.nodeType === 1 &&
+              (n.tagName === 'HEADER' ||
+                n.matches?.('[data-testid="conversation-view"], [data-testid="conversation-header"]') ||
+                n.querySelector?.('header, [data-testid="conversation-header"]'))
+            ) {
+              urgentTopbar = true;
+              break;
             }
           }
         }
