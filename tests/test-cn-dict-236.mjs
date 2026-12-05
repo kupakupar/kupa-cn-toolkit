@@ -28,6 +28,10 @@ assert.equal(dictEn['Add & apply'], '添加并应用');
 assert.equal(dictEn['Copy thread link'], '复制话题链接');
 assert.equal(dictEn['Enable notifications for agent'], '启用智能体系统通知');
 assert.equal(dictEn['Enable sounds for agent'], '启用智能体提示音');
+assert.equal(dictEn['Sign in'], '登录');
+assert.equal(dictEn['Review in Hub'], '在 Hub 中查看');
+assert.equal(dictEn['Stop Server'], '停止服务器');
+assert.equal(dictEn['Take Over'], '接管');
 
 const locJs = locEngine.generateJs('english');
 new vm.Script(locJs, { filename: 'localization_236.js' });

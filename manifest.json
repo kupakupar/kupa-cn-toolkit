@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.15",
-  "tag": "v2.3.15",
-  "publishedAt": "2026-12-05T15:31:15.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.15/kupa-cn-toolkit-v2.3.15.zip",
-  "sha256": "1b3f59f5b09bb597a22414c80b4dd0d65eaf455ee1f8e2581fc621bbc490427e",
-  "size": 651584,
+  "version": "2.3.16",
+  "tag": "v2.3.16",
+  "publishedAt": "2026-12-05T15:59:20.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.16/kupa-cn-toolkit-v2.3.16.zip",
+  "sha256": "3c33fafe81b84ec193a28399b13fbc7f8b36e48f4e3b57a3f98efc5911312cae",
+  "size": 651621,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.15：思考过程译中与侧边栏标题译中默认引擎统一切换为免费在线翻译通道（不消耗账号额度、默认不调用客户端内部模型接口），面板与思考块下拉菜单将免费在线翻译置为默认推荐首位，并将 AI 模型保留为可选实验项附带风险提示；同步更新相关回归测试。"
+  "changelog": "Kupa CN Toolkit v2.3.16：补全 Antigravity 2.38.0 遗漏英文词条（Sign in、Review in Hub、Stop Server、Take Over，词库总数增至 4,442 条），并同步补齐回归校验。"
 }
