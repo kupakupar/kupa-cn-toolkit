@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.17",
-  "tag": "v2.3.17",
-  "publishedAt": "2026-12-06T05:08:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.17/kupa-cn-toolkit-v2.3.17.zip",
-  "sha256": "40844828ad0fd91a629f1080f83749ae8897e1748b1b0f3c0ec719fe6b2b8587",
-  "size": 610106,
+  "version": "2.3.18",
+  "tag": "v2.3.18",
+  "publishedAt": "2026-12-06T17:32:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.18/kupa-cn-toolkit-v2.3.18.zip",
+  "sha256": "942e19a54523c4aa105e734d0ed5d4e36b890ad98b9e8729233a0f5f0c9f250c",
+  "size": 627570,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.17：全面性能加固（B 方案 23 项主线程/隐藏页暂停/流式投影/增量池优化）、彻底移除未公开内部推理 RPC（GetModelResponse）与 fetch/WebSocket 令牌劫持、彻底清除历史 app.asar 改包代码、瘦身排版与 PowerShell 规则，并新增基于官方 agy CLI stream-json 常驻流的可选「输入框下一句预知」（默认关闭按需开启）。"
+  "changelog": "Kupa CN Toolkit v2.3.18：深度适配 Antigravity 2.38.0 全界面汉化——修复新对话完成后左侧边栏与概览页 `now` 时间戳漏翻、修复设置页 React 多文本节点 `<p>` 段落与 Unicode `…` 省略号失配盲区、补齐设置页（通用/权限/浏览器 Cookie/环境变量与网络密钥/模型配额与储备重置/快捷键/Hooks/语音/主题/账号）与全界面 417 条静态词条及 50+ 条动态模板，并对汉化注入脚本进行空白与注释压缩瘦身 109.3 KB。"
 }

@@ -688,6 +688,154 @@ try {
   assert.equal(v14.toolGroupSibling, '正在读取 app.js', 'P1-2: 右侧多路径 SVG 不得饿死工具组头 BFS 识别');
   console.log('PASS [3b] v2.3.14 思考区缓存防脏读 + 正文列表按钮/<summary> + 多 SVG 工具组 BFS 回归');
 
+  // 3c. v2.3.18 侧栏 now / 概览 · now / Unicode 省略号 / 设置页多文本节点 <p> / 设置页全量新增静态与动态模板回归
+  const v2318Check = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      const host = document.createElement('div');
+      host.id = 'v2318-regression-host';
+      host.innerHTML = [
+        '<div data-testid="conversation-list-sidebar"><div data-cascade-id="c-1"><span>新对话</span><span id="v2318-sb-now" data-screenshot-volatile="true" class="text-sm text-foreground opacity-60 min-w-4 shrink-0 text-right tabular-nums">now</span></div></div>',
+        '<div data-testid="overview-panel"><span aria-hidden="true">\u00b7</span><span id="v2318-ov-now" class="shrink-0">now</span></div>',
+        '<div class="prose"><p id="v2318-prose-now">now</p><p id="v2318-prose-import">Import</p></div>',
+        '<span id="v2318-saving">Saving\u2026</span>',
+        '<span id="v2318-cookies">Loading cookies\u2026</span>',
+        '<span id="v2318-transcribing">Transcribing audio\u2026</span>',
+        '<div id="v2318-settings" class="agy-card">',
+          '<span id="v2318-send-after">Send after the current tool call.</span>',
+          '<span id="v2318-ctrl-send">Ctrl+Enter Sends immediately</span>',
+          '<span id="v2318-allowed-domains">Allowed Domains</span>',
+          '<span id="v2318-sites-cookies">Sites with cookies</span>',
+          '<span id="v2318-env-vars">Environment variables</span>',
+          '<span id="v2318-net-secrets">Network secrets</span>',
+          '<span id="v2318-pre-tool">Pre Tool Use</span>',
+          '<span id="v2318-api-ending">Saved Gemini API key ending in 9x2A</span>',
+          '<span id="v2318-version">Version 2.38.0</span>',
+          '<span id="v2318-composer-ph">Ask anything, @ to mention</span>',
+          '<button id="v2318-btn-import">Import</button>',
+          '<button id="v2318-btn-trust">Trust</button>',
+        '</div>',
+      ].join('');
+
+      // 真实 React 拆分的多文本节点 <p> 与计数容器
+      const pNoMatch = document.createElement('p');
+      pNoMatch.id = 'v2318-p-nomatch';
+      pNoMatch.setAttribute('data-testid', 'settings-search-empty');
+      pNoMatch.appendChild(document.createTextNode('No settings match \u201c'));
+      pNoMatch.appendChild(document.createTextNode('proxy'));
+      pNoMatch.appendChild(document.createTextNode('\u201d'));
+      host.appendChild(pNoMatch);
+
+      const pProseSplit = document.createElement('p');
+      pProseSplit.id = 'v2318-prose-split';
+      pProseSplit.appendChild(document.createTextNode('No settings match \u201c'));
+      pProseSplit.appendChild(document.createTextNode('keep'));
+      pProseSplit.appendChild(document.createTextNode('\u201d'));
+      host.querySelector('.prose').appendChild(pProseSplit);
+
+      const pPlugins = document.createElement('p');
+      pPlugins.id = 'v2318-p-plugins';
+      pPlugins.appendChild(document.createTextNode('Plugins are packaged collections of skills and MCPs to help the Agent in '));
+      pPlugins.appendChild(document.createTextNode('Antigravity'));
+      pPlugins.appendChild(document.createTextNode(' work with Google developer products. You can always change your choices in Settings.'));
+      host.appendChild(pPlugins);
+
+      const pDeleteAll = document.createElement('p');
+      pDeleteAll.id = 'v2318-p-deleteall';
+      pDeleteAll.appendChild(document.createTextNode('This permanently deletes all of your '));
+      pDeleteAll.appendChild(document.createTextNode('Antigravity'));
+      pDeleteAll.appendChild(document.createTextNode(' conversations, projects, scheduled tasks, connected plugins and settings, and stops any running '));
+      pDeleteAll.appendChild(document.createTextNode('agents'));
+      pDeleteAll.appendChild(document.createTextNode(". It can't be undone. Data in the desktop app and your Google account are not affected, and you can keep using "));
+      pDeleteAll.appendChild(document.createTextNode('Antigravity'));
+      pDeleteAll.appendChild(document.createTextNode(' afterwards.'));
+      host.appendChild(pDeleteAll);
+
+      const spanSubmitted = document.createElement('span');
+      spanSubmitted.id = 'v2318-show-submitted';
+      spanSubmitted.appendChild(document.createTextNode('Show submitted ('));
+      spanSubmitted.appendChild(document.createTextNode('4'));
+      spanSubmitted.appendChild(document.createTextNode(')'));
+      host.appendChild(spanSubmitted);
+
+      const spanNonAdmin = document.createElement('span');
+      spanNonAdmin.id = 'v2318-hide-nonadmin';
+      spanNonAdmin.appendChild(document.createTextNode('Hide non-admin ('));
+      spanNonAdmin.appendChild(document.createTextNode('2'));
+      spanNonAdmin.appendChild(document.createTextNode(')'));
+      host.appendChild(spanNonAdmin);
+
+      const spanHandler = document.createElement('span');
+      spanHandler.id = 'v2318-handler';
+      spanHandler.appendChild(document.createTextNode('Handler #'));
+      spanHandler.appendChild(document.createTextNode('3'));
+      host.appendChild(spanHandler);
+
+      document.body.appendChild(host);
+      await new Promise((r) => setTimeout(r, 60));
+
+      const out = {
+        sbNow: document.getElementById('v2318-sb-now').textContent,
+        ovNow: document.getElementById('v2318-ov-now').textContent,
+        proseNow: document.getElementById('v2318-prose-now').textContent,
+        proseImport: document.getElementById('v2318-prose-import').textContent,
+        proseSplit: document.getElementById('v2318-prose-split').textContent,
+        saving: document.getElementById('v2318-saving').textContent,
+        cookies: document.getElementById('v2318-cookies').textContent,
+        transcribing: document.getElementById('v2318-transcribing').textContent,
+        sendAfter: document.getElementById('v2318-send-after').textContent,
+        ctrlSend: document.getElementById('v2318-ctrl-send').textContent,
+        allowedDomains: document.getElementById('v2318-allowed-domains').textContent,
+        sitesCookies: document.getElementById('v2318-sites-cookies').textContent,
+        envVars: document.getElementById('v2318-env-vars').textContent,
+        netSecrets: document.getElementById('v2318-net-secrets').textContent,
+        preTool: document.getElementById('v2318-pre-tool').textContent,
+        apiEnding: document.getElementById('v2318-api-ending').textContent,
+        version: document.getElementById('v2318-version').textContent,
+        composerPh: document.getElementById('v2318-composer-ph').textContent,
+        btnImport: document.getElementById('v2318-btn-import').textContent,
+        btnTrust: document.getElementById('v2318-btn-trust').textContent,
+        pNoMatch: document.getElementById('v2318-p-nomatch').textContent,
+        pPlugins: document.getElementById('v2318-p-plugins').textContent,
+        pDeleteAll: document.getElementById('v2318-p-deleteall').textContent,
+        showSubmitted: document.getElementById('v2318-show-submitted').textContent,
+        hideNonAdmin: document.getElementById('v2318-hide-nonadmin').textContent,
+        handler: document.getElementById('v2318-handler').textContent,
+      };
+      host.remove();
+      return out;
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const v18 = v2318Check.result.value;
+  assert.equal(v18.sbNow, '刚刚', '侧边栏新对话完成后显示的 volatile now 必须汉化为 刚刚');
+  assert.equal(v18.ovNow, '刚刚', '概览页 · 相邻的 now 必须汉化为 刚刚');
+  assert.equal(v18.proseNow, 'now', '正文 prose 内的 now 绝不可被误译');
+  assert.equal(v18.proseImport, 'Import', '正文 prose 内的 Import 绝不可被误译');
+  assert.equal(v18.proseSplit, 'No settings match \u201ckeep\u201d', '正文 prose 内的多文本节点 <p> 绝不可被误译');
+  assert.equal(v18.saving, '正在保存...');
+  assert.equal(v18.cookies, '正在加载 Cookie...');
+  assert.equal(v18.transcribing, '正在转写音频...');
+  assert.equal(v18.sendAfter, '在当前工具调用完成后立即发送。');
+  assert.equal(v18.ctrlSend, 'Ctrl+Enter 立即发送');
+  assert.equal(v18.allowedDomains, '允许的域名');
+  assert.equal(v18.sitesCookies, '含 Cookie 的网站');
+  assert.equal(v18.envVars, '环境变量');
+  assert.equal(v18.netSecrets, '网络密钥');
+  assert.equal(v18.preTool, '工具调用前 (Pre Tool Use)');
+  assert.equal(v18.apiEnding, '已保存尾号为 9x2A 的 Gemini API 密钥');
+  assert.equal(v18.version, '版本 2.38.0');
+  assert.equal(v18.composerPh, '提问任何问题，使用 @ 提及');
+  assert.equal(v18.btnImport, '导入');
+  assert.equal(v18.btnTrust, '信任');
+  assert.equal(v18.pNoMatch, '没有匹配“proxy”的设置');
+  assert.equal(v18.pPlugins, '插件是打包的技能与 MCP 集合，用于帮助 Antigravity 中的智能体使用 Google 开发者产品. 您随时可以在设置中更改选择.');
+  assert.ok(v18.pDeleteAll.includes('这将永久删除您的所有 Antigravity 会话'), `清空数据多文本段落应汉化，实际: ${v18.pDeleteAll}`);
+  assert.equal(v18.showSubmitted, '显示已提交 (4)');
+  assert.equal(v18.hideNonAdmin, '隐藏非管理员 (2)');
+  assert.equal(v18.handler, '处理程序 #3');
+  console.log('PASS [3c] v2.3.18 侧栏 now + Unicode 省略号 + 设置页多文本节点 <p> 与全量新增词条回归');
+
   // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
   await send('Runtime.evaluate', {
     expression: `(() => {

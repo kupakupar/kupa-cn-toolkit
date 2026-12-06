@@ -27,7 +27,8 @@ function normalizeText(text) {
                .replace(/’/g, "'")
                .replace(/‘/g, "'")
                .replace(/“/g, '"')
-               .replace(/”/g, '"');
+               .replace(/”/g, '"')
+               .replace(/…/g, '...');
 }
 
 function loadDictionary(brandTitleMode = BRAND_TITLE_MODE) {
@@ -142,7 +143,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     const menuContextCache = new WeakMap();
 
     const ASCII_LETTER_RE = /[a-zA-Z]/;
-    const NEEDS_NORM_RE = /(?:^\\s|\\s$|[^\\S ]|  |[‘’“”])/;
+    const NEEDS_NORM_RE = /(?:^\\s|\\s$|[^\\S ]|  |[‘’“”…])/;
     const TRANSLATABLE_ATTRS = ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip'];
     const PLACEHOLDER_ATTRS = ['placeholder', 'aria-placeholder', 'data-placeholder'];
     const ATTR_DYNAMIC_OVERRIDE_KEYS = new Set([
@@ -175,7 +176,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     function norm(s) {
         if (!s) return '';
         if (!NEEDS_NORM_RE.test(s)) return s;
-        return s.replace(/\\s+/g, ' ').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim();
+        return s.replace(/\\s+/g, ' ').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').trim();
     }
 
     // Long dictionary entries may be replaced inside surrounding UI text, but
@@ -253,7 +254,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         return match ? { count: match[1], target: match[2] } : null;
     }
 
-    const VC_UI_PREFIX_RE = /^(?:All\\s+changes|Publish\\s|Push\\s|Pushed\\s|Committed\\s|Amended\\s|Commit\\s|提交)/i;
+    const VC_UI_PREFIX_RE = /^(?:All\\s+changes|Publish(?:ed)?\\s|Push(?:ed)?\\s|Committed\\s|Amended\\s|Commit\\s|提交)/i;
     const VC_FILE_STATUS_TAG_MAP = {
         'uncommitted': '(未提交)',
         'unstaged': '(未暂存)',
@@ -283,11 +284,17 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             match = normalized.match(/^Publish (\\S+) to origin$/i);
             if (match) return "将 " + match[1] + " 发布到 origin";
 
+            match = normalized.match(/^Published\\s+(\\S+)\\s+to\\s+origin[.。]?$/i);
+            if (match) return "已将 " + match[1] + " 发布到 origin";
+
             match = normalized.match(/^Push\\s+(\\d+)\\s+commits?\\s+to\\s+((?:↗\\s*)?\\S+)$/i);
             if (match) return "将 " + match[1] + " 个提交推送到 " + match[2];
 
             match = normalized.match(/^Pushed\\s+(\\d+)\\s+commits?\\s+to\\s+((?:↗\\s*)?\\S+)[.。]?$/i);
             if (match) return "已将 " + match[1] + " 个提交推送到 " + match[2];
+
+            match = normalized.match(/^Pushed\\s+to\\s+((?:↗\\s*)?\\S+)[.。]?$/i);
+            if (match) return "已推送到 " + match[1];
 
             match = normalized.match(/^Committed\\s+to\\s+((?:↗\\s*)?\\S+)[.。]?$/i);
             if (match) return "已提交到 " + match[1];
@@ -589,7 +596,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         return null;
     }
 
-    const COMPACT_COUNT_PREFIX_RE = /^(?:\\d|\\+|[（(]|Comments?|评论|Side\\s+Questions?|侧边提问|View\\s|See\\s|显示|查看|Send\\s|全部发送|发送全部|Show\\s|Context\\s+window|Use\\s+\\d|Import\\s+cookies|Remove\\s+context|Changes\\s+take)/i;
+    const COMPACT_COUNT_PREFIX_RE = /^(?:\\d|\\+|[（(]|Comments?|评论|Side\\s+Questions?|侧边提问|View\\s|See\\s|显示|查看|Send\\s|全部发送|发送全部|Show\\s|Hide\\s+non-admin|Reset\\s*[（(]|Add\\s*[（(]|Generation\\s+Steps|Handler\\s*#|Stop\\s+\\d|Context\\s+window|Use\\s+\\d|Import\\s+cookies|Remove\\s+context|Changes\\s+take)/i;
     function getCompactCountLabelTranslation(value) {
         const normalized = norm(value);
         if (!normalized || !COMPACT_COUNT_PREFIX_RE.test(normalized)) return null;
@@ -640,6 +647,42 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
         match = normalized.match(/^(?:Show\\s+more|显示更多)\\s*[（(]\\s*(\\d+)\\s*[)）]$/i);
         if (match) return "显示更多 (" + match[1] + ")";
+
+        match = normalized.match(/^(?:Show\\s+all|显示全部)\\s*[（(]\\s*(\\d+)\\s*[)）]$/i);
+        if (match) return "显示全部 (" + match[1] + ")";
+
+        match = normalized.match(/^Hide\\s+non-admin\\s*[（(]\\s*(\\d+)\\s*[)）]$/i);
+        if (match) return "隐藏非管理员 (" + match[1] + ")";
+
+        match = normalized.match(/^Reset\\s*[（(]\\s*(\\d+)\\s*[)）]$/i);
+        if (match) return "重置 (" + match[1] + ")";
+
+        match = normalized.match(/^Add\\s*[（(]\\s*(\\d+)\\s*[)）]$/i);
+        if (match) return "添加 (" + match[1] + ")";
+
+        match = normalized.match(/^Generation\\s+Steps\\s*[（(]\\s*(\\d+)\\s*[)）]$/i);
+        if (match) return "生成步骤 (" + match[1] + ")";
+
+        match = normalized.match(/^Handler\\s*#\\s*(\\d+)$/i);
+        if (match) return "处理程序 #" + match[1];
+
+        match = normalized.match(/^Stop\\s+(\\d+)\\s+selected$/i);
+        if (match) return "停止已选中的 " + match[1] + " 项";
+
+        match = normalized.match(/^(\\d+)\\s+banked\\s+resets?$/i);
+        if (match) return match[1] + " 次储备重置";
+
+        match = normalized.match(/^(\\d+)\\s+tools?\\s+enabled$/i);
+        if (match) return "已启用 " + match[1] + " 个工具";
+
+        match = normalized.match(/^(\\d+)\\s+tools?\\s+disabled$/i);
+        if (match) return "已禁用 " + match[1] + " 个工具";
+
+        match = normalized.match(/^(\\d+)\\s+sites?$/i);
+        if (match) return match[1] + " 个网站";
+
+        match = normalized.match(/^(\\d+)\\s+cookies?\\s+for\\s+(.{1,100})$/i);
+        if (match) return match[2] + " 的 " + match[1] + " 个 Cookie";
 
         match = normalized.match(/^(\\+)?\\s*(\\d+)\\s+more\\s+lines?$/i);
         if (match) return (match[1] ? match[1] : "") + match[2] + " 行代码";
@@ -1615,6 +1658,9 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (/^Ask\\s+anything(?:,\\s*|\\s+)@\\s*to\\s+mention(?:,\\s*|\\s+)[\\\\/]\\s*for\\s+actions$/i.test(normalized)) {
             return "提问任何问题，使用 @ 提及，/ 执行操作";
         }
+        if (/^Ask\\s+anything(?:,\\s*|\\s+)@\\s*to\\s+mention$/i.test(normalized)) {
+            return "提问任何问题，使用 @ 提及";
+        }
         if (/^Ask\\s+anything$/i.test(normalized)) {
             return "提问任何问题";
         }
@@ -1757,12 +1803,22 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     function isInConversationTimestampContext(node) {
         if (!node) return false;
         let current = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-        for (let depth = 0; current && depth < 10; depth++) {
+        for (let depth = 0; current && depth < 12; depth++) {
             if (current === document.body || current === document.documentElement || current.id === 'root') break;
 
             const testId = current.getAttribute ? current.getAttribute('data-testid') : null;
             if (testId === 'user-input-step' || testId === 'agent-message' || testId === 'agent-response' || testId === 'agent-turn') {
                 return false;
+            }
+            if (
+                testId === 'conversation-list-sidebar' ||
+                testId === 'overview-panel' ||
+                testId === 'conversation-navigator' ||
+                testId === 'running-items-panel' ||
+                testId === 'sidebar-navigation-items' ||
+                current.hasAttribute?.('data-cascade-id')
+            ) {
+                return true;
             }
             const cls = typeof current.className === 'string' ? current.className : '';
             if (/(?:prose|markdown)/i.test(cls)) return false;
@@ -1774,15 +1830,17 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
                 current.getAttribute?.('aria-label'),
                 current.getAttribute?.('title')
             ].filter(valuePart => typeof valuePart === 'string').join(' ');
-            if (/(?:^|[-_\\s])(?:conversation-list|conversations-list|conversation-history|history-list)(?:[-_\\s]|$)/i.test(metadata)) return true;
+            if (/(?:^|[-_\\s])(?:conversation-list|conversations-list|conversation-history|history-list|overview-panel|running-items)(?:[-_\\s]|$)/i.test(metadata)) return true;
 
             const rawText = getBoundedTextContent(current, 800, 20000);
             if (rawText !== null) {
                 const text = norm(rawText);
                 if (text.length <= 20000) {
                     const hasConversationSections =
-                        /(?:Other Conversations|其他会话)/i.test(text) &&
-                        /(?:Current|当前|Search all conversations|搜索所有会话)/i.test(text);
+                        (/(?:Other Conversations|其他会话)/i.test(text) &&
+                            /(?:Current|当前|Search all conversations|搜索所有会话)/i.test(text)) ||
+                        (/(?:Inbox|收件箱|New Conversation|新建对话|新建会话)/i.test(text) &&
+                            /(?:Working|工作中|Earlier|较早|Projects|项目|Automations|自动化)/i.test(text));
                     if (hasConversationSections) return true;
                 }
             }
@@ -1808,6 +1866,11 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             const rawSelf = getBoundedTextContent(current, 12, 32);
             if (rawSelf === null || norm(rawSelf) !== normalized) break;
             const tag = current.tagName?.toUpperCase();
+            const isVolatileTimestamp = current.getAttribute?.('data-screenshot-volatile') === 'true';
+            const cls = typeof current.className === 'string' ? current.className : '';
+            const isTabularMuted = /\\btabular-nums\\b/.test(cls) && /(?:opacity-\\d+|text-muted-foreground|text-secondary-foreground)/.test(cls);
+            const prevSib = current.previousElementSibling;
+            const afterMiddleDot = Boolean(prevSib && (prevSib.textContent || '').trim() === '·');
             const metadata = [
                 current.className,
                 current.getAttribute?.('id'),
@@ -1815,9 +1878,21 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
                 current.getAttribute?.('aria-label'),
                 current.getAttribute?.('title')
             ].filter(valuePart => typeof valuePart === 'string').join(' ');
-            if (tag === 'TIME' || current.hasAttribute?.('datetime') || /(?:^|[-_\\s])(?:time|timestamp|date|muted|secondary|caption)(?:[-_\\s]|$)|(?:^|\\s)text-xs(?:\\s|$)/i.test(metadata)) {
+            if (
+                tag === 'TIME' ||
+                current.hasAttribute?.('datetime') ||
+                isVolatileTimestamp ||
+                isTabularMuted ||
+                afterMiddleDot ||
+                /(?:^|[-_\\s])(?:time|timestamp|date|muted|secondary|caption)(?:[-_\\s]|$)|(?:^|\\s)text-xs(?:\\s|$)/i.test(metadata)
+            ) {
                 timestampLike = true;
-                explicitTimestamp = tag === 'TIME' || current.hasAttribute?.('datetime') || /(?:^|[-_\\s])(?:time|timestamp|date)(?:[-_\\s]|$)/i.test(metadata);
+                explicitTimestamp =
+                    tag === 'TIME' ||
+                    current.hasAttribute?.('datetime') ||
+                    isVolatileTimestamp ||
+                    afterMiddleDot ||
+                    /(?:^|[-_\\s])(?:time|timestamp|date)(?:[-_\\s]|$)/i.test(metadata);
                 timestampElement = current;
                 break;
             }
@@ -1842,7 +1917,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         // siblings or nested cells. Require both that compact row and a nearby
         // conversation-list signal so ordinary standalone "now" stays intact.
         if (!compactRow || !isInConversationTimestampContext(node)) return null;
-        if (timestampLike && (explicitTimestamp || timestampElement?.parentElement === compactRow)) return "刚刚";
+        if (timestampLike && (explicitTimestamp || timestampElement?.parentElement === compactRow || (timestampElement && compactRow.contains(timestampElement)))) return "刚刚";
         return null;
     }
 
@@ -3377,6 +3452,9 @@ function getDynamicProductUiTranslation(value, node = null) {
         if (/^Ask\\s+anything(?:,\\s*|\\s+)@\\s*to\\s+mention(?:,\\s*|\\s+)[\\\\/]\\s*for\\s+actions$/i.test(normalized)) {
             return "提问任何问题，使用 @ 提及，/ 执行操作";
         }
+        if (/^Ask\\s+anything(?:,\\s*|\\s+)@\\s*to\\s+mention$/i.test(normalized)) {
+            return "提问任何问题，使用 @ 提及";
+        }
         if (/^Ask\\s+anything$/i.test(normalized)) {
             return "提问任何问题";
         }
@@ -3648,7 +3726,306 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (actTrans) return "是否允许" + actTrans + "？";
         }
 
+        // Antigravity 2.38.0 Settings & Dialog dynamic templates (including multi-text-node <p> outside prose/agent-message)
+        if (!node || !isProseOrAgentMessage(node)) {
+            match = normalized.match(/^No\\s+settings\\s+match\\s+"(.+)"\\.?$/i);
+            if (match) return "没有匹配“" + match[1] + "”的设置";
+
+            match = normalized.match(/^No\\s+sites\\s+match\\s+"(.+)"\\.?$/i);
+            if (match) return "没有匹配“" + match[1] + "”的网站。";
+
+            match = normalized.match(/^No\\s+matching\\s+languages\\s+for\\s+"(.+)"\\.?$/i);
+            if (match) return "没有匹配“" + match[1] + "”的语言";
+
+            match = normalized.match(/^No\\s+messages\\s+matching\\s+"(.+)"\\.?$/i);
+            if (match) return "没有匹配“" + match[1] + "”的消息";
+
+            match = normalized.match(/^Telemetry\\s+is\\s+turned\\s+off\\s+for\\s+your\\s+account\\.\\s+This\\s+means\\s+(.{1,60})\\s+does\\s+not\\s+collect\\s+any\\s+of\\s+your\\s+prompts,\\s*content,\\s*or\\s+model\\s+responses,\\s*but\\s+will\\s+still\\s+collect\\s+general\\s+usage\\s+patterns\\s*\\(e\\.g\\.,\\s*feature\\s+adoption,\\s*active\\s+user\\s+counts\\)\\.?$/i);
+            if (match) return "您的账号已关闭遥测。这意味着 " + match[1] + " 不会收集您的提示词、内容或模型回复，但仍会收集常规使用情况（例如功能采用率、活跃用户数）。";
+
+            match = normalized.match(/^This\\s+permanently\\s+deletes\\s+all\\s+of\\s+your\\s+(.{1,60})\\s+conversations,\\s*projects,\\s*scheduled\\s+tasks,\\s*connected\\s+plugins\\s+and\\s+settings,\\s*and\\s+stops\\s+any\\s+running\\s+(.{1,60})\\.\\s*It\\s+can't\\s+be\\s+undone\\.\\s*Data\\s+in\\s+the\\s+desktop\\s+app\\s+and\\s+your\\s+Google\\s+account\\s+are\\s+not\\s+affected,\\s*and\\s+you\\s+can\\s+keep\\s+using\\s+(.{1,60})\\s+afterwards\\.?$/i);
+            if (match) return "这将永久删除您的所有 " + match[1] + " 会话、项目、定时任务、已连接插件和设置，并停止正在运行的 " + match[2] + "。此操作无法撤销。桌面应用和您的 Google 账号中的数据不受影响，此后您仍可继续使用 " + match[3] + "。";
+
+            match = normalized.match(/^Permanently\\s+delete\\s+your\\s+(.{1,60})\\s+conversations,\\s*projects,\\s*scheduled\\s+tasks,\\s*connected\\s+plugins\\s+and\\s+settings\\.\\s*Data\\s+in\\s+the\\s+desktop\\s+app\\s+and\\s+your\\s+Google\\s+account\\s+are\\s+not\\s+affected\\.?$/i);
+            if (match) return "永久删除您的 " + match[1] + " 会话、项目、定时任务、已连接插件和设置。桌面应用和您的 Google 账号中的数据不受影响。";
+
+            match = normalized.match(/^Delete\\s+all\\s+(.{1,60})\\s+data(\\?)?$/i);
+            if (match) return "删除所有 " + match[1] + " 数据" + (match[2] ? "？" : "");
+
+            match = normalized.match(/^Manage\\s+(.{1,60})\\s+app\\s+settings\\.?$/i);
+            if (match) return "管理 " + match[1] + " 应用设置。";
+
+            match = normalized.match(/^Give\\s+each\\s+Best\\s+of\\s+N\\s+fork\\s+a\\s+full\\s+clone\\s+of\\s+your\\s+workspace,\\s*including\\s+its\\s+local\\s+commit\\s+history\\.\\s*Choosing\\s+a\\s+winner\\s+then\\s+gives\\s+your\\s+workspace\\s+that\\s+fork's\\s+state,\\s*so\\s+the\\s+commits\\s+it\\s+made\\s+are\\s+kept\\.\\s*Forks\\s+take\\s+longer\\s+to\\s+create\\s+than\\s+the\\s+default\\s+CitC\\s+clone\\.(?:\\s+See\\s+(.+?)\\.?)?$/i);
+            if (match) return "为每个 Best of N 分支提供工作区的完整克隆（包含本地提交历史）。选定胜出方案后，工作区将采用该分支的状态并保留其提交。创建分支耗时比默认 CitC 克隆更长。" + (match[1] ? "详见 " + match[1] + "。" : "");
+
+            match = normalized.match(/^Give\\s+each\\s+Best\\s+of\\s+N\\s+fork\\s+its\\s+own\\s+clone\\s+of\\s+your\\s+Git\\s+repository\\s+instead\\s+of\\s+a\\s+copy-on-write\\s+overlay\\.\\s*Each\\s+fork\\s+is\\s+then\\s+a\\s+real\\s+repository,\\s*so\\s+commits\\s+it\\s+makes\\s+are\\s+kept\\s+when\\s+you\\s+choose\\s+it\\s+as\\s+the\\s+winner\\.\\s*Forks\\s+take\\s+longer\\s+to\\s+create,\\s*and\\s+the\\s+wait\\s+grows\\s+with\\s+the\\s+size\\s+of\\s+your\\s+repository\\.(?:\\s+See\\s+(.+?)\\.?)?$/i);
+            if (match) return "为每个 Best of N 分支创建独立的 Git 仓库克隆而非写时复制叠层，使其成为真实仓库并在选为胜出方案时保留提交。创建分支会更耗时，且等待时间随仓库体积增加。" + (match[1] ? "详见 " + match[1] + "。" : "");
+
+            match = normalized.match(/^Used\\s+for:\\s*(.{1,160})$/i);
+            if (match) return "用途：" + match[1];
+
+            match = normalized.match(/^Sign-in\\s+failed:\\s*(.{1,200})$/i);
+            if (match) return "登录失败：" + match[1];
+
+            match = normalized.match(/^Opened\\s+from\\s+(.{1,100})$/i);
+            if (match) return "打开自 " + match[1];
+
+            match = normalized.match(/^Configure\\s+global\\s+network\\s+secrets\\s+and\\s+environment\\s+variables\\s+for\\s+your\\s+(.{1,60})\\s+environments\\.?$/i);
+            if (match) return "为您的 " + match[1] + " 环境配置全局网络密钥和环境变量。";
+
+            match = normalized.match(/^Configure\\s+global\\s+network\\s+secrets\\s+for\\s+your\\s+(.{1,60})\\s+environments\\.?$/i);
+            if (match) return "为您的 " + match[1] + " 环境配置全局网络密钥。";
+
+            match = normalized.match(/^Environment\\s+variable\\s+"(.{1,80})"\\s+is\\s+reserved\\s+by\\s+the\\s+system\\s+and\\s+cannot\\s+be\\s+used\\.\\s+Choose\\s+a\\s+different\\s+(key|name)\\.?$/i);
+            if (match) return "环境变量“" + match[1] + "”为系统保留名称，无法使用，请换用其他" + (/^key$/i.test(match[2]) ? "键名" : "名称") + "。";
+
+            match = normalized.match(/^Are\\s+you\\s+sure\\s+you\\s+want\\s+to\\s+delete\\s+the\\s+hook\\s+"(.{1,120})"\\?$/i);
+            if (match) return "确定要删除钩子“" + match[1] + "”吗？";
+
+            match = normalized.match(/^All\\s+(.{1,120})\\s+will\\s+be\\s+revoked\\.\\s+The\\s+plugin\\s+will\\s+ask\\s+before\\s+doing\\s+this\\s+again\\.?$/i);
+            if (match) return "将撤销全部 " + match[1] + "。插件下次执行此操作前会再次询问。";
+
+            match = normalized.match(/^This\\s+deletes\\s+(.{1,80})\\s*\\(([^)]{1,40})\\)\\s+from\\s+your\\s+machine\\.\\s+You\\s+can't\\s+undo\\s+this\\.?$/i);
+            if (match) return "这将从本机删除 " + match[1] + " (" + match[2] + ")，此操作无法撤销。";
+
+            match = normalized.match(/^A\\s+project's\\s+private\\s+resources\\s+must\\s+all\\s+belong\\s+to\\s+one\\s+owner\\s*\\(([^)]{1,80})\\)\\.?$/i);
+            if (match) return "项目的私有资源必须全部归属同一所有者 (" + match[1] + ")。";
+
+            match = normalized.match(/^Exceeded\\s+the\\s+customization\\s+token\\s+budget\\s*\\(([^)]{1,40})\\s+tokens\\)\\s+and\\s+was\\s+excluded\\s+from\\s+context\\.?$/i);
+            if (match) return "超出个性化定制 Token 预算（" + match[1] + " tokens），已从上下文中排除。";
+
+            match = normalized.match(/^Exceeded\\s+the\\s+rules\\s+token\\s+budget\\.\\s+Full\\s+rule\\s+content\\s*\\(([^)]{1,40})\\s+tokens\\)\\s+was\\s+replaced\\s+with\\s+a\\s+lightweight\\s+file-path\\s+pointer\\s+in\\s+context\\.?$/i);
+            if (match) return "超出规则 Token 预算。完整规则内容（" + match[1] + " tokens）已在上下文中替换为轻量级文件路径指针。";
+
+            match = normalized.match(/^All\\s+tools\\s+in\\s+this\\s+MCP\\s+server\\s*\\(([^)]{1,40})\\s+tokens\\)\\s+exceeded\\s+the\\s+customization\\s+budget\\s+and\\s+were\\s+excluded\\s+from\\s+context\\.?$/i);
+            if (match) return "此 MCP 服务器中的所有工具（" + match[1] + " tokens）均超出个性化定制预算，已从上下文中排除。";
+
+            match = normalized.match(/^No\\s+cookies\\s+found\\s+for\\s+(.{1,120})\\s+in\\s+Chrome\\.?$/i);
+            if (match) return "在 Chrome 中未找到 " + match[1] + " 的 Cookie。";
+
+            match = normalized.match(/^Couldn't\\s+import\\s+cookies\\s+for\\s+(.{1,120})\\.\\s+Try\\s+again\\.?$/i);
+            if (match) return "无法导入 " + match[1] + " 的 Cookie，请重试。";
+
+            match = normalized.match(/^Imported\\s+(.{1,80})\\s+for\\s+(.{1,120})\\s+from\\s+(.{1,80})\\.?$/i);
+            if (match) return "已从 " + match[3] + " 为 " + match[2] + " 导入 " + match[1] + "。";
+
+            match = normalized.match(/^Deleted\\s+cookies\\s+for\\s+(.{1,120})$/i);
+            if (match) return "已删除 " + match[1] + " 的 Cookie";
+
+            match = normalized.match(/^Delete\\s+cookies\\s+for\\s+(.{1,120})$/i);
+            if (match) return "删除 " + match[1] + " 的 Cookie";
+
+            match = normalized.match(/^Couldn't\\s+delete\\s+cookies\\s+for\\s+(.{1,120})\\.\\s*Try\\s+again\\.?$/i);
+            if (match) return "无法删除 " + match[1] + " 的 Cookie，请重试。";
+
+            match = normalized.match(/^A\\s+(project|workspace)\\s+with\\s+this\\s+name\\s+already\\s+exists\\.?$/i);
+            if (match) return "已存在同名的" + (/^workspace$/i.test(match[1]) ? "工作区" : "项目") + "。";
+
+            match = normalized.match(/^Honors\\s+standard\\s+VS\\s+Code\\s+shortcuts\\s+without\\s+collisions\\s*\\(e\\.g\\.\\s*(.+?)\\)\\.?$/i);
+            if (match) return "遵循标准 VS Code 快捷键且避免冲突（例如 " + match[1] + "）。";
+
+            match = normalized.match(/^Uses\\s+standalone\\s+Antigravity\\s+chords\\s*\\(e\\.g\\.\\s*(.+)$/i);
+            if (match) return "使用独立 Antigravity 快捷键组合（例如 " + match[1];
+        }
+
         if (!node || !isContentBodyContainer(node)) {
+            match = normalized.match(/^Version\\s+(v?\\d+\\.\\d+(?:\\.\\d+)?(?:[-+][A-Za-z0-9._-]+)?)$/i);
+            if (match) return "版本 " + match[1];
+
+            match = normalized.match(/^((?:Ctrl|Cmd|Alt|Shift|⌘|⌥|⇧|⌃)\\+Enter|Enter)\\s+Sends\\s+immediately$/i);
+            if (match) return match[1] + " 立即发送";
+
+            match = normalized.match(/^((?:Ctrl|Cmd|Alt|Shift|⌘|⌥|⇧|⌃)\\+Enter|Enter)\\s+Queues\\s+after\\s+the\\s+turn$/i);
+            if (match) return match[1] + " 在当前轮次后排队发送";
+
+            match = normalized.match(/^((?:Ctrl|Cmd|Alt|Shift|⌘|⌥|⇧|⌃)\\+Enter|Enter)\\s+On\\s+empty\\s+prompt,\\s*sends\\s+next\\s+in\\s+queue$/i);
+            if (match) return match[1] + " 输入框为空时发送队列中的下一条";
+
+            match = normalized.match(/^Available\\s+AI\\s+credits:\\s*(.{1,60})$/i);
+            if (match) return "可用 AI 额度：" + match[1];
+
+            match = normalized.match(/^Saved\\s+Gemini\\s+API\\s+key\\s+ending\\s+in\\s+(.{1,24})$/i);
+            if (match) return "已保存尾号为 " + match[1] + " 的 Gemini API 密钥";
+
+            match = normalized.match(/^[·•]\\s*Expires\\s+(.{1,40})\\s*\\((\\d+)d\\s+left\\)$/i);
+            if (match) return "· " + match[1] + " 到期（剩余 " + match[2] + " 天）";
+
+            match = normalized.match(/^Redeemed\\s+(.{1,60})!\\s+(.{1,80})\\s+(?:is|are)\\s+back\\s+to\\s+100%\\.?$/i);
+            if (match) return "已兑换 " + match[1] + "！" + match[2] + " 已恢复至 100%。";
+
+            match = normalized.match(/^Last\\s+used\\s+(.{1,60})$/i);
+            if (match) return "上次使用：" + match[1];
+
+            match = normalized.match(/^Permission\\s+for\\s+(.{1,80})$/i);
+            if (match) return match[1] + " 的权限";
+
+            match = normalized.match(/^Organization:\\s*(.{1,100})$/i);
+            if (match) return "组织：" + match[1];
+
+            match = normalized.match(/^Project\\s+ID:\\s*(.{1,100})$/i);
+            if (match) return "项目 ID：" + match[1];
+
+            match = normalized.match(/^Location:\\s*(.{1,80})$/i);
+            if (match) return "地区：" + match[1];
+
+            match = normalized.match(/^Managed\\s+by\\s+(.{1,80})$/i);
+            if (match) return "由 " + match[1] + " 管理";
+
+            match = normalized.match(/^(.{1,80})\\s+\\(disabled\\s+by\\s+admin\\)$/i);
+            if (match) return match[1] + "（管理员已禁用）";
+
+            match = normalized.match(/^Exited\\s+with\\s+code\\s+(-?\\d+)\\.?$/i);
+            if (match) return "退出码：" + match[1] + "。";
+
+            match = normalized.match(/^Replace\\s+environment\\s+variable:\\s*(.{1,100})$/i);
+            if (match) return "替换环境变量：" + match[1];
+
+            match = normalized.match(/^Replace\\s+secret:\\s*(.{1,100})$/i);
+            if (match) return "替换密钥：" + match[1];
+
+            match = normalized.match(/^Please\\s+fill\\s+in\\s+all\\s+required\\s+fields:\\s*(.{1,160})$/i);
+            if (match) return "请填写所有必填字段：" + match[1];
+
+            match = normalized.match(/^Conflicts\\s+with\\s+"(.{1,100})"\\s*\\(press\\s+Enter\\s+to\\s+replace\\)$/i);
+            if (match) return "与“" + match[1] + "”冲突（按 Enter 替换）";
+
+            match = normalized.match(/^Conflicts\\s+with\\s+"(.{1,100})"$/i);
+            if (match) return "与“" + match[1] + "”冲突";
+
+            match = normalized.match(/^Conflict:\\s*also\\s+assigned\\s+to\\s+(.{1,100})$/i);
+            if (match) return "冲突：同时分配给了 " + match[1];
+
+            match = normalized.match(/^Recording\\s+shortcut\\s+for\\s+(.{1,100})\\.\\s+Press\\s+keys\\s+to\\s+bind,\\s*Enter\\s+to\\s+save,\\s*Escape\\s+to\\s+cancel\\.?$/i);
+            if (match) return "正在录制“" + match[1] + "”的快捷键。按下按键以绑定，Enter 保存，Esc 取消。";
+
+            match = normalized.match(/^Remove\\s+shortcut\\s+(.{1,40})\\s+for\\s+(.{1,100})$/i);
+            if (match) return "移除 " + match[2] + " 的快捷键 " + match[1];
+
+            match = normalized.match(/^Shortcut\\s+(.{1,40})\\s+for\\s+(.{1,100})$/i);
+            if (match) return match[2] + " 的快捷键 " + match[1];
+
+            match = normalized.match(/^Add\\s+shortcut\\s+for\\s+(.{1,100})$/i);
+            if (match) return "为 " + match[1] + " 添加快捷键";
+
+            match = normalized.match(/^Reset\\s+(.{1,100})\\s+to\\s+default$/i);
+            if (match) return "将 " + match[1] + " 重置为默认";
+
+            match = normalized.match(/^Low\\s+contrast\\s+ratio\\s*\\(([\\d.]+:1)\\)\\.\\s+Text\\s+may\\s+be\\s+hard\\s+to\\s+read\\.?$/i);
+            if (match) return "对比度偏低（" + match[1] + "），文字可能较难阅读。";
+
+            match = normalized.match(/^Choose\\s+(.{1,40})'s\\s+Voice$/i);
+            if (match) return "选择 " + match[1] + " 的声音";
+
+            match = normalized.match(/^(.{1,40}),\\s*voice\\s+(\\d+)\\s+of\\s+(\\d+)$/i);
+            if (match) return match[1] + "，第 " + match[2] + " / " + match[3] + " 个声音";
+
+            match = normalized.match(/^Revoke\\s+all:\\s*(.{1,100})$/i);
+            if (match) return "全部撤销：" + match[1];
+
+            match = normalized.match(/^Revoke:\\s*(.{1,100})$/i);
+            if (match) return "撤销：" + match[1];
+
+            match = normalized.match(/^Add\\s+label\\s+for\\s+(.{1,80})$/i);
+            if (match) return "为 " + match[1] + " 添加标签";
+
+            match = normalized.match(/^Label\\s+for\\s+(.{1,80})$/i);
+            if (match) return match[1] + " 的标签";
+
+            match = normalized.match(/^New\\s+secret\\s+for\\s+(.{1,80})$/i);
+            if (match) return match[1] + " 的新密钥";
+
+            match = normalized.match(/^Authorization\\s+code\\s+for\\s+(.{1,80})$/i);
+            if (match) return match[1] + " 的授权码";
+
+            match = normalized.match(/^Auth\\s+code\\s+for\\s+(.{1,80})$/i);
+            if (match) return match[1] + " 的授权码";
+
+            match = normalized.match(/^Make\\s+(.{1,80})\\s+the\\s+default\\s+(.{1,60})\\s+account$/i);
+            if (match) return "将 " + match[1] + " 设为默认 " + match[2] + " 账号";
+
+            match = normalized.match(/^Trusted\\s+through\\s+(.{1,120})$/i);
+            if (match) return "已通过 " + match[1] + " 信任";
+
+            match = normalized.match(/^Edit\\s+(project|workspace)\\s+name$/i);
+            if (match) return "编辑" + (/^workspace$/i.test(match[1]) ? "工作区" : "项目") + "名称";
+
+            match = normalized.match(/^Select\\s+all\\s+in\\s+(.{1,100})$/i);
+            if (match) return "全选 " + match[1] + " 中的项";
+
+            match = normalized.match(/^Start\\s+Best-of-(\\d+)$/i);
+            if (match) return "启动 " + match[1] + " 方案对比 (Best-of-" + match[1] + ")";
+
+            if (node && /^(?:Import|Replace|Never|Hidden|Trust|Inspect|Respond|Pause|Resume)$/.test(normalized)) {
+                const hostEl = node.nodeType === 1 ? node : node.parentElement;
+                if (hostEl && isIsolatedUiControlLabel(node, normalized, normalized)) {
+                    const ctrlTag = hostEl.tagName ? hostEl.tagName.toUpperCase() : '';
+                    const ctrlRole = hostEl.getAttribute ? hostEl.getAttribute('role') : null;
+                    const inUiCtrl =
+                        ctrlTag === 'BUTTON' ||
+                        ctrlTag === 'OPTION' ||
+                        ctrlRole === 'button' ||
+                        ctrlRole === 'option' ||
+                        ctrlRole === 'menuitem' ||
+                        Boolean(hostEl.closest && hostEl.closest('button, [role="button"], [role="option"], [role="menuitem"], [role="dialog"], [role="alertdialog"], [data-testid="settings-sidebar"], .agy-card'));
+                    if (inUiCtrl) {
+                        const uiActionMap = {
+                            Import: "导入",
+                            Replace: "替换",
+                            Never: "从不",
+                            Hidden: "已隐藏",
+                            Trust: "信任",
+                            Inspect: "查看详情",
+                            Respond: "回复",
+                            Pause: "暂停",
+                            Resume: "继续"
+                        };
+                        return uiActionMap[normalized];
+                    }
+                }
+            }
+
+            match = normalized.match(/^Chrome:\\s*(.{1,80})$/i);
+            if (match) return "Chrome：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+save\\s+project\\s+permissions:\\s*(.+)$/i);
+            if (match) return "保存项目权限失败：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+save\\s+cloud\\s+permission\\s+settings:\\s*(.+)$/i);
+            if (match) return "保存云端权限设置失败：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+write\\s+MCP\\s+config:\\s*(.+)$/i);
+            if (match) return "写入 MCP 配置失败：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+resolve\\s+folder:\\s*(.+)$/i);
+            if (match) return "解析文件夹失败：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+update\\s+agent:\\s*(.+)$/i);
+            if (match) return "更新智能体失败：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+toggle\\s+plugin:\\s*(.+)$/i);
+            if (match) return "切换插件状态失败：" + match[1];
+
+            match = normalized.match(/^Failed\\s+to\\s+delete\\s+recordings:\\s*(.+)$/i);
+            if (match) return "删除录音失败：" + match[1];
+
+            match = normalized.match(/^Error\\s+(signing\\s+in\\s+to\\s+MCP\\s+server|starting\\s+sign-in|submitting\\s+auth\\s+code|disconnecting\\s+MCP\\s+server|installing\\s+MCP\\s+server|toggling\\s+MCP\\s+server|deleting\\s+MCP\\s+server|restarting\\s+MCP\\s+server|toggling\\s+tool|refreshing\\s+MCP\\s+servers):\\s*(.+)$/i);
+            if (match) {
+                const errActionMap = {
+                    'signing in to mcp server': '登录 MCP 服务器',
+                    'starting sign-in': '发起登录',
+                    'submitting auth code': '提交授权码',
+                    'disconnecting mcp server': '断开 MCP 服务器',
+                    'installing mcp server': '安装 MCP 服务器',
+                    'toggling mcp server': '切换 MCP 服务器',
+                    'deleting mcp server': '删除 MCP 服务器',
+                    'restarting mcp server': '重启 MCP 服务器',
+                    'toggling tool': '切换工具',
+                    'refreshing mcp servers': '刷新 MCP 服务器'
+                };
+                const lbl = errActionMap[match[1].toLowerCase()] || match[1];
+                return lbl + "出错：" + match[2];
+            }
+
             match = normalized.match(/^Load\\s+older\\s+messages,\\s*showing\\s+(\\d+)\\s+of\\s+(\\d+)$/i);
             if (match) return "加载较早消息，当前显示 " + match[1] + " / " + match[2];
 
@@ -6512,7 +6889,7 @@ function getDynamicProductUiTranslation(value, node = null) {
         if (textLength <= 140 && /(?:Repeat every|每隔)/i.test(rawText) && /(?:hour|day|week|month|小时|天|周|月)/i.test(rawText) && /(?:on the|at|\\b(?:1st|2nd|3rd|[4-9]th|[12]\\dth|3[01]st)\\b)/i.test(rawText)) {
             translated = translateAutomationScheduleBuilderContainer(element) || translated;
         }
-        if (textLength <= 120 && (/\\d/.test(rawText) || /(?:See all|显示全部|Show\\s+(?:submitted|more)|显示(?:已提交|更多))/i.test(rawText)) && /(?:\\bresults?\\b|个结果|(?:Comments?|评论)\\s*[（(]\\s*\\d+|\\btools?\\b|\\bComments?\\b|on for this conversation|(?:\\d+\\s+)?(?:Side Questions?|侧边提问)(?:\\s*[（(]\\s*\\d+|\\b)|Listed|列出了|[（(]\\s*\\d+\\s*(?:subagents?|个?\\s*子智能体)|\\baccounts\\b|个账号|See all|显示全部|See\\s+\\d+\\s+more|查看另外|Show\\s+(?:submitted|more)|显示(?:已提交|更多)|\\bmore\\s+lines?\\b|行代码|%\\s+left\\b)/i.test(rawText)) {
+        if (textLength <= 120 && (/\\d/.test(rawText) || /(?:See all|Show\\s+(?:all|submitted|more)|Hide\\s+non-admin|Reset\\s*[（(]|Add\\s*[（(]|Generation\\s+Steps|Handler\\s*#|显示(?:全部|已提交|更多))/i.test(rawText)) && /(?:\\bresults?\\b|个结果|(?:Comments?|评论)\\s*[（(]\\s*\\d+|\\btools?\\b|\\bComments?\\b|on for this conversation|(?:\\d+\\s+)?(?:Side Questions?|侧边提问)(?:\\s*[（(]\\s*\\d+|\\b)|Listed|列出了|[（(]\\s*\\d+\\s*(?:subagents?|个?\\s*子智能体)|\\baccounts\\b|个账号|See all|Show\\s+(?:all|submitted|more)|Hide\\s+non-admin|Reset\\s*[（(]|Add\\s*[（(]|Generation\\s+Steps|Handler\\s*#|Stop\\s+\\d+\\s+selected|banked\\s+resets?|cookies?\\s+for|显示(?:全部|已提交|更多)|See\\s+\\d+\\s+more|查看另外|\\bmore\\s+lines?\\b|行代码|%\\s+left\\b)/i.test(rawText)) {
             translated = translateCompactCountLabelContainer(element) || translated;
         }
         if (textLength <= 240 &&
@@ -6658,7 +7035,7 @@ function getDynamicProductUiTranslation(value, node = null) {
             }
         }
         if (!hasAdjacentTextNodes) return false;
-        if (isInBlockedZone(element) || isContentBodyContainer(element)) return false;
+        if (isInBlockedZone(element) || isProseOrAgentMessage(element)) return false;
 
         const boundedText = getBoundedTextContent(element, 16, 240);
         if (boundedText !== null && getCompactCountLabelTranslation(boundedText)) return false;
@@ -7999,7 +8376,8 @@ function getDynamicProductUiTranslation(value, node = null) {
                                 prevIdx = idx;
                                 const [key, translated] = longEntries[idx];
                                 if (key.length < valNorm.length && valNorm.includes(key)) {
-                                    newVal = replaceLongDictionaryEntry(newVal, key, translated);
+                                    const candidateVal = (!newVal.includes(key) && newVal.includes('…')) ? newVal.replace(/…/g, '...') : newVal;
+                                    newVal = replaceLongDictionaryEntry(candidateVal, key, translated);
                                 }
                             }
                         }
@@ -8704,7 +9082,13 @@ function getDynamicProductUiTranslation(value, node = null) {
 })();
 ${SIGNATURE_END}`;
 
-    return jsSource.replace("DICT_PLACEHOLDER", () => dictJson);
+    const compactSource = jsSource
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(line => line.length > 0 && !line.startsWith('//'))
+        .join('\n');
+
+    return compactSource.replace("DICT_PLACEHOLDER", () => dictJson);
 }
 
 module.exports = {
