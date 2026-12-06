@@ -4,14 +4,21 @@
  * - Owns trajectory summaries/running-set cache and serialized title mutation queue.
  * - Coordinates background English title detection & one-click batch history title translation.
  */
+import { statSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { listAllConversations, mergeConversationSummaries } from '../../lib/conversation-catalog.mjs';
 import { callLocalLsRpc } from '../../lib/ls-rpc.mjs';
 import {
+  TRANSLATED_TITLES_FILE,
   applyTranslatedTitles,
   collectPendingEnglishTitles,
   readTranslatedTitlesMap,
   translateTitlesBatch,
 } from '../../lib/title-translator.mjs';
+
+const require = createRequire(import.meta.url);
+const { getCnDataDir } = require('../../lib/runtime-config.cjs');
 
 const RUNNING_STATUS_RE = /RUNNING|BUSY|IN_PROGRESS/i;
 const AUTO_TITLE_RECENT_WINDOW_MS = 60 * 60 * 1000;
@@ -25,6 +32,7 @@ export function createTitleCoordinator({
   getCnStateFn,
   isShutdownFn = () => false,
   callRpcFn = callLocalLsRpc,
+  readTranslatedTitlesMapFn = null,
 } = {}) {
   const cache = {
     titles: new Map(),
@@ -38,9 +46,41 @@ export function createTitleCoordinator({
     pending: null,
   };
 
+  let processedMapCache = { path: '', mtimeMs: -1, size: -1, map: null };
   let autoTitleRunning = false;
   let historyTitleTranslating = false;
   let titleMutationQueue = Promise.resolve();
+
+  function getCachedProcessedTitlesMap() {
+    if (typeof readTranslatedTitlesMapFn === 'function') {
+      return readTranslatedTitlesMapFn();
+    }
+    const filePath = join(getCnDataDir(), TRANSLATED_TITLES_FILE);
+    try {
+      const st = statSync(filePath);
+      if (
+        processedMapCache.map &&
+        processedMapCache.path === filePath &&
+        processedMapCache.mtimeMs === st.mtimeMs &&
+        processedMapCache.size === st.size
+      ) {
+        return processedMapCache.map;
+      }
+      const map = readTranslatedTitlesMap();
+      processedMapCache = { path: filePath, mtimeMs: st.mtimeMs, size: st.size, map };
+      return map;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        processedMapCache = { path: filePath, mtimeMs: -1, size: -1, map: null };
+        return {};
+      }
+      return readTranslatedTitlesMap();
+    }
+  }
+
+  function invalidateProcessedTitlesCache() {
+    processedMapCache = { path: '', mtimeMs: -1, size: -1, map: null };
+  }
 
   function enqueueTitleTask(fn) {
     const run = titleMutationQueue.then(fn, fn);
@@ -50,9 +90,67 @@ export function createTitleCoordinator({
 
   function syncTrajectoryMetaFromSummaries(summaries, { preservePendingCount = false, markFullFetched = false } = {}) {
     if (!summaries || typeof summaries !== 'object') return;
+    const entries = Object.entries(summaries);
+    const shouldPreserve = preservePendingCount && cache.fullFetched;
+
+    if (shouldPreserve) {
+      const nextRunning = new Set();
+      let titleChanged = false;
+      let summaryChanged = !cache.summaries;
+      const prevSummaries = cache.summaries || {};
+      for (const [id, item] of entries) {
+        const key = String(id).toLowerCase();
+        const title = String(item?.annotations?.title || item?.summary || '').trim();
+        if (title && cache.titles.get(key) !== title) {
+          titleChanged = true;
+        }
+        if (RUNNING_STATUS_RE.test(String(item?.status || ''))) {
+          nextRunning.add(key);
+        }
+        const prevItem = prevSummaries[id];
+        if (
+          !prevItem ||
+          String(prevItem?.annotations?.title || prevItem?.summary || '').trim() !== title ||
+          String(prevItem?.status || '') !== String(item?.status || '') ||
+          String(prevItem?.lastModifiedTime || '') !== String(item?.lastModifiedTime || '')
+        ) {
+          summaryChanged = true;
+        }
+      }
+
+      cache.running = nextRunning;
+      if (titleChanged) {
+        const nextTitles = new Map(cache.titles);
+        for (const [id, item] of entries) {
+          const key = String(id).toLowerCase();
+          const title = String(item?.annotations?.title || item?.summary || '').trim();
+          if (title) nextTitles.set(key, title);
+        }
+        cache.titles = nextTitles;
+      }
+      if (summaryChanged) {
+        cache.summaries = {
+          ...(cache.summaries || {}),
+          ...summaries,
+        };
+      }
+      if (titleChanged || !cache.ok) {
+        cache.pendingEnglishCount = collectPendingEnglishTitles(cache.summaries, {
+          mode: 'history',
+          limit: 0,
+        }).length;
+      }
+      if (markFullFetched) {
+        cache.fullFetched = true;
+      }
+      cache.ok = true;
+      cache.fetchedAt = Date.now();
+      return;
+    }
+
     const nextTitles = new Map(cache.titles);
     const nextRunning = new Set();
-    for (const [id, item] of Object.entries(summaries)) {
+    for (const [id, item] of entries) {
       const key = String(id).toLowerCase();
       const title = String(item?.annotations?.title || item?.summary || '').trim();
       if (title) nextTitles.set(key, title);
@@ -62,15 +160,7 @@ export function createTitleCoordinator({
     }
     cache.titles = nextTitles;
     cache.running = nextRunning;
-    const shouldPreserve = preservePendingCount && cache.fullFetched;
-    if (shouldPreserve) {
-      cache.summaries = {
-        ...(cache.summaries || {}),
-        ...summaries,
-      };
-    } else {
-      cache.summaries = summaries;
-    }
+    cache.summaries = summaries;
     cache.pendingEnglishCount = collectPendingEnglishTitles(cache.summaries, {
       mode: 'history',
       limit: 0,
@@ -204,23 +294,28 @@ export function createTitleCoordinator({
         );
         if (!summaries) return;
 
-        const processedMap = readTranslatedTitlesMap();
         const activeIds = new Set(cache.running);
-        const pending = collectPendingEnglishTitles(summaries, {
+        // 先快筛是否有近 1h/运行中的待译英文标题，空转时零读盘跳过 translated-titles.json
+        const candidates = collectPendingEnglishTitles(summaries, {
           mode: 'auto',
-          processedMap,
+          processedMap: null,
           activeIds,
           recentWindowMs: AUTO_TITLE_RECENT_WINDOW_MS,
-          limit: 10,
+          limit: 0,
         });
+        if (!candidates.length) return;
+
+        const processedMap = getCachedProcessedTitlesMap();
+        const pending = candidates
+          .filter((it) => !Object.prototype.hasOwnProperty.call(processedMap, it.convId.toLowerCase()))
+          .slice(0, 10);
         if (!pending.length) return;
 
         const invokeRpc = (method, bodyObj, rpcOpts) => callRpcFn(addr, csrf, method, bodyObj, rpcOpts);
         const translated = await translateTitlesBatch(
-          pending.map((it) => ({ title: it.effectiveTitle })),
-          { state: cnState, invokeRpc }
+          pending.map((it) => ({ title: it.effectiveTitle }))
         );
-        const source = cnState.thoughtTranslateEngine === 'model' ? 'llm' : 'google';
+        const source = 'google';
         const pairs = pending
           .map((it, idx) => ({
             convId: it.convId,
@@ -233,6 +328,7 @@ export function createTitleCoordinator({
 
         const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
         if (applyRes.records.length) {
+          invalidateProcessedTitlesCache();
           syncTranslatedRecordsIntoCache(applyRes.records);
         }
       });
@@ -293,14 +389,13 @@ export function createTitleCoordinator({
         let translated = [];
         try {
           translated = await translateTitlesBatch(
-            pending.map((it) => ({ title: it.effectiveTitle })),
-            { state: cnState, invokeRpc }
+            pending.map((it) => ({ title: it.effectiveTitle }))
           );
         } catch (err) {
           throw makeActionError(502, err?.message || '历史标题批量翻译失败', 'title_translate_failed');
         }
 
-        const source = cnState.thoughtTranslateEngine === 'model' ? 'llm' : 'google';
+        const source = 'google';
         const pairs = [];
         let untranslated = 0;
         for (let i = 0; i < pending.length; i++) {
@@ -318,6 +413,7 @@ export function createTitleCoordinator({
 
         const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
         if (applyRes.records.length) {
+          invalidateProcessedTitlesCache();
           syncTranslatedRecordsIntoCache(applyRes.records);
         }
         await fetchFreshSummaries(addr, csrf, 2500).catch(() => null);

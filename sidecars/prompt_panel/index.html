@@ -185,66 +185,16 @@
                 </div>
               </div>
 
-              <div class="option-group">
-                <div class="option-row">
-                  <div class="option-info">
-                    <label class="option-title option-title-label" for="cn-auto-translate-thinking">思考过程展开自动译中</label>
-                    <div class="option-desc">
-                      <span id="cn-thought-summary-text">展开即译、收起即停</span>
-                      <span id="cn-thought-config-meta" class="quiet-meta">
-                        · <button type="button" id="cn-thought-config-toggle" class="inline-link-btn" aria-expanded="false" aria-controls="cn-thought-opts-wrap">调整引擎</button>
-                      </span>
-                    </div>
-                  </div>
-                  <label class="switch" for="cn-auto-translate-thinking">
-                    <input type="checkbox" id="cn-auto-translate-thinking" checked>
-                    <span class="switch-track" aria-hidden="true"></span>
-                  </label>
+              <label class="option-row">
+                <div class="option-info">
+                  <div class="option-title">思考过程展开自动译中</div>
+                  <div class="option-desc">展开即译、收起即停（免费在线翻译，不耗额度）</div>
                 </div>
-
-                <div id="cn-thought-opts-wrap" class="collapse-wrap" aria-hidden="true">
-                  <div class="collapse-inner">
-                    <div id="cn-thought-opts" class="sub-option-box">
-                      <div class="sub-option-row">
-                        <span class="sub-option-label">翻译方式</span>
-                        <div class="segmented" id="cn-thought-engine-seg" data-active="google" role="group" aria-label="思考翻译方式">
-                          <span class="seg-thumb" aria-hidden="true"></span>
-                          <button type="button" data-thought-engine="google" class="seg-btn on" aria-pressed="true" title="默认推荐，不消耗账号额度且不调用内部模型接口">免费在线翻译</button>
-                          <button type="button" data-thought-engine="model" class="seg-btn" aria-pressed="false" title="实验项：调用本地语言服务内部模型接口，存在接口变动或账号风控风险">AI 模型</button>
-                        </div>
-                      </div>
-
-                      <div id="cn-thought-model-wrap" class="collapse-wrap" aria-hidden="true">
-                        <div class="collapse-inner">
-                          <div id="cn-thought-model-row" class="sub-option-row sub-option-row-model">
-                            <div class="sub-option-head">
-                              <span class="sub-option-label">翻译模型</span>
-                              <button
-                                type="button"
-                                id="cn-thought-model-trigger"
-                                class="model-select-trigger"
-                                aria-expanded="false"
-                                aria-controls="cn-thought-model-panel"
-                                aria-haspopup="listbox"
-                              >
-                                <span id="cn-thought-model-label" class="model-select-label">自动优先极速 (2.5 Flash)</span>
-                                <svg class="icon combo-chevron" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-                                  <path d="M4 6l4 4 4-4"/>
-                                </svg>
-                              </button>
-                            </div>
-                            <div id="cn-thought-model-panel-wrap" class="collapse-wrap" aria-hidden="true">
-                              <div class="collapse-inner">
-                                <div id="cn-thought-model-panel" class="model-select-panel" role="listbox" aria-label="选择思考翻译模型"></div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+                <span class="switch">
+                  <input type="checkbox" id="cn-auto-translate-thinking" checked>
+                  <span class="switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
 
               <label class="option-row">
                 <div class="option-info">
@@ -300,17 +250,6 @@
 
               <label class="option-row" data-cdp-dep="1">
                 <div class="option-info">
-                  <div class="option-title">下一句提示词预知</div>
-                  <div class="option-desc">回复后浮出灰字预测，本地持久化，按 Tab 填入</div>
-                </div>
-                <span class="switch">
-                  <input type="checkbox" id="cn-prompt-predict" checked>
-                  <span class="switch-track" aria-hidden="true"></span>
-                </span>
-              </label>
-
-              <label class="option-row" data-cdp-dep="1">
-                <div class="option-info">
                   <div class="option-title">快捷提示词预设</div>
                   <div class="option-desc">输入框旁保存长段预设，一键填入微调</div>
                 </div>
@@ -319,6 +258,33 @@
                   <span class="switch-track" aria-hidden="true"></span>
                 </span>
               </label>
+
+              <div class="option-group" data-cdp-dep="1">
+                <label class="option-row">
+                  <div class="option-info">
+                    <div class="option-title">输入框下一句预知</div>
+                    <div class="option-desc">回复后空输入框灰字提示，按 Tab 补全（走官方 agy CLI，默认关闭）</div>
+                  </div>
+                  <span class="switch">
+                    <input type="checkbox" id="cn-prompt-predict">
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </span>
+                </label>
+
+                <div id="cn-prompt-predict-opts-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="sub-option-box">
+                      <div class="sub-option-row">
+                        <span class="sub-option-label">预知模型</span>
+                        <select id="cn-prompt-predict-model" class="native-select" aria-label="下一句预知模型">
+                          <option value="auto">自动推荐（低消耗）</option>
+                        </select>
+                      </div>
+                      <div id="cn-prompt-predict-status" class="diag-line">走官方 agy CLI 常驻流，关闭开关即停止后台进程</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <label class="option-row" data-cdp-dep="1">
                 <div class="option-info">
@@ -541,22 +507,6 @@
                   <div class="confirm-actions">
                     <button type="button" id="cdp-adv-cancel-restart-btn" class="ghost-btn sm">取消</button>
                     <button type="button" id="cdp-adv-confirm-restart-btn" class="warn-btn sm">确认重启</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div id="legacy-asar-row" class="btn-row hidden">
-              <button type="button" id="cn-restore-official-btn" class="secondary-btn sm">清理旧版补丁残留</button>
-            </div>
-
-            <div id="cn-restore-confirm-wrap" class="collapse-wrap" aria-hidden="true">
-              <div class="collapse-inner">
-                <div class="confirm-sheet danger-sheet" role="alertdialog" aria-label="确认清理旧版补丁">
-                  <p class="confirm-text">将还原官方纯净客户端原包并自动重启一次 Antigravity。</p>
-                  <div class="confirm-actions">
-                    <button type="button" id="cn-cancel-restore-btn" class="ghost-btn sm">取消</button>
-                    <button type="button" id="cn-confirm-restore-btn" class="danger-btn sm">确认清理并重启</button>
                   </div>
                 </div>
               </div>

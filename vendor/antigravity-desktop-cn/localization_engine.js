@@ -1,23 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const child_process = require('child_process');
-const vm = require('vm');
-
-if (process.platform === 'win32') {
-    const defaultNodePaths = [
-        'C:\\Program Files\\nodejs',
-        'C:\\Program Files (x86)\\nodejs',
-        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'node'),
-        path.join(process.env.APPDATA || '', 'npm')
-    ];
-    for (const nodePath of defaultNodePaths) {
-        if (fs.existsSync(nodePath)) {
-            if (!process.env.PATH.includes(nodePath)) {
-                process.env.PATH = `${nodePath};${process.env.PATH}`;
-            }
-        }
-    }
-}
 
 const DICTS_FOLDER = 'dicts';
 const BRAND_TITLE_ALIASES = {
@@ -29,43 +11,14 @@ const BRAND_TITLE_ALIASES = {
     none: 'hidden'
 };
 
-function getOptionValue(name, defaultValue) {
-    const args = process.argv.slice(2);
-    for (let i = 0; i < args.length; i++) {
-        if (args[i] === name) {
-            return args[i + 1] || defaultValue;
-        }
-        if (args[i].startsWith(name + '=')) {
-            return args[i].slice(name.length + 1);
-        }
-    }
-    return defaultValue;
-}
-
 function resolveBrandTitleMode(raw) {
     return BRAND_TITLE_ALIASES[String(raw || 'english').toLowerCase()] || 'english';
 }
 
-const BRAND_TITLE_MODE = resolveBrandTitleMode(getOptionValue('--brand-title', 'english'));
+const BRAND_TITLE_MODE = 'english';
 
 const SIGNATURE_START = "'__ANTIGRAVITY_CHINESE_LOCALIZATION_START__';";
 const SIGNATURE_END = "'__ANTIGRAVITY_CHINESE_LOCALIZATION_END__';";
-const MENU_SIGNATURE_START = "'__ANTIGRAVITY_NATIVE_MENU_TRANSLATION_START__';";
-const MENU_SIGNATURE_END = "'__ANTIGRAVITY_NATIVE_MENU_TRANSLATION_END__';";
-const TRAY_SIGNATURE_START = "'__ANTIGRAVITY_TRAY_TRANSLATION_START__';";
-const TRAY_SIGNATURE_END = "'__ANTIGRAVITY_TRAY_TRANSLATION_END__';";
-const IPC_CONTEXT_MENU_SIGNATURE_START = "'__ANTIGRAVITY_IPC_CONTEXT_MENU_TRANSLATION_START__';";
-const IPC_CONTEXT_MENU_SIGNATURE_END = "'__ANTIGRAVITY_IPC_CONTEXT_MENU_TRANSLATION_END__';";
-const MAIN_SUBFRAME_SIGNATURE_START = "'__ANTIGRAVITY_MAIN_SUBFRAME_LOCALIZATION_START__';";
-const MAIN_SUBFRAME_SIGNATURE_END = "'__ANTIGRAVITY_MAIN_SUBFRAME_LOCALIZATION_END__';";
-const UTILS_SUBFRAME_SIGNATURE_START = "'__ANTIGRAVITY_UTILS_SUBFRAME_LOCALIZATION_START__';";
-const UTILS_SUBFRAME_SIGNATURE_END = "'__ANTIGRAVITY_UTILS_SUBFRAME_LOCALIZATION_END__';";
-const LEGACY_SIGNATURE_START = ['/', '* --- ANTIGRAVITY CHINESE LOCALIZATION START --- *', '/'].join('');
-const LEGACY_SIGNATURE_END = ['/', '* --- ANTIGRAVITY CHINESE LOCALIZATION END --- *', '/'].join('');
-const LEGACY_MENU_SIGNATURE_START = ['/', '/ =========================================='].join('');
-const LEGACY_MENU_SIGNATURE_END = 'translateMenu(menu.items);';
-const LEGACY_TRAY_SIGNATURE_START = ['/', '* --- TRAY TRANSLATION START --- *', '/'].join('');
-const LEGACY_TRAY_SIGNATURE_END = ['/', '* --- TRAY TRANSLATION END --- *', '/'].join('');
 
 function normalizeText(text) {
     if (!text) return "";
@@ -175,12 +128,37 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         bucket.push(i);
     }
     const translatedValues = new WeakMap();
+    const translatedAttrValues = new WeakMap();
     const longScannedValues = new WeakMap();
     const unmatchedLongStrings = new Set();
     let blockedCacheVersion = 4;
+    let domMutationEpoch = 0;
     let inInitialTreeWalk = false;
     const blockedZoneCache = new WeakMap();
     const skillContextCache = new WeakMap();
+    const toolGroupHeaderCache = new WeakMap();
+    const toolActivityContextCache = new WeakMap();
+    const contentBodyCache = new WeakMap();
+    const menuContextCache = new WeakMap();
+
+    const ASCII_LETTER_RE = /[a-zA-Z]/;
+    const NEEDS_NORM_RE = /(?:^\\s|\\s$|[^\\S ]|  |[‘’“”])/;
+    const TRANSLATABLE_ATTRS = ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip'];
+    const PLACEHOLDER_ATTRS = ['placeholder', 'aria-placeholder', 'data-placeholder'];
+    const ATTR_DYNAMIC_OVERRIDE_KEYS = new Set([
+        'ask anything',
+        'all changes since the branch point',
+        'side question answered.',
+        'usage',
+        'started from',
+        'started during',
+        'no suggestions.',
+        'added (staged)',
+        'untracked (unstaged)',
+        'searching...',
+        'searching…',
+        'searching'
+    ]);
 
     const BLOCKED_CLASSES = ['monaco-editor', 'editor-container', 'terminal', 'output-view', 'debug-console', 'code-view', 'artifact-container', 'suggest-widget'];
     const HARD_PRUNED_CLASS_REGEX = /(?:^|\\s)(?:view-lines|view-line|view-overlays|lines-content|margin|margin-view-overlays|minimap|decorationsOverviewRuler|cursors-layer|monaco-tokenized-source|code-block|code-line|line-content|line-number|xterm|terminal|output-view|debug-console|material-symbols(?:-[a-z]+)?|material-icons(?:-[a-z]+)?|codicon(?:-[a-z]+)?|google-symbols)(?:\\s|$)/;
@@ -190,8 +168,13 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     const BLOCKED_TEST_IDS = new Set(['user-input-step']);
     const SKIP_TRANSLATION_ATTR = 'data-ag-localization-skip';
 
+    function getCacheEpochKey() {
+        return blockedCacheVersion * 1048576 + (domMutationEpoch & 1048575);
+    }
+
     function norm(s) {
         if (!s) return '';
+        if (!NEEDS_NORM_RE.test(s)) return s;
         return s.replace(/\\s+/g, ' ').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim();
     }
 
@@ -270,33 +253,53 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         return match ? { count: match[1], target: match[2] } : null;
     }
 
+    const VC_UI_PREFIX_RE = /^(?:All\\s+changes|Publish\\s|Push\\s|Pushed\\s|Committed\\s|Amended\\s|Commit\\s|提交)/i;
+    const VC_FILE_STATUS_TAG_MAP = {
+        'uncommitted': '(未提交)',
+        'unstaged': '(未暂存)',
+        'staged': '(已暂存)',
+        'untracked': '(未跟踪)',
+        'modified': '(已修改)',
+        'deleted': '(已删除)',
+        'added': '(已添加)',
+        'all agent edits': '(智能体的所有修改)',
+        'agent edits': '(智能体修改)'
+    };
+
     function getVersionControlUiTranslation(value) {
         const normalized = norm(value);
-        if (/^All changes since the branch point$/i.test(normalized)) {
-            return "自分支点以来的所有更改";
-        }
+        if (!normalized) return null;
+        const endsParen = normalized.charCodeAt(normalized.length - 1) === 41;
+        if (!endsParen && !VC_UI_PREFIX_RE.test(normalized)) return null;
 
-        let match = normalized.match(/^All changes since (\\S+)$/i);
-        if (match) return "自 " + match[1] + " 以来的所有更改";
+        if (!endsParen) {
+            if (/^All changes since the branch point$/i.test(normalized)) {
+                return "自分支点以来的所有更改";
+            }
 
-        match = normalized.match(/^Publish (\\S+) to origin$/i);
-        if (match) return "将 " + match[1] + " 发布到 origin";
+            let match = normalized.match(/^All changes since (\\S+)$/i);
+            if (match) return "自 " + match[1] + " 以来的所有更改";
 
-        match = normalized.match(/^Push\\s+(\\d+)\\s+commits?\\s+to\\s+((?:↗\\s*)?\\S+)$/i);
-        if (match) return "将 " + match[1] + " 个提交推送到 " + match[2];
+            match = normalized.match(/^Publish (\\S+) to origin$/i);
+            if (match) return "将 " + match[1] + " 发布到 origin";
 
-        match = normalized.match(/^Pushed\\s+(\\d+)\\s+commits?\\s+to\\s+((?:↗\\s*)?\\S+)[.。]?$/i);
-        if (match) return "已将 " + match[1] + " 个提交推送到 " + match[2];
+            match = normalized.match(/^Push\\s+(\\d+)\\s+commits?\\s+to\\s+((?:↗\\s*)?\\S+)$/i);
+            if (match) return "将 " + match[1] + " 个提交推送到 " + match[2];
 
-        match = normalized.match(/^Committed\\s+to\\s+((?:↗\\s*)?\\S+)[.。]?$/i);
-        if (match) return "已提交到 " + match[1];
+            match = normalized.match(/^Pushed\\s+(\\d+)\\s+commits?\\s+to\\s+((?:↗\\s*)?\\S+)[.。]?$/i);
+            if (match) return "已将 " + match[1] + " 个提交推送到 " + match[2];
 
-        match = normalized.match(/^Amended\\s+commit\\s+on\\s+((?:↗\\s*)?[^\\s.。]+)[.。]?$/i);
-        if (match) return "已在 " + match[1] + " 上修补提交";
+            match = normalized.match(/^Committed\\s+to\\s+((?:↗\\s*)?\\S+)[.。]?$/i);
+            if (match) return "已提交到 " + match[1];
 
-        const commitSummary = getCommitSummaryParts(normalized);
-        if (commitSummary) {
-            return "将 " + commitSummary.count + " 个文件的更改提交到 " + commitSummary.target;
+            match = normalized.match(/^Amended\\s+commit\\s+on\\s+((?:↗\\s*)?[^\\s.。]+)[.。]?$/i);
+            if (match) return "已在 " + match[1] + " 上修补提交";
+
+            const commitSummary = getCommitSummaryParts(normalized);
+            if (commitSummary) {
+                return "将 " + commitSummary.count + " 个文件的更改提交到 " + commitSummary.target;
+            }
+            return null;
         }
 
         const fileStatusMatch = normalized.match(/^(.+?)\\s*\\((uncommitted|unstaged|staged|untracked|modified|deleted|added|all agent edits|agent edits)\\)$/i);
@@ -310,30 +313,21 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             const hasPathSep = /[\\/\\\\]/.test(rawPrefix);
             if (isCategory || hasExtension || hasPathSep) {
                 const tag = fileStatusMatch[2].toLowerCase();
-                const tagMap = {
-                    'uncommitted': '(未提交)',
-                    'unstaged': '(未暂存)',
-                    'staged': '(已暂存)',
-                    'untracked': '(未跟踪)',
-                    'modified': '(已修改)',
-                    'deleted': '(已删除)',
-                    'added': '(已添加)',
-                    'all agent edits': '(智能体的所有修改)',
-                    'agent edits': '(智能体修改)'
-                };
-                if (tagMap[tag]) {
+                if (VC_FILE_STATUS_TAG_MAP[tag]) {
                     const translatedPrefix = map.get(rawPrefix)
                         || lowerMap.get(rawPrefix.toLowerCase())
                         || rawPrefix;
-                    return translatedPrefix + " " + tagMap[tag];
+                    return translatedPrefix + " " + VC_FILE_STATUS_TAG_MAP[tag];
                 }
             }
         }
         return null;
     }
 
+    const RELATIVE_TIME_PREFIX_RE = /^(?:just\\s+now$|Triggered\\s|已触发\\s|\\d)/i;
     function getRelativeTimeTranslation(value, node = null) {
         const normalized = norm(value);
+        if (!normalized || !RELATIVE_TIME_PREFIX_RE.test(normalized)) return null;
         if (/^just\\s+now$/i.test(normalized)) {
             if (node && isContentBodyContainer(node) && !isMessageActionTimestamp(node)) return null;
             return "刚刚";
@@ -402,8 +396,14 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         return translatedUnit ? match[1] + translatedUnit : null;
     }
 
+    const ARTIFACT_MONTH_MAP = {
+        jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+        jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12
+    };
+
     function getArtifactTimestampTranslation(value) {
         const normalized = norm(value);
+        if (!normalized || normalized.charCodeAt(normalized.length - 1) !== 41) return null;
         let match = normalized.match(/^(.*?)\\s*\\((Today|Yesterday)\\s+(\\d{1,2}):(\\d{2})\\s+(AM|PM)\\)$/i);
         if (match) {
             const prefix = match[1].trim();
@@ -416,66 +416,76 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         match = normalized.match(/^(.*?)\\s*\\((Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+(\\d{1,2})(?:,\\s*(\\d{4}))?\\s+(\\d{1,2}):(\\d{2})\\s+(AM|PM)\\)$/i);
         if (!match) return null;
 
-        const monthMap = {
-            jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
-            jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12
-        };
         const prefix = match[1].trim();
-        const month = monthMap[match[2].toLowerCase()];
+        const month = ARTIFACT_MONTH_MAP[match[2].toLowerCase()];
         const year = match[4] ? match[4] + "年" : "";
         const period = match[7].toUpperCase() === 'AM' ? "上午" : "下午";
         const timestamp = "（" + year + month + "月" + match[3] + "日 " + period + match[5] + ":" + match[6] + "）";
         return prefix ? prefix + " " + timestamp : timestamp;
     }
 
+    const AUTOMATION_WEEKDAY_MAP = {
+        monday: "星期一", mon: "星期一", mondays: "星期一",
+        tuesday: "星期二", tue: "星期二", tues: "星期二", tuesdays: "星期二",
+        wednesday: "星期三", wed: "星期三", wednesdays: "星期三",
+        thursday: "星期四", thu: "星期四", thur: "星期四", thurs: "星期四", thursdays: "星期四",
+        friday: "星期五", fri: "星期五", fridays: "星期五",
+        saturday: "星期六", sat: "星期六", saturdays: "星期六",
+        sunday: "星期日", sun: "星期日", sundays: "星期日"
+    };
+    const AUTOMATION_MONTH_MAP = {
+        january: 1, jan: 1,
+        february: 2, feb: 2,
+        march: 3, mar: 3,
+        april: 4, apr: 4,
+        may: 5,
+        june: 6, jun: 6,
+        july: 7, jul: 7,
+        august: 8, aug: 8,
+        september: 9, sep: 9, sept: 9,
+        october: 10, oct: 10,
+        november: 11, nov: 11,
+        december: 12, dec: 12
+    };
+    const AUTOMATION_DAY_WORD_MAP = { today: "今天", tomorrow: "明天", yesterday: "昨天" };
+    const AUTOMATION_SINGLE_UNIT_MAP = { minute: "每分钟", hour: "每小时", day: "每天", week: "每周", month: "每月" };
+    const AUTOMATION_FREQ_MAP = {
+        daily: "每天", weekly: "每周", monthly: "每月",
+        "每天": "每天", "每周": "每周", "每月": "每月"
+    };
+    const AUTOMATION_DAY_MAP = {
+        monday: "星期一", tuesday: "星期二", wednesday: "星期三",
+        thursday: "星期四", friday: "星期五", saturday: "星期六", sunday: "星期日"
+    };
+    const AUTOMATION_MONTH_NAME_PATTERN = "January|Jan|February|Feb|March|Mar|April|Apr|May|June|Jun|July|Jul|August|Aug|September|Sep|Sept|October|Oct|November|Nov|December|Dec";
+    const AUTOMATION_MONTH_TIME_RE = new RegExp("^(" + AUTOMATION_MONTH_NAME_PATTERN + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?,?\\\\s+(\\\\d{1,2}:\\\\d{2}\\\\s*(?:AM|PM))$", "i");
+    const AUTOMATION_MONTH_DAY_RE = new RegExp("^(" + AUTOMATION_MONTH_NAME_PATTERN + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?$", "i");
+    const AUTOMATION_NEXT_RUN_MONTH_RE = new RegExp("^(?:Next\\\\s+run|下次运行[：:])\\\\s*(?:on\\\\s+)?(" + AUTOMATION_MONTH_NAME_PATTERN + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?(?:,\\\\s*\\\\d{4})?\\\\s+(?:around|at|在)\\\\s+(.+)$", "i");
+    const AUTOMATION_LAST_RUN_MONTH_RE = new RegExp("^(?:Last\\\\s+run|上次运行[：:])\\\\s*(?:on\\\\s+)?(" + AUTOMATION_MONTH_NAME_PATTERN + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?(?:,\\\\s*\\\\d{4})?\\\\s+(?:around|at|在)\\\\s+(.+)$", "i");
+    const AUTOMATION_SCHEDULE_PREFIX_RE = /^(?:Next|Last|Today|Tomorrow|Yesterday|Mon|Tue|Wed|Thu|Fri|Sat|Sun|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Every|Monthly|Daily|Weekly|Weekdays|Weekends|下次运行|上次运行|每)/i;
+
     function getAutomationScheduleTranslation(value, node = null) {
         const normalized = norm(value);
+        if (!normalized || !AUTOMATION_SCHEDULE_PREFIX_RE.test(normalized)) return null;
         if (/^Next\\s+run$/i.test(normalized)) return "下次运行";
         if (/^Last\\s+run$/i.test(normalized)) return "上次运行";
 
-        const weekdayMap = {
-            monday: "星期一", mon: "星期一", mondays: "星期一",
-            tuesday: "星期二", tue: "星期二", tues: "星期二", tuesdays: "星期二",
-            wednesday: "星期三", wed: "星期三", wednesdays: "星期三",
-            thursday: "星期四", thu: "星期四", thur: "星期四", thurs: "星期四", thursdays: "星期四",
-            friday: "星期五", fri: "星期五", fridays: "星期五",
-            saturday: "星期六", sat: "星期六", saturdays: "星期六",
-            sunday: "星期日", sun: "星期日", sundays: "星期日"
-        };
-        const monthMap = {
-            january: 1, jan: 1,
-            february: 2, feb: 2,
-            march: 3, mar: 3,
-            april: 4, apr: 4,
-            may: 5,
-            june: 6, jun: 6,
-            july: 7, jul: 7,
-            august: 8, aug: 8,
-            september: 9, sep: 9, sept: 9,
-            october: 10, oct: 10,
-            november: 11, nov: 11,
-            december: 12, dec: 12
-        };
-        const monthNamePattern = "January|Jan|February|Feb|March|Mar|April|Apr|May|June|Jun|July|Jul|August|Aug|September|Sep|Sept|October|Oct|November|Nov|December|Dec";
-
         let match = normalized.match(/^(Today|Tomorrow|Yesterday)\\s+(\\d{1,2}:\\d{2}\\s*(?:AM|PM)(?:\\s+(?:GMT|UTC)[+-]?\\d{0,2}(?::\\d{2})?)?)$/i);
         if (match) {
-            const dayWord = { today: "今天", tomorrow: "明天", yesterday: "昨天" }[match[1].toLowerCase()];
+            const dayWord = AUTOMATION_DAY_WORD_MAP[match[1].toLowerCase()];
             return dayWord + " " + match[2];
         }
         match = normalized.match(/^(Monday|Mon|Tuesday|Tue|Tues|Wednesday|Wed|Thursday|Thu|Thur|Thurs|Friday|Fri|Saturday|Sat|Sunday|Sun)\\.?,?\\s+(\\d{1,2}:\\d{2}\\s*(?:AM|PM)(?:\\s+(?:GMT|UTC)[+-]?\\d{0,2}(?::\\d{2})?)?)$/i);
         if (match) {
-            return weekdayMap[match[1].toLowerCase()] + " " + match[2];
+            return AUTOMATION_WEEKDAY_MAP[match[1].toLowerCase()] + " " + match[2];
         }
-        match = normalized.match(new RegExp("^(" + monthNamePattern + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?,?\\\\s+(\\\\d{1,2}:\\\\d{2}\\\\s*(?:AM|PM))$", "i"));
+        match = normalized.match(AUTOMATION_MONTH_TIME_RE);
         if (match) {
-            return monthMap[match[1].toLowerCase()] + "月" + match[2] + "日 " + match[3];
+            return AUTOMATION_MONTH_MAP[match[1].toLowerCase()] + "月" + match[2] + "日 " + match[3];
         }
-        if (!node || !isContentBodyContainer(node)) {
-            match = normalized.match(new RegExp("^(" + monthNamePattern + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?$", "i"));
-            if (match) {
-                return monthMap[match[1].toLowerCase()] + "月" + match[2] + "日";
-            }
+        match = normalized.match(AUTOMATION_MONTH_DAY_RE);
+        if (match && (!node || !isContentBodyContainer(node))) {
+            return AUTOMATION_MONTH_MAP[match[1].toLowerCase()] + "月" + match[2] + "日";
         }
 
         match = normalized.match(/^Next\\s+run\\s+today\\s+(?:around|at|在)\\s+(.+)$/i);
@@ -483,10 +493,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         match = normalized.match(/^Next\\s+run\\s+tomorrow\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) return "下次运行：明天约 " + match[1];
         match = normalized.match(/^(?:Next\\s+run|下次运行[：:])\\s*(?:on\\s+)?(Monday|Mon|Tuesday|Tue|Tues|Wednesday|Wed|Thursday|Thu|Thur|Thurs|Friday|Fri|Saturday|Sat|Sunday|Sun)\\.?\\s+(?:around|at|在)\\s+(.+)$/i);
-        if (match) return "下次运行：" + weekdayMap[match[1].toLowerCase()] + "约 " + match[2];
-        match = normalized.match(new RegExp("^(?:Next\\\\s+run|下次运行[：:])\\\\s*(?:on\\\\s+)?(" + monthNamePattern + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?(?:,\\\\s*\\\\d{4})?\\\\s+(?:around|at|在)\\\\s+(.+)$", "i"));
+        if (match) return "下次运行：" + AUTOMATION_WEEKDAY_MAP[match[1].toLowerCase()] + "约 " + match[2];
+        match = normalized.match(AUTOMATION_NEXT_RUN_MONTH_RE);
         if (match) {
-            return "下次运行：" + monthMap[match[1].toLowerCase()] + "月" + match[2] + "日约 " + match[3];
+            return "下次运行：" + AUTOMATION_MONTH_MAP[match[1].toLowerCase()] + "月" + match[2] + "日约 " + match[3];
         }
         match = normalized.match(/^Next\\s+run\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) return "下次运行：约 " + match[1];
@@ -496,10 +506,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         match = normalized.match(/^Last\\s+run\\s+(?:today\\s+around|today\\s+at)\\s+(.+)$/i);
         if (match) return "上次运行：今天约 " + match[1];
         match = normalized.match(/^(?:Last\\s+run|上次运行[：:])\\s*(?:on\\s+)?(Monday|Mon|Tuesday|Tue|Tues|Wednesday|Wed|Thursday|Thu|Thur|Thurs|Friday|Fri|Saturday|Sat|Sunday|Sun)\\.?\\s+(?:around|at|在)\\s+(.+)$/i);
-        if (match) return "上次运行：" + weekdayMap[match[1].toLowerCase()] + "约 " + match[2];
-        match = normalized.match(new RegExp("^(?:Last\\\\s+run|上次运行[：:])\\\\s*(?:on\\\\s+)?(" + monthNamePattern + ")\\\\.?\\\\s+(\\\\d{1,2})(?:st|nd|rd|th)?(?:,\\\\s*\\\\d{4})?\\\\s+(?:around|at|在)\\\\s+(.+)$", "i"));
+        if (match) return "上次运行：" + AUTOMATION_WEEKDAY_MAP[match[1].toLowerCase()] + "约 " + match[2];
+        match = normalized.match(AUTOMATION_LAST_RUN_MONTH_RE);
         if (match) {
-            return "上次运行：" + monthMap[match[1].toLowerCase()] + "月" + match[2] + "日约 " + match[3];
+            return "上次运行：" + AUTOMATION_MONTH_MAP[match[1].toLowerCase()] + "月" + match[2] + "日约 " + match[3];
         }
         match = normalized.match(/^Last\\s+run\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) return "上次运行：约 " + match[1];
@@ -519,8 +529,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         }
         match = normalized.match(/^Every\\s+(minute|hour|day|week|month)$/i);
         if (match) {
-            const singleUnitMap = { minute: "每分钟", hour: "每小时", day: "每天", week: "每周", month: "每月" };
-            return singleUnitMap[match[1].toLowerCase()];
+            return AUTOMATION_SINGLE_UNIT_MAP[match[1].toLowerCase()];
         }
 
         match = normalized.match(/^(?:Monthly|每月)\\s+on\\s+the\\s+([1-9]|[12]\\d|3[01])(?:st|nd|rd|th)\\s+(?:around|at|在)\\s+(.+)$/i);
@@ -542,16 +551,16 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
         match = normalized.match(/^((?:(?:Mondays?|Mon|Tuesdays?|Tue|Tues|Wednesdays?|Wed|Thursdays?|Thu|Thur|Thurs|Fridays?|Fri|Saturdays?|Sat|Sundays?|Sun)\\.?(?:\\s*,\\s*|\\s+and\\s+|\\s*&\\s*))+(?:Mondays?|Mon|Tuesdays?|Tue|Tues|Wednesdays?|Wed|Thursdays?|Thu|Thur|Thurs|Fridays?|Fri|Saturdays?|Sat|Sundays?|Sun)\\.?)\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) {
-            const days = match[1].split(/\\s*(?:,|\\band\\b|&)\\s*/i).map(d => weekdayMap[d.replace(/\\.$/, '').toLowerCase()] || d).join("、");
+            const days = match[1].split(/\\s*(?:,|\\band\\b|&)\\s*/i).map(d => AUTOMATION_WEEKDAY_MAP[d.replace(/\\.$/, '').toLowerCase()] || d).join("、");
             return "每周" + days + "在 " + match[2];
         }
         match = normalized.match(/^(Mondays|Tuesdays|Wednesdays|Thursdays|Fridays|Saturdays|Sundays)\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) {
-            return "每周" + weekdayMap[match[1].toLowerCase()] + "在 " + match[2];
+            return "每周" + AUTOMATION_WEEKDAY_MAP[match[1].toLowerCase()] + "在 " + match[2];
         }
         match = normalized.match(/^Every\\s+(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) {
-            return "每周" + weekdayMap[match[1].toLowerCase()] + "在 " + match[2];
+            return "每周" + AUTOMATION_WEEKDAY_MAP[match[1].toLowerCase()] + "在 " + match[2];
         }
         match = normalized.match(/^(?:Every\\s+day|Everyday)\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) return "每天在 " + match[1];
@@ -562,47 +571,28 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
         match = normalized.match(/^(Daily|Weekly|Monthly|每[天周月])\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) {
-            const freqMap = {
-                daily: "每天",
-                weekly: "每周",
-                monthly: "每月",
-                "每天": "每天",
-                "每周": "每周",
-                "每月": "每月"
-            };
-            const freq = freqMap[match[1].toLowerCase()] || match[1];
+            const freq = AUTOMATION_FREQ_MAP[match[1].toLowerCase()] || match[1];
             return freq + "在 " + match[2];
         }
         match = normalized.match(/^Weekly\\s+on\\s+(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\s+(?:around|at|在)\\s+(.+)$/i);
         if (match) {
-            const dayMap = {
-                monday: "星期一", tuesday: "星期二", wednesday: "星期三",
-                thursday: "星期四", friday: "星期五", saturday: "星期六", sunday: "星期日"
-            };
-            return "每周" + (dayMap[match[1].toLowerCase()] || match[1]) + "在 " + match[2];
+            return "每周" + (AUTOMATION_DAY_MAP[match[1].toLowerCase()] || match[1]) + "在 " + match[2];
         }
         match = normalized.match(/^(Daily|Weekly|Monthly)\\s+(?:around|at)$/i);
         if (match) {
-            const freqMap = {
-                daily: "每天",
-                weekly: "每周",
-                monthly: "每月"
-            };
-            return freqMap[match[1].toLowerCase()] + "在";
+            return AUTOMATION_FREQ_MAP[match[1].toLowerCase()] + "在";
         }
         match = normalized.match(/^Weekly\\s+on\\s+(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\s+(?:around|at)$/i);
         if (match) {
-            const dayMap = {
-                monday: "星期一", tuesday: "星期二", wednesday: "星期三",
-                thursday: "星期四", friday: "星期五", saturday: "星期六", sunday: "星期日"
-            };
-            return "每周" + (dayMap[match[1].toLowerCase()] || match[1]) + "在";
+            return "每周" + (AUTOMATION_DAY_MAP[match[1].toLowerCase()] || match[1]) + "在";
         }
         return null;
     }
 
+    const COMPACT_COUNT_PREFIX_RE = /^(?:\\d|\\+|[（(]|Comments?|评论|Side\\s+Questions?|侧边提问|View\\s|See\\s|显示|查看|Send\\s|全部发送|发送全部|Show\\s|Context\\s+window|Use\\s+\\d|Import\\s+cookies|Remove\\s+context|Changes\\s+take)/i;
     function getCompactCountLabelTranslation(value) {
         const normalized = norm(value);
+        if (!normalized || !COMPACT_COUNT_PREFIX_RE.test(normalized)) return null;
         let match = normalized.match(/^(\\d+)\\s*(?:results?|个结果s?)$/i);
         if (match) return match[1] + " 个结果";
 
@@ -772,6 +762,9 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
     function getQuotaNoticeTranslation(value) {
         const normalized = norm(value);
+        if (!normalized || (!normalized.includes('weekly limit') && !normalized.includes('每周配额限制') && !/weekly limit/i.test(normalized))) {
+            return null;
+        }
         let match = normalized.match(/^You have hit your weekly limit, it refreshes in (.+?)\\. If on a supported paid plan, you can use AI credits in the interim or upgrade to a higher tier\\.?$/i);
         if (match) {
             const duration = getQuotaDurationTranslation(match[1]);
@@ -862,8 +855,14 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
     function isToolGroupHeaderElement(el) {
         if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+        const cacheKey = getCacheEpochKey();
+        const cached = toolGroupHeaderCache.get(el);
+        if (cached === cacheKey) return true;
+        if (cached === -cacheKey) return false;
+
         const tid = el.getAttribute ? el.getAttribute('data-testid') : null;
         if (tid === 'tool-group-collapsible' || tid === 'progress-updates-collapsible') {
+            toolGroupHeaderCache.set(el, cacheKey);
             return true;
         }
         if (
@@ -873,6 +872,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             (el.hasAttribute && el.hasAttribute('data-step-list')) ||
             (el.children && el.children.length > 8)
         ) {
+            toolGroupHeaderCache.set(el, -cacheKey);
             return false;
         }
         // 按层 BFS 浅扫（上限 32 节点），跳过 SVG 图标路径与自有注入节点，避免被右侧 SVG 饿死或误扫整棵长对话树
@@ -887,9 +887,13 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
                 const cTag = c.tagName ? c.tagName.toUpperCase() : '';
                 if (cTag === 'SVG' || isKupaDeskOwnElement(c)) continue;
                 visited++;
-                if (visited > 32) return false;
+                if (visited > 32) {
+                    toolGroupHeaderCache.set(el, -cacheKey);
+                    return false;
+                }
                 const cTid = c.getAttribute ? c.getAttribute('data-testid') : null;
                 if (cTid === 'tool-group-collapsible' || cTid === 'progress-updates-collapsible') {
+                    toolGroupHeaderCache.set(el, cacheKey);
                     return true;
                 }
                 if (c.children && c.children.length > 0 && c.children.length <= 8) {
@@ -897,6 +901,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
                 }
             }
         }
+        toolGroupHeaderCache.set(el, -cacheKey);
         return false;
     }
 
@@ -953,6 +958,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
     function isKupaDeskOwnElement(el) {
         if (!el || el.nodeType !== Node.ELEMENT_NODE || !el.getAttribute) return false;
+        if (el.hasAttributes && !el.hasAttributes()) return false;
         return (
             el.getAttribute('data-kupa-own') === '1' ||
             el.getAttribute('data-kd-thought-ctrl') === '1' ||
@@ -1098,24 +1104,36 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
     function isContentBodyContainer(node) {
         if (!node) return false;
-        let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        const startEl = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        if (!startEl) return false;
+        const cacheKey = getCacheEpochKey();
+        const cached = contentBodyCache.get(startEl);
+        if (cached === cacheKey) return true;
+        if (cached === -cacheKey) return false;
+
+        let curr = startEl;
+        let result = false;
         for (let depth = 0; curr && depth < 6; depth++) {
             if (curr === document.body || curr === document.documentElement) break;
             const cls = curr.className;
             if (typeof cls === 'string' && /(?:prose|markdown)/i.test(cls)) {
-                return true;
+                result = true;
+                break;
             }
             const testId = curr.getAttribute ? curr.getAttribute('data-testid') : null;
             if (testId === 'user-input-step' || testId === 'agent-message' || testId === 'agent-response') {
-                return true;
+                result = true;
+                break;
             }
             const tag = curr.tagName ? curr.tagName.toUpperCase() : '';
             if (tag === 'P' || tag === 'LI' || tag === 'BLOCKQUOTE' || tag === 'PRE' || tag === 'CODE' || tag === 'ARTICLE') {
-                return true;
+                result = true;
+                break;
             }
             curr = curr.parentElement;
         }
-        return false;
+        contentBodyCache.set(startEl, result ? cacheKey : -cacheKey);
+        return result;
     }
 
     function isProseOrAgentMessage(node) {
@@ -1205,7 +1223,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         }
         const prev = el.previousElementSibling;
         const prevTestId = prev ? prev.getAttribute?.('data-testid') : null;
-        if (!isKupaDeskOwnElement(el) && prev && (prev.hasAttribute('data-ag-thought-header') || prevTestId === 'thinking-collapsible-trigger') && el.parentElement && hasOnlyThoughtHeaderAndBody(el.parentElement) && !containsToolActivityNode(el)) {
+        if (prev && (prev.hasAttribute('data-ag-thought-header') || prevTestId === 'thinking-collapsible-trigger') && el.parentElement && hasOnlyThoughtHeaderAndBody(el.parentElement) && !containsToolActivityNode(el)) {
             applyThoughtHardBlock(el);
             return 2;
         }
@@ -1662,13 +1680,6 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (/^Voice\\s+speed$/i.test(normalized)) return "语速";
         if (/^Listening\\.\\s*Ask\\s+anything\\.$/i.test(normalized)) return "正在聆听. 请随时提问.";
 
-        if (/^Ask\\s+anything(?:,\\s*|\\s+)@\\s*to\\s+mention(?:,\\s*|\\s+)[\\\\/]\\s*for\\s+actions$/i.test(normalized)) {
-            return "提问任何问题，使用 @ 提及，/ 执行操作";
-        }
-        if (/^Ask\\s+anything$/i.test(normalized)) {
-            return "提问任何问题";
-        }
-
         match = normalized.match(/^E\\.g\\.\\s*(locations[\\\\/]global[\\\\/]workforcePools(?:\\.\\.\\.|…)?)$/i);
         if (match) return "例如 " + match[1];
 
@@ -1732,8 +1743,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     function isInCommentContext(node) {
         let current = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         for (let depth = 0; current && depth < 10; depth++) {
-            if (current === document.body || current === document.documentElement) break;
-            const text = norm(current.textContent);
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
+            const rawText = getBoundedTextContent(current, 400, 6000);
+            if (rawText === null) break;
+            const text = norm(rawText);
             if (text.length <= 6000 && /(?:Comments?|评论)\\s*[（(]\\s*\\d+\\s*[)）]/i.test(text)) return true;
             if (text.length <= 2000 && /(?:Save Comment|保存评论|Submit comment|提交评论|Add Comment|添加评论)/i.test(text)) return true;
             current = current.parentElement || (current.getRootNode?.().host ?? null);
@@ -1745,7 +1758,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         if (!node) return false;
         let current = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         for (let depth = 0; current && depth < 10; depth++) {
-            if (current === document.body || current === document.documentElement) break;
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
 
             const testId = current.getAttribute ? current.getAttribute('data-testid') : null;
             if (testId === 'user-input-step' || testId === 'agent-message' || testId === 'agent-response' || testId === 'agent-turn') {
@@ -1763,12 +1776,15 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             ].filter(valuePart => typeof valuePart === 'string').join(' ');
             if (/(?:^|[-_\\s])(?:conversation-list|conversations-list|conversation-history|history-list)(?:[-_\\s]|$)/i.test(metadata)) return true;
 
-            const text = norm(current.textContent);
-            if (text.length <= 20000) {
-                const hasConversationSections =
-                    /(?:Other Conversations|其他会话)/i.test(text) &&
-                    /(?:Current|当前|Search all conversations|搜索所有会话)/i.test(text);
-                if (hasConversationSections) return true;
+            const rawText = getBoundedTextContent(current, 800, 20000);
+            if (rawText !== null) {
+                const text = norm(rawText);
+                if (text.length <= 20000) {
+                    const hasConversationSections =
+                        /(?:Other Conversations|其他会话)/i.test(text) &&
+                        /(?:Current|当前|Search all conversations|搜索所有会话)/i.test(text);
+                    if (hasConversationSections) return true;
+                }
             }
             current = current.parentElement || (current.getRootNode?.().host ?? null);
         }
@@ -1788,7 +1804,9 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         let explicitTimestamp = false;
         let timestampElement = null;
         let compactRow = null;
-        for (let depth = 0; current && depth < 3 && norm(current.textContent) === normalized; depth++) {
+        for (let depth = 0; current && depth < 3; depth++) {
+            const rawSelf = getBoundedTextContent(current, 12, 32);
+            if (rawSelf === null || norm(rawSelf) !== normalized) break;
             const tag = current.tagName?.toUpperCase();
             const metadata = [
                 current.className,
@@ -1809,7 +1827,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
         current = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         for (let depth = 0; current && depth < 5; depth++) {
-            const text = norm(current.textContent);
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
+            const rawRow = getBoundedTextContent(current, 48, 240);
+            if (rawRow === null) break;
+            const text = norm(rawRow);
             if (text !== normalized) {
                 if (text.length <= 240) compactRow = current;
                 break;
@@ -1835,8 +1856,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     function isInDeleteTaskDialogContext(node) {
         let current = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         for (let depth = 0; current && depth < 10; depth++) {
-            if (current === document.body || current === document.documentElement) break;
-            const text = norm(current.textContent);
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
+            const rawText = getBoundedTextContent(current, 120, 1600);
+            if (rawText === null) break;
+            const text = norm(rawText);
             const hasTitle = /(?:Delete Task|删除任务)/i.test(text);
             const hasConfirmation = /Are you sure you want to delete|This action cannot be undone|您确定要删除(?:计划)?任务|此操作无法撤销/i.test(text);
             if (text.length <= 1600 && hasTitle && hasConfirmation) return true;
@@ -2023,7 +2046,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
     // the icon and runtime Git ref nodes intact.
     function translateCommitSummaryContainer(element) {
         if (!element || element.nodeType !== Node.ELEMENT_NODE) return false;
-        if ((element.textContent || '').length > 240) return false;
+        if (getBoundedTextContent(element, 32, 240) === null) return false;
 
         const isElementBlocked = isInBlockedZone(element);
         const textNodes = collectTextNodes(element);
@@ -2100,9 +2123,11 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
             let countContext = node.parentElement;
             let hasCommitContext = false;
             for (let depth = 0; countContext && depth < 5; depth++) {
-                if (countContext === document.body || countContext === document.documentElement) break;
+                if (countContext === document.body || countContext === document.documentElement || countContext.id === 'root') break;
                 if ((countContext.childNodes?.length || 0) > 24) break;
-                const contextText = norm(countContext.textContent);
+                const rawCtx = getBoundedTextContent(countContext, 32, 240);
+                if (rawCtx === null) break;
+                const contextText = norm(rawCtx);
                 if (contextText.length <= 240 &&
                     /^(?:Commit|提交|将\\s*\\d+\\s*个文件的更改提交到)/i.test(contextText) &&
                     /(?:files?\\s*changes?|个文件.*更改)/i.test(contextText)) {
@@ -2116,7 +2141,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
         let current = node.parentElement;
         for (let depth = 0; current && depth < 5; depth++) {
-            if (current === document.body || current === document.documentElement) break;
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
             if ((current.childNodes?.length || 0) > 24) break;
             const res = translateCommitSummaryContainer(current);
             if (res) return true;
@@ -2432,6 +2457,8 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         }
     ];
 
+    const SKILL_PICKER_BY_SOURCE = new Map(SKILL_PICKER_DISPLAY_ENTRIES.map(entry => [entry.source, entry]));
+
     function getSkillPickerDisplayEntry(textNodes) {
         const values = textNodes.map(textNode => norm(textNode.nodeValue));
         return SKILL_PICKER_DISPLAY_ENTRIES.find(entry => {
@@ -2481,7 +2508,7 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
     function translateSkillPickerNameTextNode(node, value) {
         const normalized = norm(value);
-        if (!SKILL_PICKER_DISPLAY_ENTRIES.some(entry => entry.source === normalized)) return false;
+        if (!SKILL_PICKER_BY_SOURCE.has(normalized)) return false;
 
         // React can replace only the skill-name text node after the row was
         // translated. The exact-name prefilter keeps this ancestor walk narrow.
@@ -2495,14 +2522,15 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
 
     function translateUsedSkillNameTextNode(node, value) {
         const normalized = norm(value);
-        const entry = SKILL_PICKER_DISPLAY_ENTRIES.find(entry => entry.source === normalized);
+        const entry = SKILL_PICKER_BY_SOURCE.get(normalized);
         if (!entry) return false;
 
         let current = node.parentElement;
         for (let depth = 0; current && depth < 6; depth++) {
-            if (current === document.body || current === document.documentElement) break;
-            const text = current.textContent || '';
-            if (text.length <= 2500 && /(?:Skills?\\s+Used|已使用的技能)/i.test(text)) {
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
+            const text = getBoundedTextContent(current, 160, 2500);
+            if (text === null) break;
+            if (/(?:Skills?\\s+Used|已使用的技能)/i.test(text)) {
                 return replaceTextNode(node, entry.display);
             }
             current = current.parentElement || (current.getRootNode?.().host ?? null);
@@ -2663,8 +2691,14 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         let current = element.nodeType === Node.TEXT_NODE ? element.parentElement : element;
 
         for (let depth = 0; current && depth < 7; depth++) {
-            if (current === document.body || current === document.documentElement) break;
-            if (current.nodeType !== Node.ELEMENT_NODE || isInBlockedZone(current) || !getArchivedConversationNoticeTranslation(current.textContent)) {
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
+            if (current.nodeType !== Node.ELEMENT_NODE || isInBlockedZone(current)) {
+                current = current.parentElement || (current.parentNode && current.parentNode.host);
+                continue;
+            }
+            const bounded = getBoundedTextContent(current, 24, 160);
+            if (bounded === null) break;
+            if (!getArchivedConversationNoticeTranslation(bounded)) {
                 current = current.parentElement || (current.parentNode && current.parentNode.host);
                 continue;
             }
@@ -2705,13 +2739,15 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         let current = element.nodeType === Node.TEXT_NODE ? element.parentElement : element;
 
         for (let depth = 0; current && depth < 7; depth++) {
-            if (current === document.body || current === document.documentElement) break;
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
             if (current.nodeType !== Node.ELEMENT_NODE || isInBlockedZone(current)) {
                 current = current.parentElement || (current.parentNode && current.parentNode.host);
                 continue;
             }
 
-            const rawText = norm(current.textContent);
+            const bounded = getBoundedTextContent(current, 36, 400);
+            if (bounded === null) break;
+            const rawText = norm(bounded);
             if (!/(?:Input disabled because|输入已禁用[，,]因为)/i.test(rawText) ||
                 !/(?:does not exist|Create the folder in this|不存在.*在此)/i.test(rawText)) {
                 current = current.parentElement || (current.parentNode && current.parentNode.host);
@@ -2865,13 +2901,15 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         let current = element.nodeType === Node.TEXT_NODE ? element.parentElement : element;
 
         for (let depth = 0; current && depth < 5; depth++) {
-            if (current === document.body || current === document.documentElement) break;
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
             if (current.nodeType !== Node.ELEMENT_NODE || isInBlockedZone(current)) {
                 current = current.parentElement;
                 continue;
             }
 
-            const rawText = norm(current.textContent);
+            const bounded = getBoundedTextContent(current, 64, 500);
+            if (bounded === null) break;
+            const rawText = norm(bounded);
             if (!/(?:already exists for this (?:folder|combination of folders)|已存在于此文件夹中|已存在于这些文件夹组合中)/i.test(rawText) ||
                 !/(?:Would you like to continue using it or make a new one\\?|您是否希望继续使用该项目)/i.test(rawText)) {
                 current = current.parentElement;
@@ -3023,8 +3061,10 @@ function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
         return normalized;
     }
 
+    const SUBAGENT_STATUS_PREFIX_RE = /^(?:Found\\s|Killed\\s|已中止\\s|Message\\s|Error\\s+from\\s|Timed\\s|Messaged\\s|\\d+\\s|Goals?\\s|View\\s|Question\\s|Side\\s+question\\s|Asked\\s)/i;
     function getDynamicSubagentStatusTranslation(value) {
         const normalized = norm(value);
+        if (!normalized || !SUBAGENT_STATUS_PREFIX_RE.test(normalized)) return null;
         let match = normalized.match(/^Found\\s+(\\d+)\\s+subagents?(?:\\s*([>›❯〉→]))?$/i);
         if (match) return "找到 " + match[1] + " 个子智能体" + (match[2] ? " " + match[2] : "");
 
@@ -3158,16 +3198,19 @@ function getDynamicProductUiTranslation(value, node = null) {
             }
         }
 
-        let match = normalized.match(/^(.+?)\\s+needs?\\s+the\\s+terminal\\s+sandbox,\\s*which\\s+isn't\\s+available\\s+on\\s+this\\s+host\\.$/i);
-        if (match && match[1].length <= 80) {
-            const modeMap = {
-                "request review": "请求审查",
-                "default": "默认",
-                "auto": "自动",
-                "turbo": "极速"
-            };
-            const parts = match[1].split(/\\s+and\\s+/i).map(p => modeMap[p.trim().toLowerCase()] || p.trim());
-            return parts.join(" 和 ") + " 需要终端沙箱，但此主机上不可用.";
+        let match = null;
+        if (normalized.includes('terminal sandbox') || /terminal\\s+sandbox/i.test(normalized)) {
+            match = normalized.match(/^(.+?)\\s+needs?\\s+the\\s+terminal\\s+sandbox,\\s*which\\s+isn't\\s+available\\s+on\\s+this\\s+host\\.$/i);
+            if (match && match[1].length <= 80) {
+                const modeMap = {
+                    "request review": "请求审查",
+                    "default": "默认",
+                    "auto": "自动",
+                    "turbo": "极速"
+                };
+                const parts = match[1].split(/\\s+and\\s+/i).map(p => modeMap[p.trim().toLowerCase()] || p.trim());
+                return parts.join(" 和 ") + " 需要终端沙箱，但此主机上不可用.";
+            }
         }
 
         match = normalized.match(/^Sign-ins\\s+to\\s+(.+?)\\s+are\\s+kept\\s+in\\s+the\\s+cloud\\s+with\\s+your\\s+account\\.$/i);
@@ -3389,40 +3432,42 @@ function getDynamicProductUiTranslation(value, node = null) {
         match = normalized.match(/^When toggled on,\\s+(.+?)\\s+will use your AI credits to fulfill model requests once you're out of model quota\\.\\s+\\1\\s+will always use your model quota first before using AI credits\\.$/i);
         if (match) return "启用后，当模型配额用尽时，" + match[1] + " 将使用您的 AI 额度处理模型请求. 系统会优先使用模型配额，之后才使用 AI 额度.";
 
-        match = normalized.match(/^(.+?)\\s+Weekly Limit(:?)$/i);
-        if (match) {
-            const prefix = match[1].trim();
-            const isYour = /^your$/i.test(prefix);
-            const colon = match[2] ? ":" : "";
-            return (isYour ? "您的" : prefix + " ") + "每周配额限制" + colon;
-        }
+        if (normalized.includes('Limit') || normalized.includes('limit')) {
+            match = normalized.match(/^(.+?)\\s+Weekly Limit(:?)$/i);
+            if (match) {
+                const prefix = match[1].trim();
+                const isYour = /^your$/i.test(prefix);
+                const colon = match[2] ? ":" : "";
+                return (isYour ? "您的" : prefix + " ") + "每周配额限制" + colon;
+            }
 
-        match = normalized.match(/^(.+?)\\s+Weekly Limit Remaining(:?)$/i);
-        if (match) {
-            const prefix = match[1].trim();
-            const isYour = /^your$/i.test(prefix);
-            const colon = match[2] ? ":" : "";
-            return (isYour ? "您的" : prefix + " ") + "每周配额剩余" + colon;
+            match = normalized.match(/^(.+?)\\s+Weekly Limit Remaining(:?)$/i);
+            if (match) {
+                const prefix = match[1].trim();
+                const isYour = /^your$/i.test(prefix);
+                const colon = match[2] ? ":" : "";
+                return (isYour ? "您的" : prefix + " ") + "每周配额剩余" + colon;
+            }
+
+            match = normalized.match(/^(.+?)\\s+(?:5-Hour|Five Hour|5h)\\s+Limit(:?)$/i);
+            if (match) {
+                const prefix = match[1].trim();
+                const isYour = /^your$/i.test(prefix);
+                const colon = match[2] ? ":" : "";
+                return (isYour ? "您的" : prefix + " ") + "5 小时配额限制" + colon;
+            }
+
+            match = normalized.match(/^(.+?)\\s+(?:5-Hour|Five Hour|5h)\\s+Limit Remaining(:?)$/i);
+            if (match) {
+                const prefix = match[1].trim();
+                const isYour = /^your$/i.test(prefix);
+                const colon = match[2] ? ":" : "";
+                return (isYour ? "您的" : prefix + " ") + "5 小时配额剩余" + colon;
+            }
         }
 
         match = normalized.match(/^(\\d+(?:\\.\\d+)?%)\\s+left$/i);
         if (match) return match[1] + " 剩余";
-
-        match = normalized.match(/^(.+?)\\s+(?:5-Hour|Five Hour|5h)\\s+Limit(:?)$/i);
-        if (match) {
-            const prefix = match[1].trim();
-            const isYour = /^your$/i.test(prefix);
-            const colon = match[2] ? ":" : "";
-            return (isYour ? "您的" : prefix + " ") + "5 小时配额限制" + colon;
-        }
-
-        match = normalized.match(/^(.+?)\\s+(?:5-Hour|Five Hour|5h)\\s+Limit Remaining(:?)$/i);
-        if (match) {
-            const prefix = match[1].trim();
-            const isYour = /^your$/i.test(prefix);
-            const colon = match[2] ? ":" : "";
-            return (isYour ? "您的" : prefix + " ") + "5 小时配额剩余" + colon;
-        }
 
         match = normalized.match(/^Build with\\s+(.+?)\\s+Plugins$/i);
         if (match) return "使用 " + match[1] + " 插件构建";
@@ -3804,15 +3849,6 @@ function getDynamicProductUiTranslation(value, node = null) {
 
             match = normalized.match(/^App\\s+view\\s+for\\s+(.+)$/i);
             if (match && match[1].length <= 80) return match[1] + " 应用视图";
-
-            match = normalized.match(/^Deleted\\s+["“](.+?)["”][.。]?$/i);
-            if (match) return "已删除“" + match[1] + "”。";
-
-            match = normalized.match(/^Enabled\\s+["“](.+?)["”][.。]?$/i);
-            if (match) return "已启用“" + match[1] + "”。";
-
-            match = normalized.match(/^Started\\s+["“](.+?)["”][.。]?$/i);
-            if (match) return "已启动“" + match[1] + "”。";
 
             // Antigravity 2.37 dynamic templates (reactions, mentions, remote automation, plugin/theme apply, link titles)
             match = normalized.match(/^React\\s+with\\s+(.{1,24})$/i);
@@ -4518,7 +4554,7 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (current === document.body || current === document.documentElement) break;
             if (current.nodeType === Node.ELEMENT_NODE &&
                 /(?:^|\\s)inline-block(?:\\s|$)/.test(current.className || '') &&
-                /(?:Modified\\s+in|Also\\s+modified\\s+in|修改于|也修改于)/i.test(current.textContent || '')) {
+                /(?:Modified\\s+in|Also\\s+modified\\s+in|修改于|也修改于)/i.test(getBoundedTextContent(current, 32, 320) || '')) {
                 targetContainer = current;
                 break;
             }
@@ -4889,7 +4925,24 @@ function getDynamicProductUiTranslation(value, node = null) {
     }
 
     function translateAutomationCustomScheduleUnit(node, valNorm) {
-        if (!node) return null;
+        if (!node || !valNorm || valNorm.length > 16) return null;
+        let candidate = null;
+        if (/^(?:hour|hours|day|days|week|weeks|month|months)$/i.test(valNorm)) {
+            const lower = valNorm.toLowerCase();
+            if (lower.startsWith('hour')) candidate = '小时';
+            else if (lower.startsWith('day')) candidate = '天';
+            else if (lower.startsWith('week')) candidate = '周';
+            else if (lower.startsWith('month')) candidate = '月';
+        } else {
+            const ordinalMatch = valNorm.match(/^([1-9]|[12]\\d|3[01])(?:st|nd|rd|th)$/i);
+            if (ordinalMatch) {
+                candidate = ordinalMatch[1] + "日";
+            } else if (/^last(?:\\s+day)?$/i.test(valNorm)) {
+                candidate = "最后一天";
+            }
+        }
+        if (!candidate) return null;
+
         let isOption = false;
         let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         for (let depth = 0; curr && depth < 4; depth++) {
@@ -4901,24 +4954,7 @@ function getDynamicProductUiTranslation(value, node = null) {
             }
             curr = curr.parentElement;
         }
-        if (!isOption) return null;
-
-        if (/^(?:hour|hours|day|days|week|weeks|month|months)$/i.test(valNorm)) {
-            const lower = valNorm.toLowerCase();
-            if (lower.startsWith('hour')) return '小时';
-            if (lower.startsWith('day')) return '天';
-            if (lower.startsWith('week')) return '周';
-            if (lower.startsWith('month')) return '月';
-        }
-
-        const ordinalMatch = valNorm.match(/^([1-9]|[12]\\d|3[01])(?:st|nd|rd|th)$/i);
-        if (ordinalMatch) {
-            return ordinalMatch[1] + "日";
-        }
-        if (/^last(?:\\s+day)?$/i.test(valNorm)) {
-            return "最后一天";
-        }
-        return null;
+        return isOption ? candidate : null;
     }
 
     // Automation custom-schedule rows ("On [M T W T F S S] at [9:00 AM] GMT+9",
@@ -5008,75 +5044,92 @@ function getDynamicProductUiTranslation(value, node = null) {
         return false;
     }
 
+    const MODEL_ENGLISH_MONTH_MAP = {
+        jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+        apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+        aug: 8, august: 8, sep: 9, sept: 9, september: 9,
+        oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12
+    };
+
     function formatEnglishMonthDay(mon, day, year) {
-        const monthMap = {
-            jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
-            apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
-            aug: 8, august: 8, sep: 9, sept: 9, september: 9,
-            oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12
-        };
-        const mNum = monthMap[String(mon || '').replace(/\\.$/, '').toLowerCase()];
+        const mNum = MODEL_ENGLISH_MONTH_MAP[String(mon || '').replace(/\\.$/, '').toLowerCase()];
         if (!mNum) return null;
         return (year ? year + " 年 " : "") + mNum + " 月 " + Number(day) + " 日";
     }
 
+    const MODEL_EFFORT_MAP = {
+        'minimal': "极低",
+        'low': "低",
+        'medium': "中",
+        'high': "高",
+        'extra high': "超高",
+        'very high': "超高",
+        'xhigh': "超高",
+        'extra': "超高",
+        'max': "最高"
+    };
+    const MODEL_LABEL_MAP = Object.assign({
+        'new': "新",
+        'fast': "快速",
+        'usage': "配额用量",
+        'leaving soon': "即将下线"
+    }, MODEL_EFFORT_MAP);
+    const MODEL_TRAILING_EFFORT_RE = /^(.+?)(\\s+|\\s*\\()(Extra\\s+High|Very\\s+High|XHigh|Minimal|Low|Medium|High|Extra|Max)(\\))?$/i;
+    const MODEL_MON_PATTERN = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\\\.?";
+    const MODEL_DEPRECATION_HINT_RE = /leaving\\s+on|removed\\s+from\\s+antigravity/i;
+    const MODEL_ORIG_LEAVING_RE = new RegExp("^The\\\\s+original\\\\s+(.+?)\\\\s+model\\\\s+for\\\\s+advanced\\\\s+workflows\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + MODEL_MON_PATTERN + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i");
+    const MODEL_USE_BETTER_LEAVING_RE = new RegExp("^Use\\\\s+(.+?)\\\\s+for\\\\s+better\\\\s+quality\\\\s+with\\\\s+lower\\\\s+quota\\\\s+usage\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + MODEL_MON_PATTERN + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i");
+    const MODEL_REMOVED_ON_RE = new RegExp("^(.+?)\\\\s+will\\\\s+be\\\\s+removed\\\\s+from\\\\s+Antigravity\\\\s+on\\\\s+" + MODEL_MON_PATTERN + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i");
+    const MODEL_DOT_LEAVING_RE = new RegExp("^(.+?)\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + MODEL_MON_PATTERN + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i");
+    const MODEL_LEAVING_ON_RE = new RegExp("^Leaving\\\\s+on\\\\s+" + MODEL_MON_PATTERN + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i");
+    const MODEL_TAG_MATCH_RE = /^(Extra\\s+High|Very\\s+High|XHigh|Minimal|Leaving\\s+Soon|New|Fast|Usage|Low|Medium|High|Extra|Max)(?:\\s*[·•]\\s*(.+))?$/i;
+
+    function replaceTrailingModelEffort(text) {
+        const m = String(text || '').match(MODEL_TRAILING_EFFORT_RE);
+        if (!m) return text;
+        const hasOpen = m[2].includes('(');
+        const hasClose = Boolean(m[4]);
+        if (hasOpen !== hasClose) return text;
+        const mapped = MODEL_EFFORT_MAP[m[3].toLowerCase().replace(/\\s+/g, ' ')];
+        if (!mapped) return text;
+        return m[1] + m[2] + mapped + (hasClose ? ')' : '');
+    }
+
     function getModelSelectorUiTranslation(node, valNorm) {
         if (!valNorm || valNorm.length > 220) return null;
-        const effortMap = {
-            'minimal': "极低",
-            'low': "低",
-            'medium': "中",
-            'high': "高",
-            'extra high': "超高",
-            'very high': "超高",
-            'xhigh': "超高",
-            'extra': "超高",
-            'max': "最高"
-        };
-        const replaceTrailingEffort = (text) => {
-            const m = String(text || '').match(/^(.+?)(\\s+|\\s*\\()(Extra\\s+High|Very\\s+High|XHigh|Minimal|Low|Medium|High|Extra|Max)(\\))?$/i);
-            if (!m) return text;
-            const hasOpen = m[2].includes('(');
-            const hasClose = Boolean(m[4]);
-            if (hasOpen !== hasClose) return text;
-            const mapped = effortMap[m[3].toLowerCase().replace(/\\s+/g, ' ')];
-            if (!mapped) return text;
-            return m[1] + m[2] + mapped + (hasClose ? ')' : '');
-        };
         const tipMatch = valNorm.match(/^Select\\s+model\\s+with\\s+(.+)$/i);
         if (tipMatch && !isContentBodyContainer(node)) {
             return "使用 " + tipMatch[1] + " 选择模型";
         }
         const curModelMatch = valNorm.match(/^Select\\s+model,\\s*current:\\s*(.+)$/i);
         if (curModelMatch && !isContentBodyContainer(node)) {
-            return "选择模型，当前：" + replaceTrailingEffort(curModelMatch[1]);
+            return "选择模型，当前：" + replaceTrailingModelEffort(curModelMatch[1]);
         }
         const orchMatch = valNorm.match(/^Orchestrator\\s*\\(([^)]+)\\)$/i);
         if (orchMatch && !isContentBodyContainer(node)) {
-            return "编排器 (" + replaceTrailingEffort(orchMatch[1]) + ")";
+            return "编排器 (" + replaceTrailingModelEffort(orchMatch[1]) + ")";
         }
         const offloadMatch = valNorm.match(/^([A-Za-z0-9.+-]+)\\s+that\\s+may\\s+offload\\s+routine\\s+steps\\s+to\\s+([A-Za-z0-9.+-]+)\\.\\s+Same\\s+\\1-level\\s+quality,\\s+fewer\\s+tokens\\s+used\\.$/);
         if (offloadMatch && !isContentBodyContainer(node)) {
             return "以 " + offloadMatch[1] + " 为主，可能会将常规步骤交由 " + offloadMatch[2] + " 处理. 质量与 " + offloadMatch[1] + " 相当，Token 消耗更少.";
         }
-        if (!isContentBodyContainer(node)) {
-            const monRe = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\\\.?";
-            let m = valNorm.match(new RegExp("^The\\\\s+original\\\\s+(.+?)\\\\s+model\\\\s+for\\\\s+advanced\\\\s+workflows\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+        if (MODEL_DEPRECATION_HINT_RE.test(valNorm) && !isContentBodyContainer(node)) {
+            let m = valNorm.match(MODEL_ORIG_LEAVING_RE);
             if (m) {
                 const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
                 if (dateZh) return "适用于进阶工作流的初代 " + m[1] + " 模型，将于 " + dateZh + "下线.";
             }
-            m = valNorm.match(new RegExp("^Use\\\\s+(.+?)\\\\s+for\\\\s+better\\\\s+quality\\\\s+with\\\\s+lower\\\\s+quota\\\\s+usage\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            m = valNorm.match(MODEL_USE_BETTER_LEAVING_RE);
             if (m) {
                 const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
                 if (dateZh) return "建议改用 " + m[1] + "，效果更佳且配额消耗更低，将于 " + dateZh + "下线.";
             }
-            m = valNorm.match(new RegExp("^(.+?)\\\\s+will\\\\s+be\\\\s+removed\\\\s+from\\\\s+Antigravity\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            m = valNorm.match(MODEL_REMOVED_ON_RE);
             if (m) {
                 const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
                 if (dateZh) return m[1] + " 将于 " + dateZh + "从 Antigravity 下线移除.";
             }
-            m = valNorm.match(new RegExp("^(.+?)\\\\.\\\\s+Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            m = valNorm.match(MODEL_DOT_LEAVING_RE);
             if (m) {
                 const dateZh = formatEnglishMonthDay(m[2], m[3], m[4]);
                 if (dateZh) {
@@ -5085,30 +5138,24 @@ function getDynamicProductUiTranslation(value, node = null) {
                     return pTrans.replace(/[.。]+$/, '') + "，将于 " + dateZh + "下线.";
                 }
             }
-            m = valNorm.match(new RegExp("^Leaving\\\\s+on\\\\s+" + monRe + "\\\\s+(\\\\d{1,2})(?:,\\\\s*(\\\\d{4}))?\\\\.?$", "i"));
+            m = valNorm.match(MODEL_LEAVING_ON_RE);
             if (m) {
                 const dateZh = formatEnglishMonthDay(m[1], m[2], m[3]);
                 if (dateZh) return "将于 " + dateZh + "下线.";
             }
         }
-        const labelMap = Object.assign({
-            'new': "新",
-            'fast': "快速",
-            'usage': "配额用量",
-            'leaving soon': "即将下线"
-        }, effortMap);
-        const tagMatch = valNorm.match(/^(Extra\\s+High|Very\\s+High|XHigh|Minimal|Leaving\\s+Soon|New|Fast|Usage|Low|Medium|High|Extra|Max)(?:\\s*[·•]\\s*(.+))?$/i);
+        const tagMatch = valNorm.match(MODEL_TAG_MATCH_RE);
         if (tagMatch) {
             const key = tagMatch[1].toLowerCase().replace(/\\s+/g, ' ');
             if (tagMatch[2] && (key === 'new' || key === 'fast' || key === 'usage' || key === 'leaving soon')) return null;
             if (!isInModelSelectorContext(node, key)) return null;
-            const baseTrans = labelMap[key];
+            const baseTrans = MODEL_LABEL_MAP[key];
             if (!baseTrans) return null;
             return tagMatch[2] ? baseTrans + " · " + tagMatch[2] : baseTrans;
         }
-        if (!isContentBodyContainer(node) && isInModelSelectorContext(node, 'effort')) {
-            const updated = replaceTrailingEffort(valNorm);
-            if (updated !== valNorm) return updated;
+        const updated = replaceTrailingModelEffort(valNorm);
+        if (updated !== valNorm && !isContentBodyContainer(node) && isInModelSelectorContext(node, 'effort')) {
+            return updated;
         }
         return null;
     }
@@ -5123,7 +5170,23 @@ function getDynamicProductUiTranslation(value, node = null) {
             .trim();
     }
 
+    const EMPTY_TOOL_ACTIVITY_CTX = Object.freeze({
+        inToolGroup: false,
+        inToolStep: false,
+        inElapsed: false,
+        inStepPlan: false,
+        inThinkingTrigger: false
+    });
+
     function isInToolActivityContext(node) {
+        const startEl = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        if (!startEl) return EMPTY_TOOL_ACTIVITY_CTX;
+        const cacheKey = getCacheEpochKey();
+        const cached = toolActivityContextCache.get(startEl);
+        if (cached && cached.key === cacheKey) {
+            return cached.res;
+        }
+
         const res = {
             inToolGroup: false,
             inToolStep: false,
@@ -5131,28 +5194,33 @@ function getDynamicProductUiTranslation(value, node = null) {
             inStepPlan: false,
             inThinkingTrigger: false
         };
-        let curr = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        let curr = startEl;
         for (let depth = 0; curr && depth < 18; depth++) {
             if (curr === document.body || curr === document.documentElement) break;
             const role = curr.getAttribute ? curr.getAttribute('role') : null;
             if (role === 'tooltip' || role === 'menu') {
+                toolActivityContextCache.set(startEl, { key: cacheKey, res });
                 return res;
             }
             const tag = curr.tagName ? curr.tagName.toUpperCase() : '';
             if (tag === 'CODE' || tag === 'PRE') {
-                return { inToolGroup: false, inToolStep: false, inElapsed: false, inStepPlan: false, inThinkingTrigger: false };
+                toolActivityContextCache.set(startEl, { key: cacheKey, res: EMPTY_TOOL_ACTIVITY_CTX });
+                return EMPTY_TOOL_ACTIVITY_CTX;
             }
             const cls = typeof curr.className === 'string' ? curr.className : '';
             if (/(?:^|\\s)(?:font-mono|prose|markdown)(?:\\s|$)/i.test(cls)) {
-                return { inToolGroup: false, inToolStep: false, inElapsed: false, inStepPlan: false, inThinkingTrigger: false };
+                toolActivityContextCache.set(startEl, { key: cacheKey, res: EMPTY_TOOL_ACTIVITY_CTX });
+                return EMPTY_TOOL_ACTIVITY_CTX;
             }
             const dataUri = curr.getAttribute ? curr.getAttribute('data-uri') : null;
             if (dataUri && /^file:\\/\\//i.test(dataUri)) {
-                return { inToolGroup: false, inToolStep: false, inElapsed: false, inStepPlan: false, inThinkingTrigger: false };
+                toolActivityContextCache.set(startEl, { key: cacheKey, res: EMPTY_TOOL_ACTIVITY_CTX });
+                return EMPTY_TOOL_ACTIVITY_CTX;
             }
             const testId = curr.getAttribute ? curr.getAttribute('data-testid') : null;
             if (testId === 'user-input-step' || testId === 'planner-response-text') {
-                return { inToolGroup: false, inToolStep: false, inElapsed: false, inStepPlan: false, inThinkingTrigger: false };
+                toolActivityContextCache.set(startEl, { key: cacheKey, res: EMPTY_TOOL_ACTIVITY_CTX });
+                return EMPTY_TOOL_ACTIVITY_CTX;
             }
             if (testId === 'conversation-view' || testId === 'agent-input-box' || testId === 'agent-response' || (curr.hasAttribute && curr.hasAttribute('data-step-list'))) {
                 break;
@@ -5161,7 +5229,7 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (testId === 'tool-group-collapsible' || testId === 'ephemeral-tool-status' || testId === 'progress-updates-collapsible') {
                 res.inToolGroup = true;
             }
-            if (curr.previousElementSibling && isToolGroupHeaderElement(curr.previousElementSibling)) {
+            if (!res.inToolGroup && curr.previousElementSibling && isToolGroupHeaderElement(curr.previousElementSibling)) {
                 res.inToolGroup = true;
             }
             if (testId === 'view-file-step' || testId === 'run-command-step' || testId === 'mcp-tool-step' || testId === 'browser-subagent-step' || (curr.hasAttribute && curr.hasAttribute('data-step-rows'))) {
@@ -5171,7 +5239,11 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (testId === 'step-plan-chip') res.inStepPlan = true;
             curr = curr.parentElement || (curr.getRootNode && curr.getRootNode().host) || null;
         }
-        return res;
+        const finalRes = (!res.inToolGroup && !res.inToolStep && !res.inElapsed && !res.inStepPlan && !res.inThinkingTrigger)
+            ? EMPTY_TOOL_ACTIVITY_CTX
+            : res;
+        toolActivityContextCache.set(startEl, { key: cacheKey, res: finalRes });
+        return finalRes;
     }
 
     function translateActivityHeaderClause(clause) {
@@ -5247,9 +5319,26 @@ function getDynamicProductUiTranslation(value, node = null) {
     const THOUGHT_FOR_RE = new RegExp('^Thought\\\\s+for\\\\s+(.+?)(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i');
     const THINKING_FOR_RE = new RegExp('^Thinking\\\\s+for\\\\s+([\\\\d\\\\w\\\\s,.<]+?)(?:\\\\s*(\\\\.{1,3}|…))?(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i');
     const TOOL_GROUP_HEADER_RE = new RegExp('^(.+?)(?:\\\\s*(' + EXPLORED_STATUS_SUFFIX + '))?$', 'i');
+    const ACTIVITY_THINKING_CANDIDATE_RE = /^(?:Thought\\b|Thinking\\b|Explored\\b|Exploring\\b|Ran\\b|Running\\b|Run$|Edited\\b|Editing\\b|Done$|Analyzed$|Analyzing$|Created(?:\\s+outline)?$|Creating$|Deleted$|Deleting$|Searched$|Searching\\b|Read\\b|Reading\\b|Listed$|Listing\\b|Viewed$|Rejected(?:\\s+sending\\b|$)|Canceled(?:\\s+(?:edit|creation|deletion)\\b|$)|Interrupted$|Errored$|Hook\\s|Waiting\\s+for\\s+command\\s|Sent\\s|Sending\\s|Suggested\\s+sending\\s|Error\\s+sending\\s|Show\\s+\\d+\\s+more$|[·•]?\\s*Exited\\s+with\\s+code\\b|\\d+(?:[hms](?:\\s|$)|\\/\\d+\\s+steps\\b|\\s+(?:chunks?|lines?\\s+above\\s+hidden)$))|Exited\\s+with\\s+code\\b|\\s+finished$/i;
+    const HOOK_EVENT_LABEL_MAP = {
+        "sessionstart": "会话启动",
+        "sessionend": "会话结束",
+        "preinvocation": "推理前",
+        "postinvocation": "推理后",
+        "pretooluse": "工具调用前",
+        "posttooluse": "工具调用后",
+        "stop": "结束前"
+    };
+    const ACTIVITY_SEND_ACTION_MAP = {
+        "sent": "已向命令发送",
+        "sending": "正在向命令发送",
+        "rejected sending": "已拒绝向命令发送",
+        "suggested sending": "建议向命令发送",
+        "error sending": "向命令发送失败: "
+    };
 
     function getActivityAndThinkingUiTranslation(node, valNorm) {
-        if (!valNorm || valNorm.length > 200) return null;
+        if (!valNorm || valNorm.length > 200 || !ACTIVITY_THINKING_CANDIDATE_RE.test(valNorm)) return null;
         const parentEl = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         if (parentEl && parentEl.hasAttribute && (parentEl.hasAttribute('data-slot-out') || parentEl.getAttribute('aria-hidden') === 'true')) {
             return null;
@@ -5338,15 +5427,6 @@ function getDynamicProductUiTranslation(value, node = null) {
                 return TOOL_STEP_PREFIX_MAP[valNorm];
             }
 
-            const HOOK_EVENT_LABEL_MAP = {
-                "sessionstart": "会话启动",
-                "sessionend": "会话结束",
-                "preinvocation": "推理前",
-                "postinvocation": "推理后",
-                "pretooluse": "工具调用前",
-                "posttooluse": "工具调用后",
-                "stop": "结束前"
-            };
             let m = valNorm.match(/^Hook\\s+Json\\s+(SessionStart|SessionEnd|PreInvocation|PostInvocation|PreToolUse|PostToolUse|Stop)$/i);
             if (m) {
                 const evLabel = HOOK_EVENT_LABEL_MAP[m[1].toLowerCase()] || m[1];
@@ -5401,15 +5481,8 @@ function getDynamicProductUiTranslation(value, node = null) {
 
             m = valNorm.match(/^(Sent|Sending|Rejected sending|Suggested sending|Error sending)\\s+(input|termination request)\\s+to\\s+command$/i);
             if (m) {
-                const actionMap = {
-                    "sent": "已向命令发送",
-                    "sending": "正在向命令发送",
-                    "rejected sending": "已拒绝向命令发送",
-                    "suggested sending": "建议向命令发送",
-                    "error sending": "向命令发送失败: "
-                };
                 const target = /^input$/i.test(m[2]) ? "输入" : "终止请求";
-                return (actionMap[m[1].toLowerCase()] || m[1]) + target;
+                return (ACTIVITY_SEND_ACTION_MAP[m[1].toLowerCase()] || m[1]) + target;
             }
 
             m = valNorm.match(/^(\\d+)\\s+chunks?$/i);
@@ -5614,15 +5687,30 @@ function getDynamicProductUiTranslation(value, node = null) {
         return 'skip_children';
     }
 
-    function isSwarmBoardDocument() {
+    const IS_PLUGIN_PROTOCOL = (() => {
         try {
-            if (globalThis.location?.protocol !== 'plugin:') return false;
-            return Boolean(
+            return globalThis.location?.protocol === 'plugin:';
+        } catch (e) {
+            return false;
+        }
+    })();
+    let swarmBoardDocCached = IS_PLUGIN_PROTOCOL ? null : false;
+    let swarmBoardDocEpoch = -1;
+
+    function isSwarmBoardDocument() {
+        if (!IS_PLUGIN_PROTOCOL) return false;
+        if (swarmBoardDocCached === true) return true;
+        if (swarmBoardDocCached === false && swarmBoardDocEpoch === domMutationEpoch) return false;
+        try {
+            const matched = Boolean(
                 document.getElementById('board')?.getAttribute('data-testid') === 'swarm-board' ||
                 document.getElementById('empty')?.getAttribute('data-testid') === 'swarm-empty-state' ||
                 document.getElementById('loading')?.getAttribute('data-testid') === 'swarm-loading' ||
                 (document.getElementById('tabbtn-feed') && document.getElementById('f-agent'))
             );
+            swarmBoardDocCached = matched;
+            swarmBoardDocEpoch = domMutationEpoch;
+            return matched;
         } catch (e) {
             return false;
         }
@@ -6201,14 +6289,28 @@ function getDynamicProductUiTranslation(value, node = null) {
         return null;
     }
 
-    function translateSwarmBoardElementAttributes(el) {
+    function translateSwarmBoardElementAttributes(el, onlyAttr = null) {
         if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
-        for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
+        if (el.hasAttributes && !el.hasAttributes()) return;
+        const attrs = onlyAttr ? [onlyAttr] : TRANSLATABLE_ATTRS;
+        let attrCache = translatedAttrValues.get(el);
+        for (let i = 0; i < attrs.length; i++) {
+            const attr = attrs[i];
             const v = el.getAttribute(attr);
             if (!v) continue;
+            if (attrCache && attrCache.get(attr) === v) continue;
+            if (!ASCII_LETTER_RE.test(v)) {
+                if (!attrCache) { attrCache = new Map(); translatedAttrValues.set(el, attrCache); }
+                attrCache.set(attr, v);
+                continue;
+            }
             const target = getSwarmBoardUiTranslation(el, norm(v), v, true, attr);
+            if (!attrCache) { attrCache = new Map(); translatedAttrValues.set(el, attrCache); }
             if (target && target !== v) {
+                attrCache.set(attr, target);
                 el.setAttribute(attr, target);
+            } else {
+                attrCache.set(attr, v);
             }
         }
     }
@@ -6276,13 +6378,14 @@ function getDynamicProductUiTranslation(value, node = null) {
             const firstChild = element.firstChild;
             if (!firstChild || firstChild.nodeType !== Node.TEXT_NODE) return false;
             const singleVal = firstChild.nodeValue || '';
-            if (singleVal.length <= 160) {
-                const activityTrans = getActivityAndThinkingUiTranslation(firstChild, norm(singleVal));
+            if (singleVal.length <= 160 && translatedValues.get(firstChild) !== singleVal && ACTIVITY_THINKING_CANDIDATE_RE.test(singleVal)) {
+                const singleNorm = norm(singleVal);
+                const activityTrans = getActivityAndThinkingUiTranslation(firstChild, singleNorm);
                 if (activityTrans) {
                     replaceTextNode(firstChild, activityTrans);
                     return 'skip_children';
                 }
-                if (isCollapsibleActivityHeader(singleVal)) {
+                if (isCollapsibleActivityHeader(singleNorm)) {
                     return 'skip_children';
                 }
             }
@@ -6590,7 +6693,10 @@ function getDynamicProductUiTranslation(value, node = null) {
         let current = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
         let optionRow = null;
         for (let depth = 0; current && depth < 6; depth++) {
-            const rowText = norm(current.textContent);
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
+            const rawRow = getBoundedTextContent(current, 24, normalized.length + 64);
+            if (rawRow === null) break;
+            const rowText = norm(rawRow);
             const isCompactLabelRow = rowText.endsWith(normalized)
                 && rowText.length <= normalized.length + 32;
             const isInteractive = isCompactLabelRow
@@ -6606,8 +6712,10 @@ function getDynamicProductUiTranslation(value, node = null) {
 
         current = optionRow.parentElement || (optionRow.getRootNode?.().host ?? null);
         for (let depth = 0; current && depth < 10; depth++) {
-            if (current === document.body || current === document.documentElement) break;
-            const cardText = norm(current.textContent);
+            if (current === document.body || current === document.documentElement || current.id === 'root') break;
+            const rawCard = getBoundedTextContent(current, 240, 4000);
+            if (rawCard === null) break;
+            const cardText = norm(rawCard);
             const hasProgress = /\\b\\d+\\s+of\\s+\\d+\\b/i.test(cardText);
             const hasActions = /(?:Skip|跳过)/i.test(cardText) && /(?:Continue|继续)/i.test(cardText);
             if (cardText.length <= 4000 && hasProgress && hasActions) return bilingualMatch[1].trim();
@@ -6859,9 +6967,15 @@ function getDynamicProductUiTranslation(value, node = null) {
         if (currentText.length <= 40 && !/[\\u4e00-\\u9fff]/.test(currentText) &&
             node.previousSibling &&
             node.parentElement && node.parentElement.childNodes && node.parentElement.childNodes.length >= 2 &&
-            getPrevText() === "所有计划任务均以") {
-            const model = currentText.replace(/[.。]+$/, '').trim();
-            if (model) return model + " 模型运行";
+            node.parentElement.childNodes.length <= 8) {
+            const ps = node.previousSibling;
+            const maybeSchedPrefix = ps.nodeType === Node.TEXT_NODE
+                ? (ps.nodeValue || '').includes("所有计划任务均以")
+                : (ps.tagName?.toUpperCase() !== 'SVG' && (getBoundedTextContent(ps, 4, 40) || '').includes("所有计划任务均以"));
+            if (maybeSchedPrefix && getPrevText() === "所有计划任务均以") {
+                const model = currentText.replace(/[.。]+$/, '').trim();
+                if (model) return model + " 模型运行";
+            }
         }
 
         if (/^[.。]$/.test(currentText) && /模型运行$/.test(getPrevText())) {
@@ -7031,15 +7145,16 @@ function getDynamicProductUiTranslation(value, node = null) {
             let prevNode = findPreviousTextNode(node);
             let prevText = prevNode ? norm(prevNode.nodeValue) : '';
             if (!prevText && node && node.previousSibling) {
-                prevText = norm(node.previousSibling.textContent || '');
+                prevText = norm(getBoundedTextContent(node.previousSibling, 16, 200) || '');
             }
             let nextNode = findNextTextNode(node);
             let nextText = nextNode ? norm(nextNode.nodeValue) : '';
             if (!nextText && node && node.nextSibling) {
-                nextText = norm(node.nextSibling.textContent || '');
+                nextText = norm(getBoundedTextContent(node.nextSibling, 16, 200) || '');
             }
             const parentEl = node && node.parentElement;
-            const parentText = parentEl ? (getBoundedTextContent(parentEl, 64, 2000) || norm(parentEl.textContent || '')) : '';
+            const rawParentText = parentEl ? getBoundedTextContent(parentEl, 64, 2000) : null;
+            const parentText = rawParentText !== null ? norm(rawParentText) : '';
             if ((/(?:Terms of Service|服务条款)/i.test(prevText) || /(?:Terms of Service|服务条款)/i.test(parentText)) &&
                 (/(?:Privacy Policy|隐私政策)/i.test(nextText) || /(?:Privacy Policy|隐私政策)/i.test(parentText))) {
                 return "及";
@@ -7065,67 +7180,119 @@ function getDynamicProductUiTranslation(value, node = null) {
         return null;
     }
 
-    function translateElementAttributes(node) {
+    // mode: 'full' (all dynamic + dict), 'editable' (vc + product + shortcut + dict), 'placeholder' (searching + placeholder-only product + dict)
+    function translateSingleElementAttr(node, attr, mode) {
+        const v = node.getAttribute(attr);
+        if (!v) return;
+        let attrCache = translatedAttrValues.get(node);
+        if (attrCache && attrCache.get(attr) === v) return;
+        if (!ASCII_LETTER_RE.test(v)) {
+            if (!attrCache) { attrCache = new Map(); translatedAttrValues.set(node, attrCache); }
+            attrCache.set(attr, v);
+            return;
+        }
+        const t = norm(v);
+        const tLower = t.toLowerCase();
+        let target = null;
+
+        if (mode === 'placeholder') {
+            const searchingTrans = getSearchingStatusTranslation(t);
+            if (searchingTrans && searchingTrans !== v) {
+                target = searchingTrans;
+            } else if (attr === 'placeholder' || attr === 'aria-placeholder' || attr === 'data-placeholder') {
+                if (!ATTR_DYNAMIC_OVERRIDE_KEYS.has(tLower) && node.getAttribute?.('data-testid') !== 'side-question-origin') {
+                    target = map.get(t) || lowerMap.get(tLower) || null;
+                }
+                if (!target) {
+                    target = getDynamicProductUiTranslation(t, node)
+                        || map.get(t)
+                        || lowerMap.get(tLower);
+                }
+            }
+        } else if (mode === 'editable') {
+            if (!ATTR_DYNAMIC_OVERRIDE_KEYS.has(tLower) && node.getAttribute?.('data-testid') !== 'side-question-origin') {
+                target = map.get(t) || lowerMap.get(tLower) || null;
+            }
+            if (!target) {
+                target = getVersionControlUiTranslation(t)
+                    || getDynamicProductUiTranslation(t, node)
+                    || translateWithShortcut(t)
+                    || map.get(t)
+                    || lowerMap.get(tLower);
+            }
+        } else {
+            if (!ATTR_DYNAMIC_OVERRIDE_KEYS.has(tLower) && node.getAttribute?.('data-testid') !== 'side-question-origin') {
+                target = map.get(t) || lowerMap.get(tLower) || null;
+            }
+            if (!target) {
+                const searchingTrans = getSearchingStatusTranslation(t);
+                if (searchingTrans && searchingTrans !== v) {
+                    target = searchingTrans;
+                } else {
+                    target = getVersionControlUiTranslation(t)
+                        || getDynamicSubagentStatusTranslation(t)
+                        || getDynamicProductUiTranslation(t, node)
+                        || getCompactCountLabelTranslation(t)
+                        || translateWithShortcut(t)
+                        || map.get(t)
+                        || lowerMap.get(tLower);
+                }
+            }
+        }
+
+        if (!attrCache) { attrCache = new Map(); translatedAttrValues.set(node, attrCache); }
+        if (target && target !== v) {
+            attrCache.set(attr, target);
+            node.setAttribute(attr, target);
+        } else {
+            attrCache.set(attr, v);
+        }
+    }
+
+    function translateElementAttributes(node, onlyAttr = null) {
         try {
             if (!node || node.nodeType !== Node.ELEMENT_NODE) return;
+            if (node.hasAttributes && !node.hasAttributes()) return;
+            if (onlyAttr) {
+                const cachedAttrs = translatedAttrValues.get(node);
+                if (cachedAttrs && cachedAttrs.get(onlyAttr) === node.getAttribute(onlyAttr)) return;
+            }
             if (isSwarmBoardDocument()) {
                 const swarmBlockedState = getElementBlockedState(node);
                 if (swarmBlockedState === 2) {
                     const tag = node.tagName ? node.tagName.toUpperCase() : '';
                     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SVG') {
-                        translateSwarmBoardElementAttributes(node);
+                        translateSwarmBoardElementAttributes(node, onlyAttr);
                     }
                     return;
                 }
                 if (swarmBlockedState === 0) {
-                    translateSwarmBoardElementAttributes(node);
+                    translateSwarmBoardElementAttributes(node, onlyAttr);
                 }
                 return;
             }
+            const attrs = onlyAttr ? [onlyAttr] : TRANSLATABLE_ATTRS;
             const blockedState = getElementBlockedState(node);
             if (blockedState === 2) {
                 const tag = node.tagName ? node.tagName.toUpperCase() : '';
                 if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SVG') {
                     const parentState = getElementBlockedState(node.parentElement);
-                    for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
-                        const v = node.getAttribute(attr);
-                        if (v) {
-                            const searchingTrans = getSearchingStatusTranslation(v);
-                            if (searchingTrans && searchingTrans !== v) {
-                                node.setAttribute(attr, searchingTrans);
-                            } else if (tag === 'INPUT' || tag === 'TEXTAREA' || parentState === 0) {
-                                const t = norm(v);
-                                const target = getVersionControlUiTranslation(t)
-                                    || getDynamicSubagentStatusTranslation(t)
-                                    || getDynamicProductUiTranslation(t, node)
-                                    || getCompactCountLabelTranslation(t)
-                                    || translateWithShortcut(t)
-                                    || map.get(t)
-                                    || lowerMap.get(t.toLowerCase());
-                                if (target && target !== v) node.setAttribute(attr, target);
-                            }
-                        }
+                    const allowFull = tag === 'INPUT' || tag === 'TEXTAREA' || parentState === 0;
+                    for (let i = 0; i < attrs.length; i++) {
+                        translateSingleElementAttr(node, attrs[i], allowFull ? 'full' : 'placeholder');
                     }
                 }
                 return;
             }
             if (node.getAttribute('contenteditable') === 'true') {
-                for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'aria-label', 'title', 'data-tooltip']) {
-                    const value = node.getAttribute(attr);
-                    if (!value) continue;
-                    const normalizedValue = norm(value);
-                    const target = getVersionControlUiTranslation(normalizedValue)
-                        || getDynamicProductUiTranslation(normalizedValue, node)
-                        || translateWithShortcut(normalizedValue)
-                        || map.get(normalizedValue)
-                        || lowerMap.get(normalizedValue.toLowerCase());
-                    if (target && target !== value) node.setAttribute(attr, target);
+                for (let i = 0; i < attrs.length; i++) {
+                    translateSingleElementAttr(node, attrs[i], 'editable');
                 }
                 return;
             }
             const attrRole = node.getAttribute ? node.getAttribute('role') : null;
             const attrTag = node.tagName ? node.tagName.toUpperCase() : '';
-            if (
+            const allowFull = (
                 blockedState === 0 ||
                 attrTag === 'BUTTON' ||
                 attrTag === 'SUMMARY' ||
@@ -7133,42 +7300,10 @@ function getDynamicProductUiTranslation(value, node = null) {
                 attrTag === 'INPUT' ||
                 attrTag === 'TEXTAREA' ||
                 (blockedState === 3 && (node.hasAttribute('data-tooltip') || node.hasAttribute('aria-label')))
-            ) {
-                for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
-                    const v = node.getAttribute(attr);
-                    if (v) {
-                        const searchingTrans = getSearchingStatusTranslation(v);
-                        if (searchingTrans && searchingTrans !== v) {
-                            node.setAttribute(attr, searchingTrans);
-                        } else {
-                            const t = norm(v);
-                            const target = getVersionControlUiTranslation(t)
-                                || getDynamicSubagentStatusTranslation(t)
-                                || getDynamicProductUiTranslation(t, node)
-                                || getCompactCountLabelTranslation(t)
-                                || translateWithShortcut(t)
-                                || map.get(t)
-                                || lowerMap.get(t.toLowerCase());
-                            if (target && target !== v) node.setAttribute(attr, target);
-                        }
-                    }
-                }
-            } else {
-                for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
-                    const v = node.getAttribute(attr);
-                    if (v) {
-                        const searchingTrans = getSearchingStatusTranslation(v);
-                        if (searchingTrans && searchingTrans !== v) {
-                            node.setAttribute(attr, searchingTrans);
-                        } else if (attr === 'placeholder' || attr === 'aria-placeholder' || attr === 'data-placeholder') {
-                            const t = norm(v);
-                            const target = getDynamicProductUiTranslation(t, node)
-                                || map.get(t)
-                                || lowerMap.get(t.toLowerCase());
-                            if (target && target !== v) node.setAttribute(attr, target);
-                        }
-                    }
-                }
+            );
+            const mode = allowFull ? 'full' : 'placeholder';
+            for (let i = 0; i < attrs.length; i++) {
+                translateSingleElementAttr(node, attrs[i], mode);
             }
         } catch (e) {}
     }
@@ -7268,7 +7403,7 @@ function getDynamicProductUiTranslation(value, node = null) {
                     return;
                 }
                 const prev = node.previousElementSibling;
-                if (!isKupaDeskOwnElement(node) && prev && prev.hasAttribute('data-ag-thought-header') && node.parentElement && hasOnlyThoughtHeaderAndBody(node.parentElement) && !containsToolActivityNode(node)) {
+                if (prev && prev.hasAttribute('data-ag-thought-header') && node.parentElement && hasOnlyThoughtHeaderAndBody(node.parentElement) && !containsToolActivityNode(node)) {
                     applyThoughtHardBlock(node);
                     if (hasModelRetryHint(node) && isPureThoughtSkipContext(node)) {
                         translateModelRetryInsideThought(node);
@@ -7299,17 +7434,10 @@ function getDynamicProductUiTranslation(value, node = null) {
                 }
                 if (node.getAttribute('contenteditable') === 'true') {
                     isBlocked = true;
-
-                    for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'aria-label', 'title', 'data-tooltip']) {
-                        const value = node.getAttribute(attr);
-                        if (!value) continue;
-                        const normalizedValue = norm(value);
-                        const target = getVersionControlUiTranslation(normalizedValue)
-                            || getDynamicProductUiTranslation(normalizedValue, node)
-                            || translateWithShortcut(normalizedValue)
-                            || map.get(normalizedValue)
-                            || lowerMap.get(normalizedValue.toLowerCase());
-                        if (target && target !== value) node.setAttribute(attr, target);
+                    if (!node.hasAttributes || node.hasAttributes()) {
+                        for (let i = 0; i < TRANSLATABLE_ATTRS.length; i++) {
+                            translateSingleElementAttr(node, TRANSLATABLE_ATTRS[i], 'editable');
+                        }
                     }
                 }
 
@@ -7334,26 +7462,11 @@ function getDynamicProductUiTranslation(value, node = null) {
                         }
                         return;
                     }
-                    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SVG') {
+                    if ((tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SVG') && (!node.hasAttributes || node.hasAttributes())) {
                         const parentBlocked = getElementBlockedState(node.parentElement) !== 0;
-                        for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
-                            const v = node.getAttribute(attr);
-                            if (v) {
-                                const searchingTrans = getSearchingStatusTranslation(v);
-                                if (searchingTrans && searchingTrans !== v) {
-                                    node.setAttribute(attr, searchingTrans);
-                                } else if (!parentBlocked || tag === 'INPUT' || tag === 'TEXTAREA' || attr === 'placeholder' || attr === 'data-placeholder' || attr === 'aria-placeholder') {
-                                    const t = norm(v);
-                                    const target = getVersionControlUiTranslation(t)
-                                        || getDynamicSubagentStatusTranslation(t)
-                                        || getDynamicProductUiTranslation(t, node)
-                                        || getCompactCountLabelTranslation(t)
-                                        || translateWithShortcut(t)
-                                        || map.get(t)
-                                        || lowerMap.get(t.toLowerCase());
-                                    if (target && target !== v) node.setAttribute(attr, target);
-                                }
-                            }
+                        const allowFull = !parentBlocked || tag === 'INPUT' || tag === 'TEXTAREA';
+                        for (let i = 0; i < TRANSLATABLE_ATTRS.length; i++) {
+                            translateSingleElementAttr(node, TRANSLATABLE_ATTRS[i], allowFull ? 'full' : 'placeholder');
                         }
                     }
                     return;
@@ -7399,41 +7512,15 @@ function getDynamicProductUiTranslation(value, node = null) {
                     if (specialRes !== 'skip_children') {
                         translateCombinedTextChildren(node);
                     }
-                    for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
-                        const v = node.getAttribute(attr);
-                        if (v) {
-                            const searchingTrans = getSearchingStatusTranslation(v);
-                            if (searchingTrans && searchingTrans !== v) {
-                                node.setAttribute(attr, searchingTrans);
-                            } else {
-                                const t = norm(v);
-                                const target = getVersionControlUiTranslation(t)
-                                    || getDynamicSubagentStatusTranslation(t)
-                                    || getDynamicProductUiTranslation(t, node)
-                                    || getCompactCountLabelTranslation(t)
-                                    || translateWithShortcut(t)
-                                    || map.get(t)
-                                    || lowerMap.get(t.toLowerCase());
-                               if (target && target !== v) node.setAttribute(attr, target);
-                            }
+                    if (!node.hasAttributes || node.hasAttributes()) {
+                        for (let i = 0; i < TRANSLATABLE_ATTRS.length; i++) {
+                            translateSingleElementAttr(node, TRANSLATABLE_ATTRS[i], 'full');
                         }
                     }
                     if (specialRes === 'skip_children') return;
-                } else {
-                    for (const attr of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title', 'aria-label', 'data-tooltip']) {
-                        const v = node.getAttribute(attr);
-                        if (v) {
-                            const searchingTrans = getSearchingStatusTranslation(v);
-                            if (searchingTrans && searchingTrans !== v) {
-                                node.setAttribute(attr, searchingTrans);
-                            } else if (attr === 'placeholder' || attr === 'aria-placeholder' || attr === 'data-placeholder') {
-                                const t = norm(v);
-                                const target = getDynamicProductUiTranslation(t, node)
-                                    || map.get(t)
-                                    || lowerMap.get(t.toLowerCase());
-                                if (target && target !== v) node.setAttribute(attr, target);
-                            }
-                        }
+                } else if (!node.hasAttributes || node.hasAttributes()) {
+                    for (let i = 0; i < TRANSLATABLE_ATTRS.length; i++) {
+                        translateSingleElementAttr(node, TRANSLATABLE_ATTRS[i], 'placeholder');
                     }
                 }
 
@@ -7506,11 +7593,13 @@ function getDynamicProductUiTranslation(value, node = null) {
                     return;
                 }
 
-                if (translateAttachmentMenuFolder(node, originalVal)) return;
-                if (translateAutomationNewButton(node, originalVal)) return;
-                if (translateSkillPickerNameTextNode(node, originalVal)) return;
-                if (translateUsedSkillNameTextNode(node, originalVal)) return;
-                if (translateCommitSummaryTextNode(node, originalVal)) return;
+                const origNorm = norm(originalVal);
+                if (translateAttachmentMenuFolder(node, origNorm)) return;
+                if (translateAutomationNewButton(node, origNorm)) return;
+                if (translateSkillPickerNameTextNode(node, origNorm)) return;
+                if (translateUsedSkillNameTextNode(node, origNorm)) return;
+                if (translateCommitSummaryTextNode(node, origNorm)) return;
+                const isSingleTextChild = Boolean(parentEl && (!parentEl.children || parentEl.children.length === 0) && parentEl.childNodes.length === 1);
                 if (!parentContainersScanned && translateSpecialContainers(parentEl)) return;
                 if (!parentContainersScanned && translateCombinedTextChildren(parentEl)) return;
 
@@ -7519,10 +7608,10 @@ function getDynamicProductUiTranslation(value, node = null) {
                 if (hasRecommended) {
                     newVal = newVal.replace(/^\\(Recommended\\)(?:\\s+|$)/i, '');
                 }
-                const valNorm = norm(newVal);
+                const valNorm = hasRecommended ? norm(newVal) : origNorm;
                 if (!valNorm) return;
 
-                if (!/[a-zA-Z]/.test(valNorm)) {
+                if (!ASCII_LETTER_RE.test(valNorm)) {
                     let dynNonAlpha = null;
                     if (/^[（(.。?]/.test(valNorm)) {
                         dynNonAlpha = translateFragmentedStatus(node, originalVal);
@@ -7559,14 +7648,16 @@ function getDynamicProductUiTranslation(value, node = null) {
 
                 const valLower = valNorm.toLowerCase();
 
-                if (isProtectedContextMenuUserItem(node)) return;
+                const menuState = inspectContextMenuNode(node);
+                if (menuState === 2) return;
 
+                const activityAlreadyChecked = isSingleTextChild && !hasRecommended && originalVal.length <= 160;
                 let dynRes;
-                if ((dynRes = getContextMenuDomTranslation(node, valNorm))) {
+                if (menuState === 1 && (dynRes = translateContextMenuLabel(valNorm, '')) !== valNorm) {
                     newVal = dynRes;
-                } else if ((dynRes = getActivityAndThinkingUiTranslation(node, valNorm))) {
+                } else if (!activityAlreadyChecked && (dynRes = getActivityAndThinkingUiTranslation(node, valNorm))) {
                     newVal = dynRes;
-                } else if (isCollapsibleActivityHeader(valNorm)) {
+                } else if (!activityAlreadyChecked && isCollapsibleActivityHeader(valNorm)) {
                     return;
                 } else if ((dynRes = getAutomationScheduleRowWordTranslation(node, valNorm)) || (dynRes = getWeekdayLetterTranslation(node, valNorm)) || (dynRes = getModelSelectorUiTranslation(node, valNorm))) {
                     newVal = dynRes;
@@ -8023,14 +8114,39 @@ function getDynamicProductUiTranslation(value, node = null) {
 
     const observer = new MutationObserver(mutations => {
         try {
+            let hasStructuralChange = false;
+            for (let i = 0; i < mutations.length; i++) {
+                const m = mutations[i];
+                if (m.type === 'childList' && ((m.addedNodes && m.addedNodes.length > 0) || (m.removedNodes && m.removedNodes.length > 0))) {
+                    hasStructuralChange = true;
+                    break;
+                }
+            }
+            if (hasStructuralChange) {
+                domMutationEpoch++;
+            }
             const visitedElements = new WeakSet();
-            for (const m of mutations) {
+            let seenAttrTargets = null;
+            for (let i = 0; i < mutations.length; i++) {
+                const m = mutations[i];
                 if (m.type === 'childList') {
                     for (const n of m.addedNodes) translateNode(n, false, visitedElements);
                 } else if (m.type === 'characterData') {
                     translateNode(m.target, false, visitedElements);
                 } else if (m.type === 'attributes') {
-                    translateElementAttributes(m.target);
+                    const attrName = m.attributeName || null;
+                    if (m.target) {
+                        if (!seenAttrTargets) seenAttrTargets = new Map();
+                        let seenAttrs = seenAttrTargets.get(m.target);
+                        if (!seenAttrs) {
+                            seenAttrs = new Set();
+                            seenAttrTargets.set(m.target, seenAttrs);
+                        }
+                        const dedupKey = attrName || '*';
+                        if (seenAttrs.has('*') || seenAttrs.has(dedupKey)) continue;
+                        seenAttrs.add(dedupKey);
+                        translateElementAttributes(m.target, attrName);
+                    }
                 }
             }
         } catch (e) {}
@@ -8260,9 +8376,16 @@ function getDynamicProductUiTranslation(value, node = null) {
         return label;
     }
 
-    function isProtectedContextMenuUserItem(node) {
-        if (!node) return false;
-        let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    // 0 = not in menu, 1 = in translatable menu, 2 = protected custom conversation-group menu item
+    function inspectContextMenuNode(node) {
+        if (!node) return 0;
+        const startEl = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+        if (!startEl) return 0;
+        const cacheKey = getCacheEpochKey();
+        const cached = menuContextCache.get(startEl);
+        if (cached && cached.key === cacheKey) return cached.state;
+
+        let curr = startEl;
         let inMenu = false;
         let itemTestId = '';
         for (let depth = 0; curr && depth < 6; depth++) {
@@ -8275,28 +8398,20 @@ function getDynamicProductUiTranslation(value, node = null) {
             }
             curr = curr.parentElement;
         }
-        return inMenu && Boolean(itemTestId && /^conversation-group-(?!s-|new$|remove$|create$)/i.test(itemTestId));
+        const state = !inMenu
+            ? 0
+            : ((itemTestId && /^conversation-group-(?!s-|new$|remove$|create$)/i.test(itemTestId)) ? 2 : 1);
+        menuContextCache.set(startEl, { key: cacheKey, state });
+        return state;
+    }
+
+    function isProtectedContextMenuUserItem(node) {
+        return inspectContextMenuNode(node) === 2;
     }
 
     function getContextMenuDomTranslation(node, valNorm) {
         if (!node || !valNorm) return null;
-        let curr = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-        let inMenu = false;
-        let itemTestId = '';
-        for (let depth = 0; curr && depth < 6; depth++) {
-            const role = curr.getAttribute ? curr.getAttribute('role') : null;
-            const tid = curr.getAttribute ? (curr.getAttribute('data-testid') || '') : '';
-            if (tid && !itemTestId) itemTestId = tid;
-            if (role === 'menu' || role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox') {
-                inMenu = true;
-                break;
-            }
-            curr = curr.parentElement;
-        }
-        if (!inMenu) return null;
-        if (itemTestId && /^conversation-group-(?!s-|new$|remove$|create$)/i.test(itemTestId)) {
-            return null;
-        }
+        if (inspectContextMenuNode(node) !== 1) return null;
         const translated = translateContextMenuLabel(valNorm, '');
         return translated !== valNorm ? translated : null;
     }
@@ -8339,8 +8454,8 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (!rk || !rootEl[rk]) return null;
             const queue = [rootEl[rk]];
             const seen = new Set();
-            while (queue.length && seen.size < 4000) {
-                const f = queue.shift();
+            for (let qi = 0; qi < queue.length && seen.size < 4000; qi++) {
+                const f = queue[qi];
                 if (!f || seen.has(f)) continue;
                 seen.add(f);
                 const val = f.memoizedProps && f.memoizedProps.value;
@@ -8390,14 +8505,20 @@ function getDynamicProductUiTranslation(value, node = null) {
             if (!rk || !rootEl[rk]) return 0;
             const queue = [rootEl[rk]];
             const seen = new Set();
+            const fnMatchCache = new WeakMap();
             let refreshed = 0;
-            while (queue.length && seen.size < 80000) {
-                const f = queue.shift();
+            for (let qi = 0; qi < queue.length && seen.size < 80000; qi++) {
+                const f = queue[qi];
                 if (!f || seen.has(f)) continue;
                 seen.add(f);
                 if (typeof f.type === 'function') {
-                    const src = Function.prototype.toString.call(f.type);
-                    if (src.includes('contextMenuSystem') && src.includes('useNativeMenu') && !(f.memoizedProps && f.memoizedProps.nativeOnly)) {
+                    let isWrapperFn = fnMatchCache.get(f.type);
+                    if (isWrapperFn === undefined) {
+                        const src = Function.prototype.toString.call(f.type);
+                        isWrapperFn = src.includes('contextMenuSystem') && src.includes('useNativeMenu');
+                        fnMatchCache.set(f.type, isWrapperFn);
+                    }
+                    if (isWrapperFn && !(f.memoizedProps && f.memoizedProps.nativeOnly)) {
                         let prev2Bool = false;
                         let prev1Bool = false;
                         for (let h = f.memoizedState, steps = 0; h && steps < 24; h = h.next, steps++) {
@@ -8436,6 +8557,7 @@ function getDynamicProductUiTranslation(value, node = null) {
 
     function enableDomContextMenuOverride(attempt = 0) {
         if (patchedFeatureRegistry || patchedRegistryProto) return true;
+        if (isSwarmBoardDocument()) return false;
         const found = findFeatureRegistryFromRoot();
         if (!found || !found.reg) {
             if (attempt < 15) {
@@ -8534,9 +8656,11 @@ function getDynamicProductUiTranslation(value, node = null) {
 
     globalThis.__agTranslateContextMenuItems = translateContextMenuItems;
 
+    let engineDestroyed = false;
     const origAttachShadow = Element.prototype.attachShadow;
     const patchedAttachShadow = function() {
         const sr = origAttachShadow.apply(this, arguments);
+        if (engineDestroyed) return sr;
         try {
             if (!this.hasAttribute || (!this.hasAttribute(SKIP_TRANSLATION_ATTR) && !this.hasAttribute('data-kupa-own'))) {
                 observer.observe(sr, obsOpts);
@@ -8547,6 +8671,7 @@ function getDynamicProductUiTranslation(value, node = null) {
     Element.prototype.attachShadow = patchedAttachShadow;
 
     const destroySelf = () => {
+        engineDestroyed = true;
         try { restoreNativeContextMenuOverride(); } catch (e) {}
         try { observer.disconnect(); } catch (e) {}
         try { document.removeEventListener('DOMContentLoaded', startEngine); } catch (e) {}
@@ -8582,1585 +8707,9 @@ ${SIGNATURE_END}`;
     return jsSource.replace("DICT_PLACEHOLDER", () => dictJson);
 }
 
-function removeMarkedBlocks(content, startMark, endMark) {
-    let cleaned = content;
-    let startIdx = cleaned.indexOf(startMark);
-    while (startIdx !== -1) {
-        const endIdx = cleaned.indexOf(endMark, startIdx + startMark.length);
-        if (endIdx === -1) break;
-        cleaned = cleaned.substring(0, startIdx) + cleaned.substring(endIdx + endMark.length);
-        startIdx = cleaned.indexOf(startMark);
-    }
-    return cleaned;
-}
-
-function cleanJsContent(content) {
-    const withoutLegacy = removeMarkedBlocks(content, LEGACY_SIGNATURE_START, LEGACY_SIGNATURE_END);
-    const withoutSig = removeMarkedBlocks(withoutLegacy, SIGNATURE_START, SIGNATURE_END);
-    return withoutSig.replace(
-        "showContextMenu: (items) => electron_1.ipcRenderer.invoke('window:show-context-menu', typeof globalThis.__agTranslateContextMenuItems === 'function' ? globalThis.__agTranslateContextMenuItems(items) : items),",
-        "showContextMenu: (items) => electron_1.ipcRenderer.invoke('window:show-context-menu', items),"
-    );
-}
-
-function cleanMenuJsContent(content) {
-    const withoutLegacy = removeMarkedBlocks(content, LEGACY_MENU_SIGNATURE_START, LEGACY_MENU_SIGNATURE_END);
-    return removeMarkedBlocks(withoutLegacy, MENU_SIGNATURE_START, MENU_SIGNATURE_END);
-}
-
-function cleanTrayJsContent(content) {
-    const withoutLegacy = removeMarkedBlocks(content, LEGACY_TRAY_SIGNATURE_START, LEGACY_TRAY_SIGNATURE_END);
-    return removeMarkedBlocks(withoutLegacy, TRAY_SIGNATURE_START, TRAY_SIGNATURE_END);
-}
-
-function cleanIpcHandlersJsContent(content) {
-    return removeMarkedBlocks(content, IPC_CONTEXT_MENU_SIGNATURE_START, IPC_CONTEXT_MENU_SIGNATURE_END);
-}
-
-function cleanMainJsContent(content) {
-    return removeMarkedBlocks(content, MAIN_SUBFRAME_SIGNATURE_START, MAIN_SUBFRAME_SIGNATURE_END)
-        .replace("await electron_1.dialog.showErrorBox('WSL 设置失败', msg);", "await electron_1.dialog.showErrorBox('WSL setup failed', msg);")
-        .replace("`未能将服务端安装至 WSL 分发版 \"${WSL_DISTRO}\"：\\n${err.message}`", "`Failed to install the server into WSL distro \"${WSL_DISTRO}\":\\n${err.message}`")
-        .replace("title: '未找到 WSL 发行版',", "title: 'WSL distro not found',")
-        .replace("message: `WSL 发行版 \"${WSL_DISTRO}\" 已不再安装.`,", "message: `The WSL distro \"${WSL_DISTRO}\" is no longer installed.`,")
-        .replace("detail: 'Antigravity 已改为在 Windows 上打开.',", "detail: 'Antigravity opened on Windows instead.',")
-        .replace("buttons: ['取消', '退出'],", "buttons: ['Cancel', 'Quit'],")
-        .replace("title: '确认退出',", "title: 'Confirm Quit',")
-        .replace("message: '确定要退出吗？',", "message: 'Are you sure you want to quit?',")
-        .replace("detail: '当前可能仍有智能体或后台任务正在运行.',", "detail: 'There may be agents or background tasks running.',");
-}
-
-function cleanUtilsJsContent(content) {
-    return removeMarkedBlocks(content, UTILS_SUBFRAME_SIGNATURE_START, UTILS_SUBFRAME_SIGNATURE_END);
-}
-
-let wasAppRunning = false;
-
-function getPosixTargetUid() {
-    const sudoUidText = String(process.env.SUDO_UID || '');
-    if (/^\d+$/.test(sudoUidText)) return Number(sudoUidText);
-    return typeof process.getuid === 'function' ? process.getuid() : null;
-}
-
-function getPosixProcessTable() {
-    try {
-        const stdout = child_process.execFileSync(
-            'ps',
-            ['-eo', 'pid=,ppid=,uid=,stat=,comm=,args='],
-            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
-        );
-        return stdout.split(/\r?\n/).map(line => {
-            const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/);
-            if (!match) return null;
-            return {
-                pid: Number(match[1]),
-                ppid: Number(match[2]),
-                uid: Number(match[3]),
-                stat: match[4],
-                comm: match[5],
-                args: match[6] || ''
-            };
-        }).filter(Boolean);
-    } catch (e) {
-        return [];
-    }
-}
-
-function isPosixAntigravityMainProcess(entry, targetUid = getPosixTargetUid()) {
-    if (targetUid !== null && entry.uid !== targetUid) return false;
-    if (/(?:^|\s)--type(?:=|\s)/i.test(entry.args)) return false;
-
-    const commBase = path.basename(entry.comm).toLowerCase();
-    if (commBase === 'antigravity') return true;
-
-    return /^\s*\/.*\/Antigravity\.app\/Contents\/MacOS\/Antigravity(?:\s|$)/i.test(entry.args);
-}
-
-function getPosixAntigravityMainProcesses(processTable = getPosixProcessTable()) {
-    const targetUid = getPosixTargetUid();
-    return processTable.filter(entry => isPosixAntigravityMainProcess(entry, targetUid));
-}
-
-function collectPosixProcessTreePids(processTable, rootPids) {
-    const collected = new Set(rootPids);
-    let changed = true;
-    while (changed) {
-        changed = false;
-        for (const entry of processTable) {
-            if (!collected.has(entry.ppid) || collected.has(entry.pid)) continue;
-            collected.add(entry.pid);
-            changed = true;
-        }
-    }
-    return collected;
-}
-
-function refreshPosixProcessTree(trackedPids) {
-    const processTable = getPosixProcessTable();
-    const expanded = collectPosixProcessTreePids(processTable, trackedPids);
-    for (const pid of expanded) trackedPids.add(pid);
-    return processTable.filter(entry => {
-        return trackedPids.has(entry.pid) && !entry.stat.toUpperCase().startsWith('Z');
-    });
-}
-
-function sleepSync(milliseconds) {
-    const waitArray = new Int32Array(new SharedArrayBuffer(4));
-    Atomics.wait(waitArray, 0, 0, milliseconds);
-}
-
-function signalPosixProcesses(processEntries, signal) {
-    for (const entry of processEntries) {
-        try {
-            process.kill(entry.pid, signal);
-        } catch (e) {
-            if (e.code !== 'ESRCH') {
-                console.warn("[警告] 无法向进程 " + entry.pid + " (" + entry.comm + ") 发送 " + signal + ": " + e.message);
-            }
-        }
-    }
-}
-
-function waitForPosixProcessTreeExit(trackedPids, timeoutMs) {
-    const deadline = Date.now() + timeoutMs;
-    let remaining = refreshPosixProcessTree(trackedPids);
-    while (remaining.length > 0 && Date.now() < deadline) {
-        sleepSync(100);
-        remaining = refreshPosixProcessTree(trackedPids);
-    }
-    return remaining;
-}
-
-function checkIfAppIsRunning() {
-    try {
-        if (process.platform === 'win32') {
-            const stdout = child_process.execSync('tasklist /fi "imagename eq Antigravity.exe" /nh', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-            return stdout.toLowerCase().includes('antigravity.exe');
-        } else {
-            const processTable = getPosixProcessTable();
-            if (processTable.length === 0) return true;
-            return getPosixAntigravityMainProcesses(processTable).length > 0;
-        }
-    } catch (e) {
-    }
-    return false;
-}
-
-function closeAntigravityProcesses() {
-    console.log("[1] 检测到 Antigravity 客户端正在运行，正在等待客户端完整退出...");
-    try {
-        if (process.platform === 'win32') {
-            child_process.execSync('taskkill /f /im Antigravity.exe /t >nul 2>nul');
-            sleepSync(1500);
-            return true;
-        }
-    } catch (e) {
-        console.error("[错误] 关闭 Antigravity 失败: " + e.message);
-        return false;
-    }
-
-    const platformLabel = process.platform === 'darwin' ? 'macOS' : 'Linux';
-    const processTable = getPosixProcessTable();
-    if (processTable.length === 0) {
-        console.error(`[错误] 无法读取 ${platformLabel} 进程列表，已停止汉化以避免覆盖运行中的客户端文件。`);
-        return false;
-    }
-    const mainProcesses = getPosixAntigravityMainProcesses(processTable);
-    if (mainProcesses.length === 0) return true;
-
-    const trackedPids = collectPosixProcessTreePids(
-        processTable,
-        mainProcesses.map(entry => entry.pid)
-    );
-    const mainPids = new Set(mainProcesses.map(entry => entry.pid));
-
-    signalPosixProcesses(mainProcesses, 'SIGTERM');
-    let remaining = waitForPosixProcessTreeExit(trackedPids, 10000);
-
-    if (remaining.length > 0) {
-        const remainingMainProcesses = remaining.filter(entry => mainPids.has(entry.pid));
-        if (remainingMainProcesses.length > 0) {
-            console.log("[等待] Antigravity 主进程仍在关闭，正在再次请求正常退出...");
-            signalPosixProcesses(remainingMainProcesses, 'SIGTERM');
-            remaining = waitForPosixProcessTreeExit(trackedPids, 5000);
-        }
-    }
-
-    if (remaining.length > 0 && !remaining.some(entry => mainPids.has(entry.pid))) {
-        console.log("[等待] 主程序已退出，正在关闭 " + remaining.length + " 个遗留后台进程...");
-        signalPosixProcesses(remaining, 'SIGTERM');
-        remaining = waitForPosixProcessTreeExit(trackedPids, 5000);
-    }
-
-    if (remaining.length > 0) {
-        const summary = remaining
-            .slice(0, 8)
-            .map(entry => entry.pid + " (" + entry.comm + ")")
-            .join(', ');
-        console.error("[错误] Antigravity 未能完整退出，已停止汉化以保护正在运行的客户端。");
-        console.error("[错误] 仍在运行: " + summary + (remaining.length > 8 ? ' ...' : ''));
-        console.error("[提示] 请确认客户端和相关后台任务已结束后重新运行安装脚本。");
-        return false;
-    }
-
-    console.log("[√] Antigravity 主程序及后台进程已完整退出。");
-    return true;
-}
-
-function detectInstallationDir(manualDir, options = {}) {
-    const quiet = Boolean(options && options.quiet);
-    const hasAntigravityResources = (candidate) => {
-        return fs.existsSync(path.join(candidate, "resources", "app.asar")) ||
-            fs.existsSync(path.join(candidate, "resources", "app.asar.bak")) ||
-            fs.existsSync(path.join(candidate, "app.asar")) ||
-            fs.existsSync(path.join(candidate, "app.asar.bak")) ||
-            fs.existsSync(path.join(candidate, "Contents", "Resources", "app.asar")) ||
-            fs.existsSync(path.join(candidate, "Contents", "Resources", "app.asar.bak")) ||
-            fs.existsSync(path.join(candidate, "resources", "app", "product.json"));
-    };
-
-    if (manualDir) {
-        if (fs.existsSync(manualDir)) {
-            let resolved = path.resolve(manualDir);
-            if (fs.statSync(resolved).isFile() && resolved.endsWith('app.asar')) {
-                resolved = path.dirname(resolved);
-            }
-            if (!hasAntigravityResources(resolved) && fs.statSync(resolved).isDirectory()) {
-                try {
-                    const subItems = fs.readdirSync(resolved);
-                    for (const sub of subItems) {
-                        const subPath = path.join(resolved, sub);
-                        if (fs.existsSync(subPath) && fs.statSync(subPath).isDirectory() && hasAntigravityResources(subPath)) {
-                            return path.resolve(subPath);
-                        }
-                    }
-                } catch (e) {}
-            }
-            return resolved;
-        } else {
-            if (quiet) return null;
-            console.error(`[错误] 手动指定的路径不存在: ${manualDir}`);
-            process.exit(1);
-        }
-    }
-
-    const candidates = [];
-    const seenCandidates = new Set();
-    const addCandidate = (candidate) => {
-        if (!candidate) return;
-        const normalized = path.resolve(candidate);
-        const key = process.platform === 'win32' ? normalized.toLowerCase() : normalized;
-        if (!seenCandidates.has(key)) {
-            candidates.push(normalized);
-            seenCandidates.add(key);
-        }
-    };
-
-    addCandidate(process.env.ANTIGRAVITY_INSTALL_DIR);
-    addCandidate(process.env.ANTIGRAVITY_HOME);
-
-    if (process.platform === 'win32') {
-        const registryRoots = [
-            'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-            'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-            'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
-        ];
-        for (const root of registryRoots) {
-            try {
-                const output = child_process.execSync(`reg query "${root}" /s /f Antigravity /d`, { encoding: 'utf-8', stdio: 'pipe' });
-                for (const line of output.split(/\r?\n/)) {
-                    const match = line.match(/^\s*(InstallLocation|DisplayIcon)\s+REG_\w+\s+(.+)$/i);
-                    if (!match) continue;
-                    let value = match[2].trim().replace(/^"|"$/g, '');
-                    if (/Antigravity\.exe/i.test(value)) {
-                        value = path.dirname(value);
-                    }
-                    addCandidate(value);
-                }
-            } catch (e) {
-            }
-        }
-        const driveLetters = ['C', 'D', 'E', 'F'];
-        for (const drive of driveLetters) {
-            addCandidate(`${drive}:\\Programs\\Antigravity`);
-            addCandidate(`${drive}:\\Antigravity`);
-        }
-        addCandidate("C:\\Program Files\\Antigravity");
-        addCandidate("C:\\Program Files (x86)\\Antigravity");
-        const localAppdata = process.env.LOCALAPPDATA;
-        if (localAppdata) {
-            addCandidate(path.join(localAppdata, 'antigravity'));
-            addCandidate(path.join(localAppdata, 'Programs', 'antigravity'));
-        }
-    } else if (process.platform === 'darwin') {
-        const homeDirs = [];
-        if (process.env.HOME) homeDirs.push(process.env.HOME);
-        if (process.env.SUDO_USER && process.env.SUDO_USER !== 'root') {
-            const sudoHome = path.join('/Users', process.env.SUDO_USER);
-            if (fs.existsSync(sudoHome) && !homeDirs.includes(sudoHome)) {
-                homeDirs.push(sudoHome);
-            }
-        }
-        addCandidate('/Applications/Antigravity.app');
-        for (const h of homeDirs) {
-            addCandidate(path.join(h, 'Applications', 'Antigravity.app'));
-        }
-        try {
-            const mdfindOut = child_process.execSync('mdfind "kMDItemFSName == \'Antigravity.app\'" 2>/dev/null', { encoding: 'utf-8' });
-            for (const line of mdfindOut.split(/\r?\n/)) {
-                const trimmed = line.trim();
-                if (trimmed && !trimmed.includes('/.Trash') && !trimmed.includes('/.Trashes') && !trimmed.startsWith('/Volumes/')) {
-                    addCandidate(trimmed);
-                }
-            }
-        } catch (e) {}
-    } else {
-        const homeDirs = [];
-        if (process.env.HOME) homeDirs.push(process.env.HOME);
-        if (process.env.SUDO_USER && process.env.SUDO_USER !== 'root') {
-            let sudoHome = '';
-            try {
-                const getent = child_process.execSync(`getent passwd "${process.env.SUDO_USER}" 2>/dev/null`, { encoding: 'utf-8' }).trim();
-                if (getent) {
-                    const parts = getent.split(':');
-                    if (parts.length >= 6 && parts[5]) {
-                        sudoHome = parts[5];
-                    }
-                }
-            } catch (e) {}
-            if (!sudoHome) {
-                sudoHome = path.join('/home', process.env.SUDO_USER);
-            }
-            if (fs.existsSync(sudoHome) && !homeDirs.includes(sudoHome)) {
-                homeDirs.push(sudoHome);
-            }
-        }
-
-        const isRunningAsRoot = typeof process.getuid === 'function' && process.getuid() === 0;
-
-        const addHomeCandidates = () => {
-            for (const homeDir of homeDirs) {
-                addCandidate(path.join(homeDir, '.local', 'share', 'antigravity'));
-                addCandidate(path.join(homeDir, '.local', 'share', 'Antigravity'));
-                addCandidate(path.join(homeDir, 'antigravity'));
-                addCandidate(path.join(homeDir, 'Antigravity'));
-                addCandidate(path.join(homeDir, '.local', 'share', 'flatpak', 'app', 'com.antigravity', 'current', 'active', 'files', 'share', 'antigravity'));
-            }
-            for (const homeDir of homeDirs) {
-                const userDesktopFiles = [
-                    path.join(homeDir, '.local', 'share', 'applications', 'antigravity.desktop'),
-                    path.join(homeDir, '.local', 'share', 'applications', 'Antigravity.desktop')
-                ];
-                for (const df of userDesktopFiles) {
-                    if (fs.existsSync(df)) {
-                        try {
-                            const content = fs.readFileSync(df, 'utf-8');
-                            const execMatch = content.match(/^Exec=(.*)$/m);
-                            if (execMatch && execMatch[1]) {
-                                let execPath = execMatch[1].trim().split(/\s+/)[0].replace(/^"|"$/g, '');
-                                if (fs.existsSync(execPath)) {
-                                    try { execPath = fs.realpathSync(execPath); } catch (e) {}
-                                    addCandidate(path.dirname(execPath));
-                                }
-                            }
-                        } catch (e) {}
-                    }
-                }
-            }
-        };
-
-        const addSystemCandidates = () => {
-            try {
-                const whichOut = child_process.execSync(
-                    'command -v antigravity 2>/dev/null || which antigravity 2>/dev/null || command -v agy 2>/dev/null || which agy 2>/dev/null || command -v Antigravity 2>/dev/null || which Antigravity 2>/dev/null',
-                    { encoding: 'utf-8' }
-                ).trim();
-                if (whichOut && fs.existsSync(whichOut)) {
-                    let realP = whichOut;
-                    try { realP = fs.realpathSync(whichOut); } catch (e) {}
-                    addCandidate(path.dirname(realP));
-                    try {
-                        const fileContent = fs.readFileSync(realP, 'utf-8');
-                        const scriptMatch = fileContent.match(/(?:\/opt|\/usr|\/home\/[^\s'"]+)\/[^\s'"]*antigravity[^\s'"]*/i);
-                        if (scriptMatch && fs.existsSync(scriptMatch[0])) {
-                            let target = scriptMatch[0];
-                            try { target = fs.realpathSync(target); } catch (e) {}
-                            addCandidate(fs.statSync(target).isDirectory() ? target : path.dirname(target));
-                        }
-                    } catch (e) {}
-                }
-            } catch (e) {}
-
-            const desktopFiles = [
-                '/usr/share/applications/antigravity.desktop',
-                '/usr/share/applications/Antigravity.desktop',
-                '/usr/local/share/applications/antigravity.desktop',
-                '/usr/local/share/applications/Antigravity.desktop'
-            ];
-            for (const df of desktopFiles) {
-                if (fs.existsSync(df)) {
-                    try {
-                        const content = fs.readFileSync(df, 'utf-8');
-                        const execMatch = content.match(/^Exec=(.*)$/m);
-                        if (execMatch && execMatch[1]) {
-                            let execPath = execMatch[1].trim().split(/\s+/)[0].replace(/^"|"$/g, '');
-                            if (fs.existsSync(execPath)) {
-                                try { execPath = fs.realpathSync(execPath); } catch (e) {}
-                                addCandidate(path.dirname(execPath));
-                            }
-                        }
-                    } catch (e) {}
-                }
-            }
-
-            addCandidate('/opt/antigravity/Antigravity-x64');
-            addCandidate('/opt/antigravity/antigravity-x64');
-            addCandidate('/opt/Antigravity/Antigravity-x64');
-            addCandidate('/opt/antigravity');
-            addCandidate('/opt/Antigravity');
-            addCandidate('/usr/local/share/antigravity');
-            addCandidate('/usr/local/share/Antigravity');
-            addCandidate('/usr/share/antigravity');
-            addCandidate('/usr/share/Antigravity');
-            addCandidate('/usr/lib/antigravity');
-            addCandidate('/usr/lib/Antigravity');
-            addCandidate('/snap/antigravity/current');
-            addCandidate('/snap/antigravity/current/usr/share/antigravity');
-            addCandidate('/var/lib/flatpak/app/com.antigravity/current/active/files/share/antigravity');
-        };
-
-        if (isRunningAsRoot) {
-            addSystemCandidates();
-            addHomeCandidates();
-        } else {
-            addHomeCandidates();
-            addSystemCandidates();
-        }
-    }
-
-    for (const p of candidates) {
-        if (fs.existsSync(p)) {
-            if (hasAntigravityResources(p)) {
-                if (!quiet) console.log(`[探测] 成功自动识别到 Antigravity 安装目录: ${p}`);
-                return path.resolve(p);
-            }
-            try {
-                if (fs.statSync(p).isDirectory()) {
-                    const subItems = fs.readdirSync(p);
-                    for (const sub of subItems) {
-                        const subPath = path.join(p, sub);
-                        if (fs.existsSync(subPath) && fs.statSync(subPath).isDirectory() && hasAntigravityResources(subPath)) {
-                            if (!quiet) console.log(`[探测] 成功自动识别到 Antigravity 安装目录: ${subPath}`);
-                            return path.resolve(subPath);
-                        }
-                    }
-                }
-            } catch (e) {}
-        }
-    }
-
-    if (quiet) return null;
-    console.error("[错误] 未找到默认安装目录，请使用 --install-dir 手动指定您的安装路径！");
-    process.exit(1);
-}
-
-function runCommandSync(cmd, args) {
-    try {
-        if (Array.isArray(args)) {
-            const res = child_process.spawnSync(cmd, args, { encoding: 'utf-8', stdio: 'pipe' });
-            if (res.error) throw res.error;
-            return {
-                success: res.status === 0,
-                stdout: res.stdout || '',
-                stderr: res.stderr || ''
-            };
-        }
-        const out = child_process.execSync(cmd, { encoding: 'utf-8', stdio: 'pipe' });
-        return { success: true, stdout: out, stderr: '' };
-    } catch (e) {
-        return { success: false, stdout: e.stdout || '', stderr: e.stderr || e.message };
-    }
-}
-
-function reportWritePermissionError(resourcesDir, error, action, entryScript = 'install.sh') {
-    const detail = error && (error.code || error.message);
-    console.error(`\n[权限不足] 无法${action} Antigravity 安装目录: ${resourcesDir}`);
-    if (detail) console.error(`[详情] ${detail}`);
-
-    if (process.platform === 'win32') {
-        console.error("[提示] 请右键安装脚本并选择“以管理员身份运行”，然后重试。");
-    } else {
-        console.error("[提示] 此安装位于系统目录，需要管理员权限。请完全退出客户端后，在汉化包目录运行：");
-        console.error(`  sudo ./${entryScript}`);
-    }
-}
-
-function findMacAppBundle(resourcesDir) {
-    if (!resourcesDir) return null;
-    let current = path.resolve(resourcesDir);
-    while (current && current !== path.dirname(current)) {
-        if (current.toLowerCase().endsWith('.app') && fs.existsSync(current)) {
-            return current;
-        }
-        current = path.dirname(current);
-    }
-    return null;
-}
-
-function canWriteAntigravityResources(resourcesDir, entryScript) {
-    const asarPath = path.join(resourcesDir, "app.asar");
-    const bakPath = path.join(resourcesDir, "app.asar.bak");
-    if (!fs.existsSync(asarPath) && !fs.existsSync(bakPath)) return true;
-
-    try {
-        fs.accessSync(resourcesDir, fs.constants.W_OK | fs.constants.X_OK);
-        if (fs.existsSync(asarPath)) {
-            fs.accessSync(asarPath, fs.constants.R_OK | fs.constants.W_OK);
-        }
-        if (fs.existsSync(bakPath)) {
-            fs.accessSync(bakPath, fs.constants.R_OK | fs.constants.W_OK);
-        }
-        if (process.platform === 'darwin') {
-            const targetApp = findMacAppBundle(resourcesDir);
-            if (targetApp) {
-                fs.accessSync(targetApp, fs.constants.W_OK | fs.constants.X_OK);
-            }
-        }
-        return true;
-    } catch (e) {
-        reportWritePermissionError(resourcesDir, e, '写入', entryScript);
-        return false;
-    }
-}
-
-function resignAppOnMac(resourcesDir) {
-    if (process.platform !== 'darwin') return true;
-
-    let targetApp = findMacAppBundle(resourcesDir);
-    if (!targetApp) {
-        console.warn("[警告] 未能识别到 Antigravity.app 目录结构，跳过 macOS 重签名。");
-        return true;
-    }
-    try {
-        targetApp = fs.realpathSync(targetApp);
-    } catch (e) {}
-
-    console.log(`[签名] 正在清理 macOS 隔离属性并执行自签名: ${targetApp}`);
-    const xattrRes = runCommandSync('xattr', ['-cr', targetApp]);
-    if (!xattrRes.success) {
-        console.warn(`[警告] 清理 quarantine 属性时出现提示: ${xattrRes.stderr || xattrRes.stdout}`);
-    }
-
-    // 由内而外（Inside-Out）优先重签内部 Frameworks / Dylibs / Helpers，
-    // 嵌套的 .framework 与 .app 需带上 --deep 确保其内部动态库及辅助程序完成签名，
-    // 避免顶层签名时遗留旧签名导致 dyld 报签名/校验不一致。
-    const frameworksDir = path.join(targetApp, 'Contents', 'Frameworks');
-    if (fs.existsSync(frameworksDir)) {
-        try {
-            const entries = fs.readdirSync(frameworksDir);
-            for (const entry of entries) {
-                const fullPath = path.join(frameworksDir, entry);
-                if (entry.endsWith('.framework') || entry.endsWith('.app')) {
-                    const res = runCommandSync('codesign', ['--force', '--deep', '--sign', '-', fullPath]);
-                    if (!res.success) {
-                        console.warn(`[警告] 重签内部组件 ${entry} 出现提示: ${res.stderr || res.stdout}`);
-                    }
-                } else if (entry.endsWith('.dylib')) {
-                    const res = runCommandSync('codesign', ['--force', '--sign', '-', fullPath]);
-                    if (!res.success) {
-                        console.warn(`[警告] 重签内部动态库 ${entry} 出现提示: ${res.stderr || res.stdout}`);
-                    }
-                }
-            }
-        } catch (e) {
-            console.warn(`[警告] 遍历 Frameworks 目录失败: ${e.message}`);
-        }
-    }
-
-    // 注意：绝不能传入 --preserve-metadata=flags,runtime！
-    // 否则会保留 Hardened Runtime（硬化运行时），而硬化运行时默认强制执行 Library Validation（库校验）；
-    // 在本地自签名（ad-hoc，-）缺少 Apple Team ID 的情况下，dyld 会因 Team ID 不一致在启动阶段直接终止进程闪退（SIGABRT）。
-    const signRes = runCommandSync('codesign', [
-        '--force',
-        '--deep',
-        '--sign',
-        '-',
-        targetApp
-    ]);
-    if (!signRes.success) {
-        console.error(`[错误] macOS 应用签名失败。`);
-        console.error(`详情: ${signRes.stderr}\n${signRes.stdout}`);
-        console.error(`[提示] 请检查是否已安装 Xcode Command Line Tools (xcode-select --install)。`);
-        return false;
-    }
-
-    console.log(`[√] macOS 应用自签名成功！`);
-    return true;
-}
-
-class AsarArchive {
-    static align4(n) {
-        return (n + 3) & ~3;
-    }
-
-    static readHeader(asarPath) {
-        const fd = fs.openSync(asarPath, 'r');
-        try {
-            const sizeBuf = Buffer.alloc(8);
-            fs.readSync(fd, sizeBuf, 0, 8, 0);
-
-            const headerSize = sizeBuf.readUInt32LE(4);
-            const headerBuf = Buffer.alloc(headerSize);
-            fs.readSync(fd, headerBuf, 0, headerSize, 8);
-
-            const jsonLen = headerBuf.readUInt32LE(4);
-            const jsonStr = headerBuf.slice(8, 8 + jsonLen).toString('utf8');
-            const header = JSON.parse(jsonStr);
-            const baseOffset = 8 + headerSize;
-            return { header, baseOffset, headerSize, jsonLen };
-        } finally {
-            fs.closeSync(fd);
-        }
-    }
-
-    static createHeaderBuffer(headerJson) {
-        const jsonBuf = Buffer.from(headerJson, 'utf8');
-        const jsonLen = jsonBuf.length;
-        const alignedJsonLen = this.align4(jsonLen);
-
-        const headerPayloadSize = 4 + alignedJsonLen;
-        const headerBuf = Buffer.alloc(4 + headerPayloadSize);
-        headerBuf.writeUInt32LE(headerPayloadSize, 0);
-        headerBuf.writeUInt32LE(jsonLen, 4);
-        jsonBuf.copy(headerBuf, 8);
-
-        const sizeBuf = Buffer.alloc(8);
-        sizeBuf.writeUInt32LE(4, 0);
-        sizeBuf.writeUInt32LE(headerBuf.length, 4);
-
-        return Buffer.concat([sizeBuf, headerBuf]);
-    }
-
-    static readFile(sourceAsar, relPath) {
-        const { header, baseOffset } = this.readHeader(sourceAsar);
-        const parts = relPath.replace(/\\/g, '/').split('/');
-        let cur = header.files;
-        for (const p of parts) {
-            if (!cur || !cur[p]) return null;
-            cur = cur[p].files ? cur[p].files : cur[p];
-        }
-        if (cur.unpacked) {
-            const unpackedPath = path.join(`${sourceAsar}.unpacked`, ...parts);
-            if (fs.existsSync(unpackedPath)) return fs.readFileSync(unpackedPath);
-            return null;
-        }
-        if (cur.offset === undefined || cur.size === undefined) return null;
-        const fd = fs.openSync(sourceAsar, 'r');
-        try {
-            const buf = Buffer.alloc(cur.size);
-            fs.readSync(fd, buf, 0, cur.size, baseOffset + parseInt(cur.offset));
-            return buf;
-        } finally {
-            fs.closeSync(fd);
-        }
-    }
-
-    static patchArchive(sourceAsar, targetAsar, filePatches) {
-        const { header, baseOffset } = this.readHeader(sourceAsar);
-        const srcFd = fs.openSync(sourceAsar, 'r');
-        let destFd = null;
-
-        try {
-            const fileEntries = [];
-            function walk(dir, currentPath) {
-                for (const [name, entry] of Object.entries(dir)) {
-                    const fullPath = currentPath ? `${currentPath}/${name}` : name;
-                    if (entry.files) {
-                        walk(entry.files, fullPath);
-                    } else {
-                        fileEntries.push({ path: fullPath, entry });
-                    }
-                }
-            }
-            walk(header.files, '');
-
-            const existingPaths = new Set(fileEntries.map(f => f.path));
-            const packedFiles = fileEntries.filter(f => !f.entry.unpacked && f.entry.offset !== undefined);
-            packedFiles.sort((a, b) => parseInt(a.entry.offset) - parseInt(b.entry.offset));
-
-            for (const item of packedFiles) {
-                item.oldOffset = parseInt(item.entry.offset);
-                item.oldSize = item.entry.size;
-                const patch = filePatches[item.path];
-                if (patch !== undefined && patch !== null) {
-                    const patchBuf = Buffer.isBuffer(patch) ? patch : Buffer.from(patch, 'utf8');
-                    item.patchBuffer = patchBuf;
-                    item.entry.size = patchBuf.length;
-                }
-            }
-
-            for (const [rawPatchPath, patch] of Object.entries(filePatches)) {
-                const patchPath = rawPatchPath.replace(/\\/g, '/').replace(/^\/+/, '');
-                if (!patchPath || existingPaths.has(patchPath) || patch === undefined || patch === null) continue;
-                const parts = patchPath.split('/');
-                let dir = header.files;
-                for (let i = 0; i < parts.length - 1; i++) {
-                    const seg = parts[i];
-                    if (!dir[seg] || !dir[seg].files) {
-                        dir[seg] = { files: {} };
-                    }
-                    dir = dir[seg].files;
-                }
-                const fileName = parts[parts.length - 1];
-                const patchBuf = Buffer.isBuffer(patch) ? patch : Buffer.from(patch, 'utf8');
-                const newEntry = { size: patchBuf.length, offset: '0' };
-                dir[fileName] = newEntry;
-                existingPaths.add(patchPath);
-                packedFiles.push({
-                    path: patchPath,
-                    entry: newEntry,
-                    oldOffset: 0,
-                    oldSize: 0,
-                    patchBuffer: patchBuf
-                });
-            }
-
-            let currentOffset = BigInt(0);
-            for (const item of packedFiles) {
-                item.entry.offset = currentOffset.toString();
-                currentOffset += BigInt(item.entry.size);
-            }
-
-            const newHeaderBuf = this.createHeaderBuffer(JSON.stringify(header));
-            destFd = fs.openSync(targetAsar, 'w');
-            fs.writeSync(destFd, newHeaderBuf, 0, newHeaderBuf.length, 0);
-
-            let writePos = newHeaderBuf.length;
-            const copyBufSize = 256 * 1024;
-            const copyBuf = Buffer.alloc(copyBufSize);
-
-            for (const item of packedFiles) {
-                if (item.patchBuffer) {
-                    fs.writeSync(destFd, item.patchBuffer, 0, item.patchBuffer.length, writePos);
-                    writePos += item.patchBuffer.length;
-                } else {
-                    let remaining = item.oldSize;
-                    let readPos = baseOffset + item.oldOffset;
-                    while (remaining > 0) {
-                        const toRead = Math.min(remaining, copyBufSize);
-                        fs.readSync(srcFd, copyBuf, 0, toRead, readPos);
-                        fs.writeSync(destFd, copyBuf, 0, toRead, writePos);
-                        readPos += toRead;
-                        writePos += toRead;
-                        remaining -= toRead;
-                    }
-                }
-            }
-        } finally {
-            if (srcFd) fs.closeSync(srcFd);
-            if (destFd) fs.closeSync(destFd);
-        }
-    }
-}
-
-function installLocalization(resourcesDir) {
-    const asarPath = path.join(resourcesDir, "app.asar");
-    const bakPath = path.join(resourcesDir, "app.asar.bak");
-
-    if (!fs.existsSync(asarPath) && !fs.existsSync(bakPath)) {
-        console.error(`[错误] 未在资源目录中找到 app.asar: ${resourcesDir}`);
-        return false;
-    }
-
-    if (!fs.existsSync(bakPath)) {
-        console.log(`[备份] 正在创建官方原始包备份: app.asar.bak ...`);
-        try {
-            fs.copyFileSync(asarPath, bakPath);
-            console.log(`[备份] 备份成功！`);
-        } catch (e) {
-            if (e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS') {
-                reportWritePermissionError(resourcesDir, e, '备份到');
-            } else {
-                console.error(`[错误] 创建 app.asar.bak 备份失败: ${e.message}`);
-            }
-            return false;
-        }
-    }
-
-    const sourceAsar = fs.existsSync(bakPath) ? bakPath : asarPath;
-    console.log(`[读取] 正在解析应用包元数据...`);
-
-    const filePatches = {};
-
-    // 1. dist/preload.js
-    const preloadBuf = AsarArchive.readFile(sourceAsar, "dist/preload.js");
-    if (!preloadBuf) {
-        console.error(`[错误] 未能在应用包中找到 dist/preload.js`);
-        return false;
-    }
-
-    console.log(`[修改] 正在向 preload.js 注入汉化代码...`);
-    const content = preloadBuf.toString('utf-8');
-    const cleanedContent = cleanJsContent(content).replace(
-        "showContextMenu: (items) => electron_1.ipcRenderer.invoke('window:show-context-menu', items),",
-        "showContextMenu: (items) => electron_1.ipcRenderer.invoke('window:show-context-menu', typeof globalThis.__agTranslateContextMenuItems === 'function' ? globalThis.__agTranslateContextMenuItems(items) : items),"
-    );
-    const translationJs = generateJs();
-    const subframeLocalizationJs = `"use strict";
-(() => {
-    try {
-        const g = globalThis;
-        const protocol = g.location && typeof g.location.protocol === 'string' ? g.location.protocol : '';
-        if (protocol !== 'plugin:') return;
-        let isTopFrame = false;
-        try {
-            isTopFrame = Boolean(g.top && g.self && g.top === g.self);
-        } catch (e) {
-            isTopFrame = false;
-        }
-        if (isTopFrame) return;
-        if (g.__agSubframeLocalizationInstalled) return;
-        g.__agSubframeLocalizationInstalled = true;
-    } catch (e) {
-        return;
-    }
-${translationJs}
-})();
-`;
-
-    try {
-        new vm.Script(translationJs);
-        new vm.Script(subframeLocalizationJs);
-    } catch (syntaxErr) {
-        console.error(`[致命错误] 生成的汉化注入脚本存在语法错误，已中止注入以避免客户端崩溃: ${syntaxErr.message}`);
-        console.error(syntaxErr.stack);
-        return false;
-    }
-
-    filePatches["dist/preload.js"] = cleanedContent + "\n" + translationJs;
-    console.log(`[修改] preload.js 注入成功！`);
-
-    // 2. dist/menu.js
-    const menuBuf = AsarArchive.readFile(sourceAsar, "dist/menu.js");
-    if (menuBuf) {
-        console.log(`[修改] 正在向 menu.js 注入菜单汉化代码...`);
-        let menuContent = menuBuf.toString('utf-8');
-        const menuCleaned = cleanMenuJsContent(menuContent);
-        const menuTranslationJs = `
-    ${MENU_SIGNATURE_START}
-    const translations = {
-        'File': '文件',
-        'Edit': '编辑',
-        'Workspace': '工作区',
-        'View': '视图',
-        'Window': '窗口',
-        'Help': '帮助',
-        'New Window': '新建窗口',
-        'Create Project': '创建项目',
-        'Command Palette': '命令面板',
-        'Docs': '文档',
-        'Check for Updates': '检查更新',
-        'Toggle Developer Tools': '切换开发者工具',
-        'Undo': '撤销',
-        'Redo': '重做',
-        'Cut': '剪切',
-        'Copy': '复制',
-        'Paste': '粘贴',
-        'Select All': '全选',
-        'Minimize': '最小化',
-        'Maximize': '最大化',
-        'Close': '关闭',
-        'Zoom': '缩放',
-        'Actual Size': '实际大小',
-        'Reset Zoom': '重置缩放',
-        'Zoom In': '放大',
-        'Zoom Out': '缩小',
-        'Toggle Full Screen': '切换全屏',
-        'Version': '版本',
-        'About Antigravity': '关于 Antigravity',
-        'Services': '服务',
-        'Hide Antigravity': '隐藏 Antigravity',
-        'Hide Others': '隐藏其他',
-        'Show All': '显示全部',
-        'Quit Antigravity': '退出 Antigravity',
-        'Quit': '退出',
-        'Connect to WSL': '连接至 WSL',
-        'Reopen Locally': '在本地重新打开'
-    };
-    function translateMenu(items) {
-        for (const item of items) {
-            let label = item.label || '';
-            let mnemonic = '';
-            let cleanLabel = label;
-            const m = label.match(/&([a-zA-Z])/);
-            if (m) {
-                mnemonic = "(&" + m[1] + ")";
-                cleanLabel = label.replace('&', '');
-            }
-            if (translations[cleanLabel]) {
-                item.label = translations[cleanLabel] + mnemonic;
-            } else if (translations[label]) {
-                item.label = translations[label];
-            } else if (/^Version\\s*([\\d\\.]*)$/i.test(cleanLabel)) {
-                item.label = cleanLabel.replace(/^Version\\s*([\\d\\.]*)$/i, (match, v) => v ? "版本 " + v : "版本");
-            }
-            if (item.submenu && item.submenu.items) {
-                translateMenu(item.submenu.items);
-            }
-        }
-    }
-    translateMenu(menu.items);
-    ${MENU_SIGNATURE_END}
-    `;
-
-        const targetStr = "electron_1.Menu.setApplicationMenu(menu);";
-        const idx = menuCleaned.indexOf(targetStr);
-        if (idx !== -1) {
-            let patchedMenuContent = menuCleaned.substring(0, idx) + menuTranslationJs + "\n    " + menuCleaned.substring(idx);
-            patchedMenuContent = patchedMenuContent
-                .replace("return { label: 'Connect to WSL', submenu };", "return { label: '连接至 WSL', submenu };")
-                .replace("return { label: 'Reopen Locally', click: () => relaunchWithWslDistro('') };", "return { label: '在本地重新打开', click: () => relaunchWithWslDistro('') };");
-            filePatches["dist/menu.js"] = patchedMenuContent;
-            console.log(`[修改] 菜单汉化注入成功！`);
-        } else {
-            console.warn(`[警告] 未能在 menu.js 中找到设定的插入点。`);
-        }
-    }
-
-    // 3. dist/tray.js
-    const trayBuf = AsarArchive.readFile(sourceAsar, "dist/tray.js");
-    if (trayBuf) {
-        console.log(`[修改] 正在向 tray.js 注入任务栏菜单汉化...`);
-        let trayContent = trayBuf.toString('utf-8');
-        let trayCleaned = cleanTrayJsContent(trayContent);
-
-        let trayPatched = trayCleaned;
-        const createTrayMatch = trayCleaned.match(/function\s+createTray\s*\(\s*actions(?:\s*,\s*onClick)?\s*\)\s*\{/);
-        if (createTrayMatch) {
-            const matchedFuncHeader = createTrayMatch[0];
-            const replacementCreate = `${matchedFuncHeader}
-    ${TRAY_SIGNATURE_START}
-    const translations = {
-        'No agents running': '无运行中的智能体',
-        'New Window': '新建窗口',
-        'Open Antigravity': '打开 Antigravity',
-        'Quit': '退出',
-        'Connect to WSL': '连接至 WSL',
-        'Reopen Locally': '在本地重新打开'
-    };
-    for (const item of actions) {
-        if (translations[item.label]) {
-            item.label = translations[item.label];
-        }
-    }
-    ${TRAY_SIGNATURE_END}`;
-            trayPatched = trayCleaned.replace(matchedFuncHeader, replacementCreate);
-        } else {
-            console.warn(`[警告] 未能在 tray.js 中找到 createTray 函数的插入点。`);
-        }
-
-        const targetInsert = "function insertTrayMenuItem(position, options) {";
-        const replacementInsert = `function insertTrayMenuItem(position, options) {
-    ${TRAY_SIGNATURE_START}
-    const asyncTranslations = {
-        'Connect to WSL': '连接至 WSL',
-        'Reopen Locally': '在本地重新打开'
-    };
-    if (options && asyncTranslations[options.label]) {
-        options.label = asyncTranslations[options.label];
-    }
-    ${TRAY_SIGNATURE_END}`;
-
-        trayPatched = trayPatched.replace(targetInsert, replacementInsert);
-
-        const countRegex = /countItem\.label\s*=\s*\([\s\S]*?' running';/g;
-        const replacementCount = "countItem.label = count > 0 ? `${count} 个智能体运行中` : '无运行中的智能体';";
-        trayPatched = trayPatched.replace(countRegex, replacementCount);
-
-        filePatches["dist/tray.js"] = trayPatched;
-        console.log(`[修改] 任务栏菜单汉化注入成功！`);
-    }
-
-    // 4. dist/updater.js
-    const updaterBuf = AsarArchive.readFile(sourceAsar, "dist/updater.js");
-    if (updaterBuf) {
-        console.log(`[修改] 正在向 updater.js 注入更新弹窗及菜单状态汉化...`);
-        let updaterContent = updaterBuf.toString('utf-8');
-        const targetOptions = `                title: 'Check for Updates',
-                message: 'No updates available',
-                buttons: ['OK'],`;
-        const replacementOptions = `                title: '检查更新',
-                message: '暂无可用更新',
-                buttons: ['确定'],`;
-
-        updaterContent = updaterContent
-            .replace(targetOptions, replacementOptions)
-            .replace('MenuUpdateStep["CheckForUpdates"] = "Check for Updates";', 'MenuUpdateStep["CheckForUpdates"] = "检查更新";')
-            .replace('MenuUpdateStep["CheckingForUpdates"] = "Checking for Updates...";', 'MenuUpdateStep["CheckingForUpdates"] = "正在检查更新...";')
-            .replace('MenuUpdateStep["DownloadingUpdate"] = "Downloading Update...";', 'MenuUpdateStep["DownloadingUpdate"] = "正在下载更新...";')
-            .replace('MenuUpdateStep["RestartToUpdate"] = "Restart to Update";', 'MenuUpdateStep["RestartToUpdate"] = "重启以更新";');
-        filePatches["dist/updater.js"] = updaterContent;
-        console.log(`[修改] 更新弹窗及菜单状态汉化注入成功！`);
-    }
-
-    // 5. dist/provisionSplash.js
-    const splashBuf = AsarArchive.readFile(sourceAsar, "dist/provisionSplash.js");
-    if (splashBuf) {
-        console.log(`[修改] 正在向 provisionSplash.js 注入 WSL 引导遮罩汉化...`);
-        let splashContent = splashBuf.toString('utf-8');
-        splashContent = splashContent.replace('<div>Setting up WSL: ${escapeHtml(distro)}</div>', '<div>正在设置 WSL：${escapeHtml(distro)}</div>');
-        filePatches["dist/provisionSplash.js"] = splashContent;
-        console.log(`[修改] WSL 引导遮罩汉化注入成功！`);
-    }
-
-    // 6. dist/wsl.js
-    const wslBuf = AsarArchive.readFile(sourceAsar, "dist/wsl.js");
-    if (wslBuf) {
-        console.log(`[修改] 正在向 wsl.js 注入 WSL 服务端安装提示汉化...`);
-        let wslContent = wslBuf.toString('utf-8');
-        wslContent = wslContent
-            .replace("onStatus?.('Downloading the Antigravity binary\\u2026');", "onStatus?.('正在下载 Antigravity 二进制文件\\u2026');")
-            .replace("onStatus?.(`Installing into ${distro}\\u2026`);", "onStatus?.(`正在安装至 ${distro}\\u2026`);");
-        filePatches["dist/wsl.js"] = wslContent;
-        console.log(`[修改] WSL 服务端安装提示汉化注入成功！`);
-    }
-
-    // 7. dist/main.js
-    const mainBuf = AsarArchive.readFile(sourceAsar, "dist/main.js");
-    if (mainBuf) {
-        console.log(`[修改] 正在向 main.js 注入主进程弹窗与 WSL 提示汉化...`);
-        const mainContent = cleanMainJsContent(mainBuf.toString('utf-8'))
-            .replace("await electron_1.dialog.showErrorBox('WSL setup failed', msg);", "await electron_1.dialog.showErrorBox('WSL 设置失败', msg);")
-            .replace("`Failed to install the server into WSL distro \"${WSL_DISTRO}\":\\n${err.message}`", "`未能将服务端安装至 WSL 分发版 \"${WSL_DISTRO}\"：\\n${err.message}`")
-            .replace("title: 'WSL distro not found',", "title: '未找到 WSL 发行版',")
-            .replace("message: `The WSL distro \"${WSL_DISTRO}\" is no longer installed.`,", "message: `WSL 发行版 \"${WSL_DISTRO}\" 已不再安装.`,")
-            .replace("detail: 'Antigravity opened on Windows instead.',", "detail: 'Antigravity 已改为在 Windows 上打开.',")
-            .replace("buttons: ['Cancel', 'Quit'],", "buttons: ['取消', '退出'],")
-            .replace("title: 'Confirm Quit',", "title: '确认退出',")
-            .replace("message: 'Are you sure you want to quit?',", "message: '确定要退出吗？',")
-            .replace("detail: 'There may be agents or background tasks running.',", "detail: '当前可能仍有智能体或后台任务正在运行.',");
-        filePatches["dist/main.js"] = mainContent;
-        console.log(`[修改] 主进程弹窗与 WSL 提示注入成功！`);
-    }
-
-    // 7.5 dist/deviceChooser.js
-    const deviceChooserBuf = AsarArchive.readFile(sourceAsar, "dist/deviceChooser.js");
-    if (deviceChooserBuf) {
-        let deviceContent = deviceChooserBuf.toString('utf-8');
-        const nextDeviceContent = deviceContent
-            .replace("title: 'Connect a device',", "title: '连接设备',")
-            .replace("? 'Select a device:'", "? '请选择设备：'")
-            .replace(": 'No compatible devices found.',", ": '未找到兼容设备.',")
-            .replace("buttons: [...snapshot.map(({ label }) => label), 'Cancel'],", "buttons: [...snapshot.map(({ label }) => label), '取消'],");
-        if (nextDeviceContent !== deviceContent) {
-            filePatches["dist/deviceChooser.js"] = nextDeviceContent;
-            console.log(`[修改] 设备连接选择弹窗汉化注入成功！`);
-        }
-    }
-
-    // 8. dist/utils.js
-    const utilsBuf = AsarArchive.readFile(sourceAsar, "dist/utils.js");
-    if (utilsBuf) {
-        console.log(`[修改] 正在向 utils.js 注入 plugin:// 子框架动态汉化钩子...`);
-        let utilsContent = cleanUtilsJsContent(utilsBuf.toString('utf-8'));
-        const onAnchor = "hubContents.on?.('page-title-updated', handleTitleUpdate);";
-        const offAnchor = "hubContents.off?.('page-title-updated', handleTitleUpdate);";
-        if (utilsContent.includes(onAnchor) && utilsContent.includes(offAnchor)) {
-            const onHookJs = `${UTILS_SUBFRAME_SIGNATURE_START}
-    let cachedSubframeLocalizationScript = null;
-    const findSubframeById = (frame, processId, routingId) => {
-        if (!frame) {
-            return null;
-        }
-        if (frame.processId === processId && frame.routingId === routingId) {
-            return frame;
-        }
-        const children = Array.isArray(frame.framesInSubtree)
-            ? frame.framesInSubtree
-            : (Array.isArray(frame.frames) ? frame.frames : []);
-        for (const child of children) {
-            if (!child || child === frame) {
-                continue;
-            }
-            if (child.processId === processId && child.routingId === routingId) {
-                return child;
-            }
-            const nested = Array.isArray(frame.framesInSubtree) ? null : findSubframeById(child, processId, routingId);
-            if (nested) {
-                return nested;
-            }
-        }
-        return null;
-    };
-    const localizePluginSubframe = (_event, isMainFrame, frameProcessId, frameRoutingId) => {
-        try {
-            if (isMainFrame || win.isDestroyed?.() || hubContents.isDestroyed?.()) {
-                return;
-            }
-            const frame = _event?.frame
-                || electron_1.webFrameMain?.fromId?.(frameProcessId, frameRoutingId)
-                || findSubframeById(hubContents.mainFrame, frameProcessId, frameRoutingId);
-            if (!frame || frame === hubContents.mainFrame || frame.isDestroyed?.() || frame.detached) {
-                return;
-            }
-            const frameUrl = typeof frame.url === 'string' ? frame.url : '';
-            if (!frameUrl.startsWith('plugin://')) {
-                return;
-            }
-            if (cachedSubframeLocalizationScript === null) {
-                const scriptPath = path_1.default.join(__dirname, 'subframeLocalizationPreload.js');
-                if (!fs.existsSync(scriptPath)) {
-                    return;
-                }
-                cachedSubframeLocalizationScript = fs.readFileSync(scriptPath, 'utf-8');
-            }
-            if (cachedSubframeLocalizationScript) {
-                void Promise.resolve(frame.executeJavaScript(cachedSubframeLocalizationScript, false)).catch(() => undefined);
-            }
-        }
-        catch (_err) {}
-    };
-    hubContents.on?.('did-frame-finish-load', localizePluginSubframe);${UTILS_SUBFRAME_SIGNATURE_END}`;
-            const offHookJs = `${UTILS_SUBFRAME_SIGNATURE_START}
-        hubContents.off?.('did-frame-finish-load', localizePluginSubframe);
-        cachedSubframeLocalizationScript = null;${UTILS_SUBFRAME_SIGNATURE_END}`;
-            utilsContent = utilsContent
-                .replace(onAnchor, onAnchor + onHookJs)
-                .replace(offAnchor, offAnchor + offHookJs);
-            filePatches["dist/utils.js"] = utilsContent;
-            filePatches["dist/subframeLocalizationPreload.js"] = subframeLocalizationJs;
-            console.log(`[修改] plugin:// 子框架动态汉化钩子注入成功！`);
-        } else {
-            console.warn(`[警告] 未能在 utils.js 中找到 did-frame-finish-load 注入点。`);
-        }
-    }
-
-    // 9. dist/ipcHandlers.js
-    const ipcHandlersBuf = AsarArchive.readFile(sourceAsar, "dist/ipcHandlers.js");
-    if (ipcHandlersBuf) {
-        console.log(`[修改] 正在向 ipcHandlers.js 注入原生右键菜单汉化...`);
-        let ipcContent = ipcHandlersBuf.toString('utf-8');
-        let ipcCleaned = cleanIpcHandlersJsContent(ipcContent);
-        const contextMenuMatch = ipcCleaned.match(/function\s+buildContextMenuTemplate\s*\(\s*items\s*,\s*onSelect\s*\)\s*\{/);
-        if (contextMenuMatch) {
-            const matchedHeader = contextMenuMatch[0];
-            const replacementHeader = `${matchedHeader}
-    ${IPC_CONTEXT_MENU_SIGNATURE_START}
-    const contextMenuTranslations = {
-        "Rename": "重命名",
-        "Mark Unread": "标记为未读",
-        "Mark Read": "标记为已读",
-        "Cut": "剪切",
-        "Copy": "复制",
-        "Paste": "粘贴",
-        "Select All": "全选",
-        "Split": "拆分",
-        "Archive": "归档",
-        "Delete": "删除",
-        "Stop": "停止",
-        "Pin": "置顶",
-        "Unpin": "取消置顶",
-        "Conversation Name": "会话名称",
-        "Conversation ID": "会话 ID",
-        "Project Name": "项目名称",
-        "Workspace Name": "工作区名称",
-        "Worktree Name": "工作树名称",
-        "Copy Project Name": "复制项目名称",
-        "Project Settings": "项目设置",
-        "Show in File Explorer": "在文件资源管理器中显示",
-        "Show in Finder": "在 Finder 中显示",
-        "Show in File Manager": "在文件管理器中显示",
-        "Reveal in File Explorer": "在文件资源管理器中显示",
-        "Reveal in Finder": "在 Finder 中显示",
-        "Delete Project": "删除项目",
-        "Split Right": "向右拆分",
-        "Split Down": "向下拆分",
-        "Replace with New": "替换为新会话",
-        "Replace With New": "替换为新会话",
-        "Remove from Split": "从拆分中移除",
-        "Remove From Split": "从拆分中移除",
-        "Copy File Path": "复制文件路径",
-        "Copy File Name": "复制文件名称",
-        "Comment": "评论",
-        "Quote": "引用",
-        "Add to Chat": "添加到聊天",
-        "Add to Chat/Quote": "添加到聊天/引用",
-        "Copy Image": "复制图片",
-        "Save Image": "保存图片",
-        "Copy Video": "复制视频",
-        "Save Video": "保存视频",
-        "Close Tab": "关闭标签页",
-        "Close Other Tabs": "关闭其他标签页",
-        "Close Tabs to the Left": "关闭左侧标签页",
-        "Close Tabs to the Right": "关闭右侧标签页",
-        "Pin Tab": "置顶标签页",
-        "Unpin Tab": "取消置顶标签页",
-        "Keep Open": "保持打开",
-        "Back": "后退",
-        "Forward": "前进",
-        "Reload": "重新加载",
-        "Open in External Browser": "在外部浏览器中打开",
-        "Open in Built-in Browser": "在内置浏览器中打开",
-        "Open in Browser": "在浏览器中打开",
-        "Open in": "打开方式",
-        "Open In": "打开方式",
-        "Link Settings": "链接设置",
-        "Show in folder": "在文件夹中显示",
-        "Fork in Current Workspace": "在当前工作区创建分支",
-        "Fork in Shared Workspace": "在共享工作区创建分支",
-        "Fork in New Workspace": "在新工作区创建分支",
-        "Move to Group": "移动到分组",
-        "Move to New Group": "移动到新分组",
-        "Built-in Browser (Default)": "内置浏览器 (默认)",
-        "External Browser": "外部浏览器",
-        "Settings": "设置",
-        "Copy Message": "复制消息",
-        "Undo to Here": "撤销至此处",
-        "Copy Link": "复制链接",
-        "Reopen Closed Tab": "重新打开关闭的标签页",
-        "Move Conversation Up": "向上移动会话",
-        "Move Conversation Down": "向下移动会话",
-        "Background Commands": "后台命令",
-        "Background Tasks": "后台任务"
-    };
-    function translateIpcContextMenuItems(menuItems) {
-        if (!Array.isArray(menuItems)) return menuItems;
-        return menuItems.map((item) => {
-            if (!item || typeof item !== 'object') return item;
-            const itemId = String(item.id || '');
-            if (/^group-(?!new$|remove$)/i.test(itemId)) return item;
-            const rawLabel = typeof item.label === 'string' ? item.label.trim() : '';
-            const translatedLabel = rawLabel && contextMenuTranslations[rawLabel] ? contextMenuTranslations[rawLabel] : item.label;
-            let next = translatedLabel !== item.label ? Object.assign({}, item, { label: translatedLabel }) : item;
-            if (Array.isArray(next.submenu)) {
-                next = Object.assign({}, next, { submenu: translateIpcContextMenuItems(next.submenu) });
-            }
-            if (Array.isArray(next.items)) {
-                next = Object.assign({}, next, { items: translateIpcContextMenuItems(next.items) });
-            }
-            return next;
-        });
-    }
-    if (Array.isArray(items)) {
-        items = translateIpcContextMenuItems(items);
-    }
-    ${IPC_CONTEXT_MENU_SIGNATURE_END}`;
-            filePatches["dist/ipcHandlers.js"] = ipcCleaned.replace(matchedHeader, replacementHeader);
-            console.log(`[修改] 原生右键菜单汉化注入成功！`);
-        } else {
-            console.warn(`[警告] 未能在 ipcHandlers.js 中找到 buildContextMenuTemplate 函数的插入点。`);
-        }
-    }
-
-    // 9.5 上下文监控模块注入
-    const contextMonitorPath = path.join(__dirname, "context_monitor.js");
-    if (fs.existsSync(contextMonitorPath)) {
-        try {
-            const contextMonitorSrc = fs.readFileSync(contextMonitorPath, "utf-8");
-            new vm.Script(contextMonitorSrc);
-            filePatches["dist/contextMonitor.js"] = contextMonitorSrc;
-            if (typeof filePatches["dist/main.js"] === "string") {
-                const mainBase = removeMarkedBlocks(filePatches["dist/main.js"], "'__AG_CTX_MONITOR_START__';", "'__AG_CTX_MONITOR_END__';");
-                filePatches["dist/main.js"] = mainBase + "\n'__AG_CTX_MONITOR_START__';\ntry{require('./contextMonitor.js');}catch(_e){}\n'__AG_CTX_MONITOR_END__';\n";
-            }
-            if (typeof filePatches["dist/preload.js"] === "string") {
-                const preloadBase = removeMarkedBlocks(filePatches["dist/preload.js"], "'__AG_CTX_BRIDGE_START__';", "'__AG_CTX_BRIDGE_END__';");
-                filePatches["dist/preload.js"] = preloadBase + "\n'__AG_CTX_BRIDGE_START__';\ntry{electron_1.contextBridge.exposeInMainWorld('__agCtxBridge',{getMetrics:(id,force,details)=>electron_1.ipcRenderer.invoke('ag-ctx:metrics',id,Boolean(force),Boolean(details))});}catch(_e){}\n'__AG_CTX_BRIDGE_END__';\n";
-            }
-            console.log(`[修改] 上下文监控模块注入成功！`);
-        } catch (ctxErr) {
-            console.warn(`[警告] 上下文监控模块校验失败，已跳过挂载: ${ctxErr.message}`);
-        }
-    }
-
-    // 10. 打包并写入 app.asar
-    const tempAsarPath = path.join(resourcesDir, "app.asar.tmp");
-    try {
-        console.log(`[打包] 正在将修改后的内容打包回 app.asar...`);
-        AsarArchive.patchArchive(sourceAsar, tempAsarPath, filePatches);
-
-        try {
-            if (fs.existsSync(asarPath)) {
-                fs.unlinkSync(asarPath);
-            }
-            fs.renameSync(tempAsarPath, asarPath);
-        } catch (renameErr) {
-            try {
-                fs.copyFileSync(tempAsarPath, asarPath);
-                fs.unlinkSync(tempAsarPath);
-            } catch (copyErr) {
-                if (copyErr.code === 'EBUSY' || copyErr.code === 'EPERM' || renameErr.code === 'EBUSY' || renameErr.code === 'EPERM') {
-                    console.error(`[错误] 写入 app.asar 失败：文件被锁定占用。请确保已完全退出 Antigravity 客户端后重试。`);
-                } else {
-                    console.error(`[错误] 替换 app.asar 失败: ${copyErr.message}`);
-                }
-                return false;
-            }
-        }
-    } catch (err) {
-        try { if (fs.existsSync(tempAsarPath)) fs.unlinkSync(tempAsarPath); } catch (e) {}
-        console.error(`[错误] 汉化打包失败: ${err.message}`);
-        return false;
-    }
-
-    // 清理可能遗留的历史临时解压目录
-    const legacyTempDir = path.join(__dirname, "_temp_asar");
-    if (fs.existsSync(legacyTempDir)) {
-        try { fs.rmSync(legacyTempDir, { recursive: true, force: true }); } catch (e) {}
-    }
-
-    console.log(`[√] Antigravity 汉化部署完成！`);
-    if (process.platform === 'darwin') {
-        if (!resignAppOnMac(resourcesDir)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-function restoreLocalization(resourcesDir) {
-    const asarPath = path.join(resourcesDir, "app.asar");
-    const bakPath = path.join(resourcesDir, "app.asar.bak");
-
-    if (!fs.existsSync(bakPath)) {
-        console.log("[!] 未找到备份文件 app.asar.bak，可能尚未安装过汉化或备份被删除。");
-        return false;
-    }
-
-    console.log("[还原] 正在用官方备份文件恢复...");
-    try {
-        fs.copyFileSync(bakPath, asarPath);
-        fs.unlinkSync(bakPath);
-    } catch (e) {
-        if (e.code === 'EACCES' || e.code === 'EPERM' || e.code === 'EROFS') {
-            reportWritePermissionError(resourcesDir, e, '还原', 'uninstall.sh');
-        } else {
-            console.error(`[错误] 还原 app.asar 失败: ${e.message}`);
-        }
-        return false;
-    }
-    console.log("[√] 官方 app.asar 已成功恢复！");
-    if (process.platform === 'darwin') {
-        if (!resignAppOnMac(resourcesDir)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-function main() {
-    if (process.platform !== 'win32') {
-        const shellScripts = [
-            'install.sh',
-            'uninstall.sh',
-            '双击安装中文汉化.command',
-            '双击卸载还原官方英文.command'
-        ];
-        for (const script of shellScripts) {
-            const scriptPath = path.join(__dirname, script);
-            if (fs.existsSync(scriptPath)) {
-                try {
-                    fs.chmodSync(scriptPath, 0o755);
-                } catch (e) {}
-            }
-        }
-    }
-
-    let huifu = false;
-    let manualDir = "";
-    let noKill = false;
-    let checkWriteOnly = false;
-
-    const args = process.argv.slice(2);
-    for (let i = 0; i < args.length; i++) {
-        if (args[i] === '--huifu') {
-            huifu = true;
-        } else if (args[i] === '--install-dir') {
-            manualDir = args[i + 1] || "";
-            i++;
-        } else if (args[i] === '--no-kill') {
-            noKill = true;
-        } else if (args[i] === '--brand-title') {
-            i++;
-        } else if (args[i] === '--check-write') {
-            checkWriteOnly = true;
-        }
-    }
-
-    if (checkWriteOnly) {
-        const installDir = detectInstallationDir(manualDir, { quiet: true });
-        if (!installDir) {
-            process.exit(3);
-        }
-        let resourcesDir = "";
-        if (fs.existsSync(path.join(installDir, "resources"))) {
-            resourcesDir = path.join(installDir, "resources");
-        } else if (fs.existsSync(path.join(installDir, "Contents", "Resources"))) {
-            resourcesDir = path.join(installDir, "Contents", "Resources");
-        } else if (installDir.replace(/\/$/, "").toLowerCase().endsWith("/resources")) {
-            resourcesDir = installDir;
-        } else if (fs.existsSync(path.join(installDir, "app.asar"))) {
-            resourcesDir = installDir;
-        } else {
-            resourcesDir = path.join(installDir, "resources");
-        }
-
-        if (!fs.existsSync(resourcesDir)) {
-            process.exit(3);
-        }
-
-        const asarPath = path.join(resourcesDir, "app.asar");
-        const bakPath = path.join(resourcesDir, "app.asar.bak");
-        if (!fs.existsSync(asarPath) && !fs.existsSync(bakPath)) {
-            process.exit(3);
-        }
-
-        try {
-            fs.accessSync(resourcesDir, fs.constants.W_OK | fs.constants.X_OK);
-            if (fs.existsSync(asarPath)) {
-                fs.accessSync(asarPath, fs.constants.R_OK | fs.constants.W_OK);
-            }
-            if (fs.existsSync(bakPath)) {
-                fs.accessSync(bakPath, fs.constants.R_OK | fs.constants.W_OK);
-            }
-            if (process.platform === 'darwin') {
-                const targetApp = findMacAppBundle(resourcesDir);
-                if (targetApp) {
-                    fs.accessSync(targetApp, fs.constants.W_OK | fs.constants.X_OK);
-                }
-            }
-            process.exit(0);
-        } catch (e) {
-            process.exit(2);
-        }
-    }
-
-    const installDir = detectInstallationDir(manualDir);
-
-    let resourcesDir = "";
-    if (fs.existsSync(path.join(installDir, "resources"))) {
-        resourcesDir = path.join(installDir, "resources");
-    } else if (fs.existsSync(path.join(installDir, "Contents", "Resources"))) {
-        resourcesDir = path.join(installDir, "Contents", "Resources");
-    } else if (installDir.replace(/\/$/, "").toLowerCase().endsWith("/resources")) {
-        resourcesDir = installDir;
-    } else if (fs.existsSync(path.join(installDir, "app.asar"))) {
-        resourcesDir = installDir;
-    } else {
-        resourcesDir = path.join(installDir, "resources");
-    }
-
-    if (!fs.existsSync(resourcesDir)) {
-        console.error(`[错误] 无法定位有效的资源(resources)目录: ${resourcesDir}`);
-        process.exit(1);
-    }
-
-    if (!canWriteAntigravityResources(resourcesDir, huifu ? 'uninstall.sh' : 'install.sh')) {
-        process.exit(1);
-    }
-
-    wasAppRunning = checkIfAppIsRunning();
-    if (noKill) {
-        console.log("[跳过] 检测到 --no-kill 参数，跳过关闭 Antigravity 运行进程。");
-    } else if (wasAppRunning) {
-        if (!closeAntigravityProcesses()) {
-            process.exit(1);
-        }
-    } else {
-        console.log("[跳过] Antigravity 客户端当前未运行，无需关闭进程。");
-    }
-
-    let success = false;
-    if (huifu) {
-        console.log("====== 正在卸载中文汉化，恢复官方原版 ======");
-        success = restoreLocalization(resourcesDir);
-    } else {
-        console.log("====== 正在安装 Antigravity 中文汉化 ======");
-        success = installLocalization(resourcesDir);
-    }
-
-    if (!success) {
-        process.exit(1);
-    }
-
-    if (success && wasAppRunning && !noKill) {
-        console.log("\n[启动] 检测到安装前 Antigravity 客户端处于开启状态，正在重新启动客户端...");
-        try {
-            let launched = false;
-            let restartDeferred = false;
-            if (process.platform === 'win32') {
-                const exePath = path.join(installDir, 'Antigravity.exe');
-                if (fs.existsSync(exePath)) {
-                    const child = child_process.spawn(exePath, [], { detached: true, stdio: 'ignore' });
-                    child.unref();
-                    console.log("[启动] 客户端启动成功！");
-                    launched = true;
-                }
-            } else {
-                const runningUnderSudo = typeof process.getuid === 'function'
-                    && process.getuid() === 0
-                    && process.env.SUDO_USER
-                    && process.env.SUDO_USER !== 'root';
-                if (runningUnderSudo) {
-                    console.log("[提示] 当前通过 sudo 安装；为避免以 root 身份启动桌面应用，请手动启动 Antigravity。");
-                    restartDeferred = true;
-                } else if (process.platform === 'darwin') {
-                    const targetApp = findMacAppBundle(resourcesDir) || (installDir.endsWith('.app') ? installDir : null);
-                    if (targetApp && fs.existsSync(targetApp)) {
-                        child_process.spawn('open', [targetApp], { detached: true, stdio: 'ignore' }).unref();
-                        console.log("[启动] 客户端启动成功！");
-                        launched = true;
-                    } else {
-                        try {
-                            child_process.spawn('open', ['-a', 'Antigravity'], { detached: true, stdio: 'ignore' }).unref();
-                            console.log("[启动] 客户端启动成功！");
-                            launched = true;
-                        } catch (e) {}
-                    }
-                } else {
-                    const exeCandidates = [
-                        path.join(installDir, 'antigravity'),
-                        path.join(installDir, 'Antigravity'),
-                        path.join(installDir, 'bin', 'antigravity'),
-                    ];
-                    for (const exePath of exeCandidates) {
-                        if (fs.existsSync(exePath)) {
-                            const child = child_process.spawn(exePath, [], { detached: true, stdio: 'ignore' });
-                            child.unref();
-                            console.log("[启动] 客户端启动成功！");
-                            launched = true;
-                            break;
-                        }
-                    }
-                    if (!launched) {
-                        try {
-                            const whichOut = child_process.execSync('command -v antigravity 2>/dev/null || which antigravity 2>/dev/null || command -v Antigravity 2>/dev/null || which Antigravity 2>/dev/null || command -v agy 2>/dev/null || which agy 2>/dev/null', { encoding: 'utf-8' }).trim();
-                            if (whichOut) {
-                                const child = child_process.spawn(whichOut, [], { detached: true, stdio: 'ignore' });
-                                child.unref();
-                                console.log("[启动] 客户端启动成功！");
-                                launched = true;
-                            }
-                        } catch (e) {}
-                    }
-                }
-            }
-            if (!launched && !restartDeferred) {
-                console.warn("[警告] 未找到客户端可执行文件，请手动启动 Antigravity。");
-            }
-        } catch (e) {
-            console.warn(`[警告] 客户端启动失败: ${e.message}`);
-        }
-    }
-}
-
-if (require.main === module) {
-    main();
-} else {
-    module.exports = {
-        generateJs,
-        loadDictionary,
-        normalizeText,
-        resolveBrandTitleMode,
-    };
-}
+module.exports = {
+    generateJs,
+    loadDictionary,
+    normalizeText,
+    resolveBrandTitleMode,
+};

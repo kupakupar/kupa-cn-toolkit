@@ -39,39 +39,54 @@ const ROOT = __H_ROOT;
     'lib/zip-mini.mjs',
     'scripts',
     'skills/core',
+    'desktop/install-desktop.cjs',
+    'desktop/main-host.cjs',
+    'desktop/renderer-ls-rpc.js',
+    'lib/cn-runner.cjs',
+    'vendor/antigravity-file-reveal-plugin',
   ]) {
     assert.equal(existsSync(join(ROOT, removedRel)), false, `应已删除旧文件或目录: ${removedRel}`);
   }
   console.log('Test 1 (plugin/hooks/sidecar 与目录剥离) PASSED');
 }
 
-// Test 2: main-host.cjs 白名单收窄与资源注入编排
-const mainHost = require(join(ROOT, 'desktop/main-host.cjs'));
+// Test 2: lib/llm-translation.cjs 面板资产加载与精简嵌入渲染拼装
+const llmTranslation = require(join(ROOT, 'lib/llm-translation.cjs'));
+function buildEmbeddedWidgetBundle() {
+  const logoDataUrl = llmTranslation.readLogoDataUrl(ROOT);
+  const appCode = readFileSync(join(ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
+  const widgetCode = readFileSync(join(ROOT, 'desktop/renderer-widget.js'), 'utf8');
+  const thoughtCode = readFileSync(join(ROOT, 'desktop/renderer-thought-translate.js'), 'utf8');
+  return [
+    `window.__kupadeskLogoDataUrl = ${JSON.stringify(logoDataUrl)};`,
+    'window.__kupadeskPanelEmbedded = true;',
+    appCode,
+    widgetCode,
+    thoughtCode,
+  ].join('\n');
+}
 {
-  for (const okAct of ['state', 'cn.status', 'cn.models', 'cn.settings', 'cn.action', 'cn.translateHistoryTitles', 'release.check', 'release.apply']) {
-    assert.ok(mainHost.ALLOWED_BRIDGE_ACTIONS.has(okAct), `白名单应包含 ${okAct}`);
-  }
-  for (const rmAct of ['prompt.compile', 'conversation', 'staging', 'cloud.activate', 'presets.upsert', 'update.install']) {
-    assert.equal(mainHost.ALLOWED_BRIDGE_ACTIONS.has(rmAct), false, `白名单不应残留 ${rmAct}`);
-  }
-
-  const logoDataUrl = mainHost.readLogoDataUrl();
+  const logoDataUrl = llmTranslation.readLogoDataUrl();
   assert.ok(logoDataUrl.startsWith('data:image/png;base64,'), 'readLogoDataUrl 需返回官方 Logo PNG Data URI');
-  const assets = mainHost.readPanelAssets();
-  assert.ok(assets.bodyHtml.includes('id="card-desktop-mount"'), 'bodyHtml 需包含客户端补丁卡片');
+  const assets = llmTranslation.readPanelAssets();
+  assert.ok(assets.bodyHtml.includes('id="card-desktop-mount"'), 'bodyHtml 需包含桌面运行态维护卡片');
   assert.ok(assets.bodyHtml.includes('id="card-cn-features"'), 'bodyHtml 需包含译中与效率增强卡片');
-  assert.equal(assets.bodyHtml.includes('id="nav-tabs"'), false, '单页控制窗不应包含 4 标签导航');
+  assert.equal(assets.bodyHtml.includes('id="nav-tabs"'), false, '单页控制窗不应包含旧版 4 标签导航');
+  assert.equal(assets.bodyHtml.includes('id="cn-thought-opts-wrap"'), false, '不应残留思考模型引擎展开区');
+  assert.equal(assets.bodyHtml.includes('id="cn-prompt-predict"'), true, '应包含按需开启的下一句提示词预知开关');
+  assert.equal(assets.bodyHtml.includes('id="cn-prompt-predict-model"'), true, '应包含预知模型选择器');
+  assert.equal(assets.bodyHtml.includes('id="cn-restore-official-btn"'), false, '不应残留旧版 app.asar 一键还原入口');
   assert.equal(/<script\b/i.test(assets.bodyHtml), false, 'bodyHtml 必须剔除 script 标签');
   assert.ok(assets.css.includes(':host'), 'css 需适配 Shadow DOM :host');
   assert.ok(assets.css.includes('.kd-embedded'), 'css 需包含嵌入悬浮窗适配规则');
 
-  const bundle = mainHost.buildRendererInjectionBundle();
+  const bundle = buildEmbeddedWidgetBundle();
   const logoIdx = bundle.indexOf('window.__kupadeskLogoDataUrl =');
   const flagIdx = bundle.indexOf('window.__kupadeskPanelEmbedded = true;');
   const appIdx = bundle.indexOf('window.__kupadeskMountPanel = mountKupaDeskPanel;');
   const widgetIdx = bundle.indexOf('window.__kupadeskDesktopMounted = true;');
   assert.ok(logoIdx >= 0 && flagIdx > logoIdx && appIdx > flagIdx && widgetIdx > appIdx);
-  console.log('Test 2 (main-host.cjs 白名单收窄与资源注入编排) PASSED');
+  console.log('Test 2 (lib/llm-translation.cjs 面板资产加载与精简嵌入拼装) PASSED');
 }
 
 // 轻量 DOM / Shadow DOM 沙箱构造器（支持 capture/bubble）
@@ -566,14 +581,9 @@ function makeMockState(overrides = {}) {
     },
     desktop: { installed: false, clientVersion: '2.36.0', writable: true },
     cnToolkit: {
-      hasCn: false,
-      hasFileReveal: false,
-      hasKupadeskDesktop: false,
-      legacyAsarPatched: false,
       hasCnLanguageRule: true,
       hasCleanReplyRule: true,
       hasPwshGuardRule: true,
-      hasBackup: true,
       clientVersion: '2.37.0',
       bundledCnVersion: '2.37.0',
       writable: true,
@@ -585,8 +595,6 @@ function makeMockState(overrides = {}) {
         autoChineseTitle: true,
         cleanReplyRule: true,
         autoTranslateThinking: true,
-        thoughtTranslateEngine: 'model',
-        thoughtTranslateModelId: 'auto',
         pwshCommandGuard: true,
       },
     },
@@ -612,7 +620,7 @@ function makeMockState(overrides = {}) {
     const sr = host.attachShadow({ mode: 'open' });
     const scrollEl = doc.createElement('div');
     const bodyEl = doc.createElement('div');
-    const assets = mainHost.readPanelAssets();
+    const assets = llmTranslation.readPanelAssets();
     bodyEl.innerHTML = assets.bodyHtml;
     scrollEl.appendChild(bodyEl);
     sr.appendChild(scrollEl);
@@ -621,12 +629,6 @@ function makeMockState(overrides = {}) {
     const calls = [];
     const invoke = async (action, payload) => {
       calls.push({ action, payload });
-      if (action === 'cn.models') {
-        return { models: [{ id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', label: 'Gemini 2.5 Flash', group: 'fast' }] };
-      }
-      if (action === 'cn.action') {
-        return { ok: true, message: `scheduled:${payload.action}` };
-      }
       return makeMockState();
     };
 
@@ -642,13 +644,14 @@ function makeMockState(overrides = {}) {
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(fetchCalled, false, '嵌入模式绝不应调用原生 fetch');
     assert.ok(calls.some((c) => c.action === 'state'), '挂载后应通过 Bridge 拉取 state');
-    assert.ok(calls.some((c) => c.action === 'cn.models'), '挂载后应通过 Bridge 拉取可用翻译模型');
+    assert.equal(calls.some((c) => c.action === 'cn.models'), false, '挂载后不得再请求已下线的 cn.models');
     assert.equal(host.dataset.theme, 'dark');
     assert.equal(sr.getElementById('status-pill').textContent, '已开启');
     assert.equal(sr.getElementById('desktop-mount-badge').textContent, '已开启');
     assert.equal(sr.getElementById('cn-clean-reply-rule').checked, true, '简洁排版防刷屏开关默认应勾选');
     assert.equal(sr.getElementById('cdp-setup-wrap').classList.contains('open'), false, '正常已开启态应自动收起引导区');
-    assert.equal(sr.getElementById('cn-thought-opts-wrap').classList.contains('open'), false, '思考引擎子选项默认应折叠以保证首屏零滑动');
+    assert.equal(sr.getElementById('cn-thought-opts-wrap'), null, '不应残留思考模型引擎子选项');
+    assert.equal(sr.getElementById('cn-restore-official-btn'), null, '不应残留旧版 app.asar 还原按钮');
     assert.equal(sr.getElementById('pane-features').classList.contains('hidden'), false, '默认应停留在功能分页');
     assert.equal(sr.getElementById('pane-tools').classList.contains('hidden'), true, '工具分页默认应隐藏');
     assert.equal(sr.getElementById('pane-maint').classList.contains('hidden'), true, '维护分页默认应隐藏');
@@ -664,41 +667,24 @@ function makeMockState(overrides = {}) {
     sr.getElementById('tab-btn-features').click();
     assert.equal(sr.getElementById('pane-features').classList.contains('hidden'), false);
 
-    // 验证思考「调整引擎」折叠与展开
-    sr.getElementById('cn-thought-config-toggle').click();
-    assert.equal(sr.getElementById('cn-thought-opts-wrap').classList.contains('open'), true, '点击调整引擎后应展开翻译引擎子项');
-    sr.getElementById('cn-thought-config-toggle').click();
-    assert.equal(sr.getElementById('cn-thought-opts-wrap').classList.contains('open'), false, '再次点击应平滑收起');
-
-    // 切换至维护分页，验证重新同步模块与安全确认（含 350ms 防连点保护）
+    // 切换至维护分页，验证重新同步模块
     sr.getElementById('tab-btn-maint').click();
     assert.equal(sr.getElementById('pane-maint').classList.contains('hidden'), false, '切换到维护分页后应显示维护页');
     sr.getElementById('cdp-sync-btn').click();
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(calls.some((c) => c.action === 'cdp.reinject'));
 
-    sr.getElementById('cn-restore-official-btn').click();
-    assert.equal(sr.getElementById('cn-restore-confirm-wrap').classList.contains('open'), true);
-    assert.equal(sr.getElementById('cn-confirm-restore-btn').disabled, true, '刚展开危险确认条时应处于 350ms 防连点保护');
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(sr.getElementById('cn-confirm-restore-btn').disabled, false, '防连点保护结束后应可确认');
-    sr.getElementById('cn-confirm-restore-btn').click();
-    await new Promise((r) => setTimeout(r, 20));
-    assert.ok(calls.some((c) => c.action === 'cn.action' && c.payload?.action === 'restore-official'));
-
     ctrl.destroy();
-    console.log('Test 3 (app.js Shadow DOM 嵌入单页挂载与还原操作) PASSED');
+    console.log('Test 3 (app.js Shadow DOM 嵌入单页挂载与分页同步) PASSED');
   } finally {
     cleanupTimers();
   }
 }
 
-// Test 4: renderer-widget.js 顶部 Kupa CN Toolkit 入口、无底部胶囊、RPC 零改写同步透传与悬浮窗全流程
+// Test 4: renderer-widget.js 顶部 Kupa CN Toolkit 入口、零 fetch/WebSocket 劫持与悬浮窗全流程
 {
   const { win, doc, storage, sentWsFrames, cleanupTimers } = createDomSandbox();
   try {
-    storage.set('kd_thought_prefs_v1', JSON.stringify({ engine: 'google', modelId: 'MODEL_OLD_STALE' }));
-
     let stateCallDisabled = false;
     const convView = doc.createElement('div');
     convView.setAttribute('data-testid', 'conversation-view');
@@ -719,40 +705,22 @@ function makeMockState(overrides = {}) {
     doc.body.appendChild(convView);
 
     const forwardedFetchCalls = [];
-    win.fetch = async (url, init) => {
+    const origFetch = async (url, init) => {
       forwardedFetchCalls.push({ url, init });
-      if (String(url).includes('GetUserStatus')) {
-        return {
-          ok: true,
-          json: async () => ({
-            userStatus: {
-              cascadeModelConfigData: {
-                clientModelConfigs: [
-                  { modelOrAlias: { model: 'MODEL_CLAUDE_4_SONNET' }, label: 'Claude 4 Sonnet' },
-                ],
-              },
-            },
-          }),
-        };
-      }
       return { ok: true, json: async () => ({ ok: true }) };
     };
+    const origWsSend = win.WebSocket.prototype.send;
+    win.fetch = origFetch;
 
     const serverState = makeMockState({
       cnToolkit: {
-        hasCn: true,
-        hasFileReveal: true,
-        hasKupadeskDesktop: true,
         hasCnLanguageRule: true,
         hasPwshGuardRule: true,
-        hasBackup: true,
-        bundledCnVersion: '2.35.2',
+        bundledCnVersion: '2.37.0',
         writable: true,
         state: {
           autoChineseTitle: true,
           autoTranslateThinking: true,
-          thoughtTranslateEngine: 'model',
-          thoughtTranslateModelId: 'MODEL_CLAUDE_4_SONNET',
           pwshCommandGuard: true,
         },
       },
@@ -761,15 +729,7 @@ function makeMockState(overrides = {}) {
     win.__kupadeskDesktopBridge = {
       invoke: async (action) => {
         if (stateCallDisabled) return { ok: false, disabled: true, error: '插件已禁用' };
-        if (action === 'panel.assets') return { ok: true, data: mainHost.readPanelAssets() };
-        if (action === 'cn.models') {
-          return {
-            ok: true,
-            data: {
-              models: [{ id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', label: 'Gemini 2.5 Flash (极速)', group: 'fast' }],
-            },
-          };
-        }
+        if (action === 'panel.assets') return { ok: true, data: llmTranslation.readPanelAssets() };
         return { ok: true, data: serverState };
       },
     };
@@ -777,7 +737,7 @@ function makeMockState(overrides = {}) {
     // 预置旧版隐式 pinned:true 几何缓存，验证迁移后保留宽高但解除默认锁定
     storage.set('kd_float_win_v1', JSON.stringify({ width: 420, height: 580, dock: 'right', pinned: true }));
 
-    const bundle = mainHost.buildRendererInjectionBundle();
+    const bundle = buildEmbeddedWidgetBundle();
     vm.runInNewContext(bundle, win);
     await new Promise((r) => setTimeout(r, 50));
 
@@ -794,42 +754,26 @@ function makeMockState(overrides = {}) {
     assert.equal(tbBtn.getAttribute('aria-label'), 'Kupa CN Toolkit', '顶部图标按钮应具备可访问名称');
     assert.ok(tbBtn.title.includes('Kupa CN Toolkit'), '顶部图标按钮应保留悬停提示');
     assert.equal(logoImg.classList.contains('hidden'), false, '顶部 Logo 不应处于隐藏状态');
-    assert.equal(logoImg.getAttribute('src'), mainHost.readLogoDataUrl(), '顶部 Logo 应与官方 logo.svg 完全一致');
+    assert.equal(logoImg.getAttribute('src'), llmTranslation.readLogoDataUrl(), '顶部 Logo 应与官方 logo.svg 完全一致');
     assert.equal(alertEl.classList.contains('hidden'), true, '未检测到覆盖时角标应隐藏');
     assert.equal(doc.querySelector('[data-kupadesk-bar="1"]'), null, '绝不应再渲染底部提示词胶囊');
     assert.equal(doc.getElementById('kupadesk-desktop-portal'), null, '绝不应再渲染云核心弹出层');
 
-    // 2. 验证纯只读 LS RPC 观测器：SendUserCascadeMessage WebSocket 与 Fetch 零改写同步透传
-    const rawWsPayload = JSON.stringify({
-      type: 'start',
-      procedure: '/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage',
-      headers: { 'x-codeium-csrf-token': 'ws-csrf-001' },
-      payload: {
-        cascadeConfig: { plannerConfig: { requestedModel: { model: 'MODEL_GEMINI_NEON' } } },
-        items: [{ text: 'hello' }],
-      },
-    });
+    // 2. 严格验证零劫持：window.fetch 与 WebSocket.prototype.send 必须原封不动，无任何包装拦截
+    assert.equal(win.fetch, origFetch, '严禁覆写或包装 window.fetch');
+    assert.equal(win.WebSocket.prototype.send, origWsSend, '严禁覆写或包装 WebSocket.prototype.send');
+    assert.equal(win.__kupaRendererLsRpc, undefined, '严禁挂载已移除的 __kupaRendererLsRpc');
+    const rawWsPayload = JSON.stringify({ type: 'start', items: [{ text: 'hello' }] });
     const ws = new win.WebSocket('ws://127.0.0.1:42100/connect-websocket');
     ws.send(rawWsPayload);
-    assert.equal(sentWsFrames.length, 1, 'WebSocket 帧必须立即同步透传');
-    assert.equal(sentWsFrames[0], rawWsPayload, 'WebSocket 帧字节内容必须零改写');
+    assert.equal(sentWsFrames.length, 1);
+    assert.equal(sentWsFrames[0], rawWsPayload);
 
-    const rawFetchBody = JSON.stringify({ items: [{ text: 'fetch-msg' }] });
-    await win.fetch('http://127.0.0.1:42100/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage', {
-      method: 'POST',
-      headers: { 'x-codeium-csrf-token': 'fetch-csrf-002' },
-      body: rawFetchBody,
-    });
-    assert.equal(forwardedFetchCalls.length, 1);
-    assert.equal(forwardedFetchCalls[0].init.body, rawFetchBody, 'Fetch 请求体必须零改写透传');
-
-    // 3. 验证服务端权威思考偏好已纠正 stale localStorage
+    // 3. 验证服务端思考开关已同步到轻量本地偏好
     const syncedPrefs = JSON.parse(storage.get('kd_thought_prefs_v1'));
-    assert.equal(syncedPrefs.engine, 'model');
-    assert.equal(syncedPrefs.modelId, 'MODEL_CLAUDE_4_SONNET');
+    assert.equal(syncedPrefs.autoTranslateThinking, true);
 
-    // 4. 点击顶部按钮打开悬浮窗，验证单页控件、分屏锚定对齐、Logo、账号模型合并、拖拽 blur 复位与 Esc 关闭
-    // 模拟分屏场景：K 按钮位于 1280px 窗口中段（right=620），悬浮窗应紧贴按钮右缘展开而非飞去屏幕最右缘
+    // 4. 点击顶部按钮打开悬浮窗，验证单页控件、分屏锚定对齐、Logo、拖拽 blur 复位与 Esc 关闭
     tbHost.rect = { left: 592, top: 8, right: 620, bottom: 36, width: 28, height: 28 };
     tbBtn.click();
     await new Promise((r) => setTimeout(r, 80));
@@ -846,16 +790,6 @@ function makeMockState(overrides = {}) {
     assert.equal(fwWin.style.width, '420px', '迁移旧几何缓存应保留自定义宽度');
     assert.equal(pinBtn.classList.contains('on'), false, '悬浮窗默认不应锁定');
     assert.equal(pinBtn.getAttribute('aria-pressed'), 'false', '默认 aria-pressed 应为 false');
-
-    sr.getElementById('cn-thought-config-toggle').click();
-    const modelTrigger = sr.getElementById('cn-thought-model-trigger');
-    modelTrigger.click();
-    const modelPanel = sr.getElementById('cn-thought-model-panel');
-    assert.ok(modelPanel.innerHTML.includes('MODEL_CLAUDE_4_SONNET'), '应合并同源捕获的账号模型');
-
-    // 捕获阶段收起测试：点击触发了 stopPropagation() 的贴边按钮应关闭思考模型下拉
-    sr.getElementById('kd-fw-snap-btn').click();
-    assert.equal(sr.getElementById('cn-thought-model-panel-wrap').classList.contains('open'), false, '捕获阶段应自动收起模型下拉菜单');
 
     // 默认未固定态点击外部应平滑收起
     win.dispatchEvent({ type: 'pointerdown', target: doc.body });
@@ -910,7 +844,7 @@ function makeMockState(overrides = {}) {
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(flexRow.querySelector('[data-kupadesk-topbar="1"]').style.display, 'none');
 
-    console.log('Test 4 (renderer-widget.js Kupa CN Toolkit 顶部入口、无拦截零改写与悬浮窗全流程) PASSED');
+    console.log('Test 4 (renderer-widget.js Kupa CN Toolkit 顶部入口、零劫持与悬浮窗全流程) PASSED');
   } finally {
     cleanupTimers();
   }
@@ -935,7 +869,7 @@ function makeMockState(overrides = {}) {
 
     win.fetch = async () => ({ ok: true, json: async () => ({}) });
 
-    const assetsWithoutLogo = mainHost.readPanelAssets();
+    const assetsWithoutLogo = llmTranslation.readPanelAssets();
     delete assetsWithoutLogo.logoDataUrl;
     const coveredState = makeMockState();
     coveredState.cdp.connected = false;
@@ -962,12 +896,122 @@ function makeMockState(overrides = {}) {
 
     assert.equal(labelEl, null, '纯 Logo 模式下不应出现文字标签');
     assert.equal(logoImg.classList.contains('hidden'), false, '内置兜底 Logo 必须立即可见');
-    assert.equal(logoImg.getAttribute('src'), mainHost.readLogoDataUrl(), '内置兜底 Logo 必须与 logo.svg 一致');
+    assert.equal(logoImg.getAttribute('src'), llmTranslation.readLogoDataUrl(), '内置兜底 Logo 必须与 logo.svg 一致');
     assert.equal(tbBtn.getAttribute('aria-label'), 'Kupa CN Toolkit');
     assert.equal(alertEl.className, 'tb-alert warn', '检测到覆盖时应显示右上角警告角标');
     assert.ok(tbBtn.title.includes('检测到客户端升级覆盖'), '覆盖提醒应保留在悬停提示中');
 
     console.log('Test 5 (无 __kupadeskLogoDataUrl 兜底与角标提醒回归) PASSED');
+  } finally {
+    cleanupTimers();
+  }
+}
+
+// Test 6: 锚点 ResizeObserver 作用域、非锚定态零回流、首开不双拉与脱离宿主重建无旧控制器泄漏
+{
+  const { win, doc, cleanupTimers } = createDomSandbox();
+  try {
+    const convView = doc.createElement('div');
+    convView.setAttribute('data-testid', 'conversation-view');
+    const toolbar = doc.createElement('div');
+    toolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+    const flexRow = doc.createElement('div');
+    flexRow.style.cssText = '-webkit-app-region: no-drag';
+    const moreBtn = doc.createElement('button');
+    moreBtn.setAttribute('data-testid', 'titlebar-more-actions');
+    flexRow.appendChild(moreBtn);
+    toolbar.appendChild(flexRow);
+    convView.appendChild(toolbar);
+    doc.body.appendChild(convView);
+
+    const activeRos = new Set();
+    class FakeResizeObserver {
+      constructor(cb) { this.cb = cb; this.target = null; }
+      observe(t) { this.target = t; activeRos.add(this); }
+      disconnect() { this.target = null; activeRos.delete(this); }
+    }
+    win.ResizeObserver = FakeResizeObserver;
+    win.fetch = async () => ({ ok: true, json: async () => ({}) });
+
+    let panelMountCount = 0;
+    let panelDestroyCount = 0;
+    let panelReloadCount = 0;
+    win.__kupadeskMountPanel = () => {
+      panelMountCount++;
+      return {
+        setTheme() {},
+        reload() { panelReloadCount++; },
+        resetTransients() {},
+        destroy() { panelDestroyCount++; },
+      };
+    };
+
+    const assets = llmTranslation.readPanelAssets();
+    win.__kupadeskDesktopBridge = {
+      invoke: async (action) => {
+        if (action === 'panel.assets') return { ok: true, data: assets };
+        return { ok: true, data: makeMockState() };
+      },
+    };
+
+    const widgetSource = readFileSync(join(ROOT, 'desktop/renderer-widget.js'), 'utf8');
+    vm.runInNewContext(widgetSource, win);
+    await new Promise((r) => setTimeout(r, 30));
+
+    const tbHost = flexRow.querySelector('[data-kupadesk-topbar="1"]');
+    let anchorRectReads = 0;
+    const origAnchorRect = tbHost.getBoundingClientRect.bind(tbHost);
+    tbHost.getBoundingClientRect = () => {
+      anchorRectReads++;
+      return origAnchorRect();
+    };
+    let toolbarRectReads = 0;
+    const origToolbarRect = toolbar.getBoundingClientRect.bind(toolbar);
+    toolbar.getBoundingClientRect = () => {
+      toolbarRectReads++;
+      return origToolbarRect();
+    };
+
+    tbHost.rect = { left: 600, top: 8, right: 628, bottom: 36, width: 28, height: 28 };
+    const tbBtn = tbHost.shadowRoot.getElementById('kd-tb-btn');
+    tbBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(panelMountCount, 1);
+    assert.equal(panelReloadCount, 0, '首次新建悬浮窗控制器时不应立即重复调用 reload(true)');
+    assert.equal(activeRos.size, 1, 'anchor 停靠打开时应挂载 1 个锚点 ResizeObserver');
+
+    // Trigger ResizeObserver: must update float geometry WITHOUT re-running syncTopbarTriggers (toolbar rect reads stay 0)
+    const toolbarBeforeRo = toolbarRectReads;
+    tbHost.rect = { left: 720, top: 8, right: 748, bottom: 36, width: 28, height: 28 };
+    for (const ro of Array.from(activeRos)) ro.cb();
+    await new Promise((r) => setTimeout(r, 30));
+    const floatHost = doc.getElementById('kupadesk-float-host');
+    const fwWin = floatHost.shadowRoot.getElementById('kd-fw-win');
+    assert.equal(toolbarRectReads, toolbarBeforeRo, '锚点 ResizeObserver 回调不得触发全页 syncTopbarTriggers()');
+    assert.equal(fwWin.style.left, `${748 - 404}px`, '锚点 ResizeObserver 回调应同步更新悬浮窗位置');
+
+    // Dragging switches dock to float -> ResizeObserver must disconnect and future applyFloatGeo skips anchor rect reads
+    const chrome = floatHost.shadowRoot.getElementById('kd-fw-chrome');
+    chrome.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', clientX: 500, clientY: 50, target: chrome });
+    win.dispatchEvent({ type: 'pointerup' });
+    assert.equal(activeRos.size, 0, '切为 float 停靠后必须卸载锚点 ResizeObserver');
+    const anchorReadsAfterFloat = anchorRectReads;
+    win.dispatchEvent({ type: 'resize' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(anchorRectReads, anchorReadsAfterFloat, '非 anchor 停靠且 top 已确定时不得无条件读取 anchorEl.getBoundingClientRect()');
+
+    // Detach floatHost externally, close & reopen -> old floatPanelCtrl.destroy() MUST be invoked before remount
+    floatHost.remove();
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    await new Promise((r) => setTimeout(r, 200));
+    tbBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(panelMountCount, 2, '宿主节点脱离后重开应重建面板控制器');
+    assert.equal(panelDestroyCount, 1, 'floatHost 脱离后重建前必须无条件调用旧 floatPanelCtrl.destroy()');
+
+    win.__kupadeskDesktopDestroy();
+    console.log('Test 6 (锚点 ResizeObserver、非锚定零回流、首开去重与脱离宿主流销毁回归) PASSED');
   } finally {
     cleanupTimers();
   }

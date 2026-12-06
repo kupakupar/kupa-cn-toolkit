@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -55,6 +56,98 @@ function findBrowserExe() {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+// 1b. P0-4 回归：冷启动 readyState==='loading' && document.body===null 双竞态（body 先就绪 / DOMContentLoaded 先触发）均只建 1 个 Observer 且 destroy 零残留
+{
+  function runColdStartRace(order) {
+    let observerCreates = 0;
+    const connectedObservers = new Set();
+    const timeouts = new Map();
+    let nextTid = 1;
+    const dclListeners = new Set();
+    const visListeners = new Set();
+    let bodyEl = null;
+
+    const fakeHead = { appendChild() {} };
+    const fakeDoc = {
+      readyState: 'loading',
+      hidden: false,
+      get body() { return bodyEl; },
+      head: fakeHead,
+      documentElement: fakeHead,
+      getElementById() { return null; },
+      createElement() { return { id: '', textContent: '', setAttribute() {}, remove() {} }; },
+      querySelectorAll() { return []; },
+      addEventListener(type, fn) {
+        if (type === 'DOMContentLoaded') dclListeners.add(fn);
+        if (type === 'visibilitychange') visListeners.add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (type === 'DOMContentLoaded') dclListeners.delete(fn);
+        if (type === 'visibilitychange') visListeners.delete(fn);
+      },
+    };
+
+    class MockMutationObserver {
+      constructor(cb) {
+        this.cb = cb;
+        observerCreates++;
+      }
+      observe() { connectedObservers.add(this); }
+      disconnect() { connectedObservers.delete(this); }
+    }
+
+    const sandbox = {
+      document: fakeDoc,
+      MutationObserver: MockMutationObserver,
+      Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
+      NodeFilter: { SHOW_TEXT: 4 },
+      setTimeout(fn) {
+        const id = nextTid++;
+        timeouts.set(id, fn);
+        return id;
+      },
+      clearTimeout(id) { timeouts.delete(id); },
+      setInterval() { return 1; },
+      clearInterval() {},
+      getComputedStyle() { return { display: 'block', visibility: 'visible', opacity: '1' }; },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+
+    vm.runInNewContext(processFoldSrc, sandbox);
+    assert.equal(observerCreates, 0, `${order}: body 未就绪前不应创建 Observer`);
+    assert.equal(dclListeners.size, 1, `${order}: 应注册 DOMContentLoaded 监听`);
+    assert.equal(timeouts.size, 1, `${order}: 应排程 bodyWaitTimer`);
+
+    bodyEl = { nodeType: 1, children: [], lastElementChild: null, querySelectorAll() { return []; } };
+    const savedTimerFns = [...timeouts.values()];
+    const savedDclFns = [...dclListeners];
+
+    if (order === 'body-before-dcl') {
+      // 顺序 A：25ms 定时器先检测到 body，随后 DOMContentLoaded 再触发
+      for (const fn of savedTimerFns) fn();
+      assert.equal(dclListeners.size, 0, 'body-before-dcl: start() 后必须移除 DOMContentLoaded 监听');
+      for (const fn of savedDclFns) fn();
+    } else {
+      // 顺序 B：DOMContentLoaded 先触发，随后旧 25ms 定时器再触发（即使误触发也须守卫拦截）
+      fakeDoc.readyState = 'interactive';
+      for (const fn of savedDclFns) fn();
+      assert.equal(timeouts.size, 0, 'dcl-before-timer: start() 后必须清除 bodyWaitTimer');
+      for (const fn of savedTimerFns) fn();
+    }
+
+    assert.equal(observerCreates, 1, `${order}: 冷启动双竞态必须严格只创建 1 个 MutationObserver`);
+    assert.equal(connectedObservers.size, 1, `${order}: 活跃 Observer 数量必须为 1`);
+    sandbox.__agProcessFoldDestroy();
+    assert.equal(connectedObservers.size, 0, `${order}: destroy() 后必须零残留连接态 Observer`);
+    assert.equal(visListeners.size, 0, `${order}: destroy() 后必须解绑 visibilitychange 监听`);
+  }
+
+  runColdStartRace('body-before-dcl');
+  runColdStartRace('dcl-before-timer');
+  console.log('Test 1b (P0-4 冷启动双竞态单 Observer + destroy 零泄漏) PASSED');
 }
 
 // 2. 真实无头 Chromium DOM 行为与深/浅色视觉验证
@@ -755,7 +848,123 @@ try {
   assert.equal(pendingPruneGuard.lastStillFolded, 'true', '历史轮次内的旧审批节点绝不可阻断末尾轮次折叠');
   console.log('Test 4f (v2.3.14 剪枝等待确认扫描回归) PASSED');
 
-  // 场景 9：热关闭 -> 零残留卸载 -> 再热开启重注入恢复（ON -> OFF -> ON 完整闭环）
+  // 场景 8e（P0-6 + P0-7 + P1 user-message-content 剪枝 + P2 data-kupa-plan-hide 性能专项回归）
+  const perfV2317 = await evalJs(`(async () => {
+    const styleText = document.getElementById('kupa-process-fold-style')?.textContent || '';
+    const hasUniversalNotPlan = styleText.includes(':not([data-testid="step-plan"])');
+    const hasPlanHideRule = styleText.includes('[data-kupa-plan-hide="1"]');
+
+    // P2: 在 #turn-multi 的 planHostNode 内新增非步骤卡兄弟节点，验证标上 data-kupa-plan-hide="1" 且折叠态隐藏、展开态显示
+    const multiList = document.querySelector('#turn-multi [data-step-list]');
+    const planHost = multiList.querySelector('[data-kupa-step-role="process-with-plan"]');
+    const extraWorkNote = document.createElement('div');
+    extraWorkNote.id = 'extra-plan-host-sibling';
+    extraWorkNote.textContent = '非步骤卡工作日志';
+    planHost.appendChild(extraWorkNote);
+    await new Promise((r) => setTimeout(r, 140));
+    const extraHideAttr = extraWorkNote.getAttribute('data-kupa-plan-hide');
+    const extraHiddenWhenFolded = getComputedStyle(extraWorkNote).display === 'none';
+    multiList.querySelector('.kupa-pf-btn').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const extraVisibleWhenExpanded = getComputedStyle(extraWorkNote).display !== 'none';
+    multiList.querySelector('.kupa-pf-btn').click();
+    await new Promise((r) => setTimeout(r, 60));
+    extraWorkNote.remove();
+
+    // P1: hasVisiblePendingPromptInScope 剪枝必须跳过真实用户消息 [data-testid="user-message-content"]
+    const paneLeft = document.getElementById('pane-left');
+    const userMsg = document.createElement('div');
+    userMsg.setAttribute('data-testid', 'user-message-content');
+    userMsg.innerHTML = '<div data-testid="question-fake-card" style="display:block;width:120px;height:32px;"><button type="button">用户引用的旧卡片</button></div>';
+    paneLeft.insertBefore(userMsg, paneLeft.firstChild);
+    window.__agProcessFoldScan();
+    const leftFoldedWithUserMsg = document.querySelector('#turn-pane-left [data-step-list]').getAttribute('data-kupa-folded');
+    userMsg.remove();
+
+    // P0-6: 虚拟滚动列表/行容器的 style(transform/height) 抖动与 class 变更绝不可对含 agent-response 的容器调 OUTER_PENDING_PROMPT_QUERY
+    const paneHistory = document.getElementById('pane-history');
+    const listWrap = document.createElement('div');
+    listWrap.id = 'virt-list-wrap';
+    while (paneHistory.firstChild) listWrap.appendChild(paneHistory.firstChild);
+    paneHistory.appendChild(listWrap);
+    await new Promise((r) => setTimeout(r, 140));
+
+    let outerPromptQsaCount = 0;
+    const origQsa = Element.prototype.querySelectorAll;
+    Element.prototype.querySelectorAll = function(sel) {
+      if (typeof sel === 'string' && sel.includes('approval') && (this === listWrap || this.classList?.contains('turn'))) {
+        outerPromptQsaCount++;
+      }
+      return origQsa.call(this, sel);
+    };
+    const turnMulti = document.getElementById('turn-multi');
+    for (let i = 0; i < 20; i++) {
+      listWrap.style.height = (2000 + i * 10) + 'px';
+      turnMulti.style.transform = 'translateY(' + (i * 12) + 'px)';
+    }
+    listWrap.classList.toggle('is-scrolling');
+    listWrap.classList.toggle('is-scrolling');
+    await new Promise((r) => setTimeout(r, 140));
+    Element.prototype.querySelectorAll = origQsa;
+
+    // P0-7: 虚拟滚动向上挂载历史轮次 + 同帧卸载非末轮历史轮次：微任务内绝不绕过防抖强同步回流，防抖后正常折叠
+    const tempRemovedTurn = document.createElement('div');
+    tempRemovedTurn.className = 'turn';
+    tempRemovedTurn.innerHTML = '<div data-testid="agent-response"><h6 class="sr-only">智能体回复</h6><div data-step-list="true"><div data-step-index="8801"><p>旧占位轮次</p></div></div></div><fieldset>10分钟前</fieldset>';
+    listWrap.insertBefore(tempRemovedTurn, listWrap.firstChild);
+    await new Promise((r) => setTimeout(r, 140));
+
+    let microtaskRectCalls = 0;
+    const origRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function() {
+      microtaskRectCalls++;
+      return origRect.call(this);
+    };
+    const virtMountedTurn = document.createElement('div');
+    virtMountedTurn.id = 'virt-mounted-turn';
+    virtMountedTurn.className = 'turn';
+    virtMountedTurn.innerHTML = '<div data-testid="agent-response"><h6 class="sr-only">智能体回复</h6><div data-step-list="true"><div data-step-index="8901"><p>虚拟滚动回看中间汇报...</p></div><div class="relative"><button type="button" data-testid="worked-for-collapsible">工作了 4 秒 ›</button></div><div data-step-index="8902"><p>虚拟滚动回看最终答复。</p></div></div></div><fieldset>9分钟前</fieldset>';
+    listWrap.insertBefore(virtMountedTurn, listWrap.firstChild);
+    tempRemovedTurn.remove();
+    await Promise.resolve();
+    await Promise.resolve();
+    const foldedInMicrotask = virtMountedTurn.querySelector('[data-step-list]').getAttribute('data-kupa-folded');
+    const rectsInMicrotask = microtaskRectCalls;
+    Element.prototype.getBoundingClientRect = origRect;
+
+    await new Promise((r) => setTimeout(r, 150));
+    const foldedAfterDebounce = virtMountedTurn.querySelector('[data-step-list]').getAttribute('data-kupa-folded');
+    virtMountedTurn.remove();
+    while (listWrap.firstChild) paneHistory.appendChild(listWrap.firstChild);
+    listWrap.remove();
+    await new Promise((r) => setTimeout(r, 140));
+
+    return {
+      hasUniversalNotPlan,
+      hasPlanHideRule,
+      extraHideAttr,
+      extraHiddenWhenFolded,
+      extraVisibleWhenExpanded,
+      leftFoldedWithUserMsg,
+      outerPromptQsaCount,
+      foldedInMicrotask,
+      rectsInMicrotask,
+      foldedAfterDebounce,
+    };
+  })()`);
+  assert.equal(perfV2317.hasUniversalNotPlan, false, 'P2: 样式表不得保留落入 Blink 通用规则桶的 :not([data-testid="step-plan"])');
+  assert.equal(perfV2317.hasPlanHideRule, true, 'P2: 样式表应使用 [data-kupa-plan-hide="1"] 精准隐藏非步骤卡子节点');
+  assert.equal(perfV2317.extraHideAttr, '1', 'P2: planHostNode 内非步骤卡兄弟节点必须标上 data-kupa-plan-hide="1"');
+  assert.equal(perfV2317.extraHiddenWhenFolded, true, 'P2: 折叠态下非步骤卡兄弟节点必须隐藏');
+  assert.equal(perfV2317.extraVisibleWhenExpanded, true, 'P2: 展开态下非步骤卡兄弟节点必须恢复可见');
+  assert.equal(perfV2317.leftFoldedWithUserMsg, 'true', 'P1: hasVisiblePendingPromptInScope 必须剪枝跳过 user-message-content');
+  assert.equal(perfV2317.outerPromptQsaCount, 0, 'P0-6: 含 agent-response 的列表/行容器纯几何 style 与 class 抖动绝不可调用 OUTER_PENDING_PROMPT_QUERY');
+  assert.equal(perfV2317.foldedInMicrotask, null, 'P0-7: 虚拟滚动挂载历史轮次不得绕过防抖在滚动微任务内强同步折叠');
+  assert.equal(perfV2317.rectsInMicrotask, 0, 'P0-7: 虚拟滚动微任务阶段不得触发 getBoundingClientRect 强制同步回流');
+  assert.equal(perfV2317.foldedAfterDebounce, 'true', 'P0-7: 虚拟滚动挂载历史轮次在防抖周期后必须正常自动折叠');
+  console.log('Test 4g (P0-6 外部样式去重过滤 + P0-7 虚拟滚动防回流 + P1 user-message-content 剪枝 + P2 plan-hide) PASSED');
+
+  // 场景 9：热关闭 -> 零残留卸载 -> 再热开启重注入恢复（ON -> OFF -> ON 完整闭环 + P1 settlePollTimer 历史卡片防空转 & document.hidden 守卫）
   await evalJs(`window.__kupaSetFeatures({ processFold: false })`);
   await new Promise((r) => setTimeout(r, 100));
   const afterDestroy = await evalJs(`({
@@ -765,18 +974,72 @@ try {
     foldedCount: document.querySelectorAll('[data-kupa-folded]').length,
     roleCount: document.querySelectorAll('[data-kupa-step-role]').length,
     planKeepCount: document.querySelectorAll('[data-kupa-plan-keep]').length,
+    planHideCount: document.querySelectorAll('[data-kupa-plan-hide]').length,
   })`);
-  assert.deepEqual(afterDestroy, { installed: false, styleExists: false, barCount: 0, foldedCount: 0, roleCount: 0, planKeepCount: 0 });
+  assert.deepEqual(afterDestroy, { installed: false, styleExists: false, barCount: 0, foldedCount: 0, roleCount: 0, planKeepCount: 0, planHideCount: 0 });
 
+  await evalJs(`(() => {
+    window.__testActiveIntervals = new Set();
+    window.__origSetInterval = window.setInterval.bind(window);
+    window.__origClearInterval = window.clearInterval.bind(window);
+    window.setInterval = (fn, ms, ...args) => {
+      const id = window.__origSetInterval(fn, ms, ...args);
+      if (ms === 1200) window.__testActiveIntervals.add(id);
+      return id;
+    };
+    window.clearInterval = (id) => {
+      window.__testActiveIntervals.delete(id);
+      return window.__origClearInterval(id);
+    };
+  })()`);
   await evalJs(`window.__kupaSetFeatures({ processFold: true })`);
   await evalJs(processFoldSrc);
   await new Promise((r) => setTimeout(r, 120));
-  const afterReenable = await evalJs(`({
-    installed: Boolean(window.__agProcessFoldInstalled),
-    multiFolded: document.querySelector('#turn-multi [data-step-list]').getAttribute('data-kupa-folded'),
-  })`);
-  assert.deepEqual(afterReenable, { installed: true, multiFolded: 'true' });
-  console.log('Test 5 (ON -> OFF -> ON 零残留热卸载与重注入闭环) PASSED');
+
+  const pollGuardCheck = await evalJs(`(async () => {
+    const multiFolded = document.querySelector('#turn-multi [data-step-list]').getAttribute('data-kupa-folded');
+    // 1) 当前 #turn-streaming 处于运行态：应有 1 个 1200ms settlePollTimer
+    const intervalsWhileActive = window.__testActiveIntervals.size;
+    // 2) 模拟窗口隐藏：settlePollTimer 必须自动暂停（活跃数为 0）
+    let fakeHidden = true;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => fakeHidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const intervalsWhileHidden = window.__testActiveIntervals.size;
+    // 3) 窗口隐藏期间将 #turn-streaming 变为已完成，同时在历史轮次 #turn-single-thought 挂静态残留审批卡片
+    const st = document.getElementById('turn-streaming');
+    st.querySelector('h6').textContent = '智能体回复';
+    document.getElementById('cancel-btn').style.display = 'none';
+    const histCard = document.createElement('div');
+    histCard.setAttribute('data-testid', 'permission-prompt-card');
+    histCard.style.cssText = 'display:block;width:160px;height:36px;';
+    histCard.innerHTML = '<button type="button">已处理</button>';
+    document.querySelector('#turn-single-thought [data-testid="agent-response"]').appendChild(histCard);
+    // 4) 模拟窗口切回可见：必须立即补扫并折叠 #turn-streaming，且历史卡片不得导致 settlePollTimer 永久空转！
+    fakeHidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 140));
+    const streamingFoldedOnVisible = st.querySelector('[data-step-list]').getAttribute('data-kupa-folded');
+    const intervalsWithHistCardOnly = window.__testActiveIntervals.size;
+    histCard.remove();
+    delete document.hidden;
+    window.setInterval = window.__origSetInterval;
+    window.clearInterval = window.__origClearInterval;
+    return {
+      installed: Boolean(window.__agProcessFoldInstalled),
+      multiFolded,
+      intervalsWhileActive,
+      intervalsWhileHidden,
+      streamingFoldedOnVisible,
+      intervalsWithHistCardOnly,
+    };
+  })()`);
+  assert.equal(pollGuardCheck.installed, true);
+  assert.equal(pollGuardCheck.multiFolded, 'true');
+  assert.equal(pollGuardCheck.intervalsWhileActive, 1, 'P1: 存在活跃运行轮次时应启动 1 个 settlePollTimer');
+  assert.equal(pollGuardCheck.intervalsWhileHidden, 0, 'P1: document.hidden=true 时必须暂停 settlePollTimer 避免后台空转');
+  assert.equal(pollGuardCheck.streamingFoldedOnVisible, 'true', 'P1: 切回可见时 visibilitychange 必须立即补扫并折叠已完成轮次');
+  assert.equal(pollGuardCheck.intervalsWithHistCardOnly, 0, 'P1: 历史已完成轮次残留静态审批卡片绝不可导致 settlePollTimer 永久空转');
+  console.log('Test 5 (ON -> OFF -> ON 零残留热卸载 + P1 settlePollTimer 隐藏停表与历史卡片防空转闭环) PASSED');
   console.log('ALL_PROCESS_FOLD_TESTS_PASSED');
 } finally {
   try { ws.close(); } catch {}

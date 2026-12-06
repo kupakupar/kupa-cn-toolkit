@@ -28,6 +28,7 @@ try {
     ['v2.2.2', ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V222_TEXT],
     ['v2.2.5', ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V225_TEXT],
     ['v2.3.6', ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V236_TEXT],
+    ['v2.3.16', ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V2316_TEXT],
   ]) {
     fs.writeFileSync(migRuleFile, legacyText, 'utf8');
     cnCore.syncCleanReplyRuleFile(true, migRuleFile);

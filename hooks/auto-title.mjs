@@ -1,50 +1,115 @@
 process.noAsar = true;
 
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDeadlineBudget, readStdinSafe } from '../lib/hook-io.mjs';
-import { callLocalLsRpc } from '../lib/ls-rpc.mjs';
-import {
-  CONVERSATION_SERVICE_PREFIX,
-  readTranslatedTitlesMap,
-  recordTranslatedTitles,
-  translateTitlesBatch,
-  writeConversationTitle,
-} from '../lib/title-translator.mjs';
 
 const require = createRequire(import.meta.url);
-const { readState } = require('../lib/cn-core.cjs');
-const { getLsConfigFromEnv } = require('../lib/runtime-config.cjs');
-const {
-  deriveChineseTitle,
-  extractFirstUserRequest,
-  getEffectiveTrajectoryTitle,
-  needsTitleTranslation,
-  shouldAutoRenameSummary,
-} = require('../lib/title-utils.cjs');
+
+function resolveCnDataDir(overrideDir) {
+  if (overrideDir && String(overrideDir).trim()) {
+    return path.resolve(String(overrideDir).trim());
+  }
+  const envPrompt = process.env.PROMPT_INJECTOR_DATA_DIR;
+  if (envPrompt && String(envPrompt).trim()) {
+    return path.join(path.resolve(String(envPrompt).trim()), 'cn-toolkit');
+  }
+  const envData = process.env.PLUGIN_DATA;
+  if (envData && String(envData).trim()) {
+    return path.join(path.resolve(String(envData).trim()), 'cn-toolkit');
+  }
+  return path.join(os.homedir(), '.gemini', 'config', 'plugin-data', 'prompt-injector', 'cn-toolkit');
+}
+
+function readHookStateFast(overrideDir) {
+  const defaults = {
+    autoChineseTitle: true,
+  };
+  const candidates = [path.join(resolveCnDataDir(overrideDir), 'state.json')];
+  if (!overrideDir) {
+    candidates.push(path.join(os.homedir(), '.gemini', 'config', 'plugin-data', 'antigravity-cn-toolkit', 'state.json'));
+  }
+  for (const file of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!parsed || typeof parsed !== 'object') return defaults;
+      return {
+        autoChineseTitle: typeof parsed.autoChineseTitle === 'boolean' ? parsed.autoChineseTitle : true,
+      };
+    } catch (err) {
+      if (err && err.code === 'ENOENT') continue;
+      return defaults;
+    }
+  }
+  return defaults;
+}
+
+function hasProcessedTitleFast(conversationId, overrideDir) {
+  const key = String(conversationId || '').trim().toLowerCase();
+  if (!key) return false;
+  const filePath = path.join(resolveCnDataDir(overrideDir), 'translated-titles.json');
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const items = parsed && typeof parsed === 'object' && parsed.items && typeof parsed.items === 'object'
+      ? parsed.items
+      : null;
+    if (!items) return false;
+    if (Object.prototype.hasOwnProperty.call(items, key)) return true;
+    for (const k of Object.keys(items)) {
+      if (String(k || '').trim().toLowerCase() === key) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 export async function runAutoTitle(payload = {}, options = {}) {
   const budget =
     options.budget && typeof options.budget.clamp === 'function'
       ? options.budget
       : createDeadlineBudget(options.budgetMs ?? 4300);
-  const state = readState(options.dataDir);
+  const state = readHookStateFast(options.dataDir);
   if (state.autoChineseTitle === false) {
     return { skipped: 'disabled' };
   }
 
-  const envLs = getLsConfigFromEnv();
   const conversationId = String(payload.conversationId || '').trim();
-  const addr = String(options.lsAddress || envLs.addr || '').trim();
-  const csrfToken = String(options.csrfToken ?? envLs.csrf ?? '').trim();
+  const addr = String(options.lsAddress || process.env.ANTIGRAVITY_LS_ADDRESS || '').trim();
+  const csrfToken = String(options.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN ?? '').trim();
 
   if (!conversationId || (!addr && typeof options.callRpc !== 'function')) {
     return { skipped: 'missing_context' };
   }
+  // 在任何动态模块加载与 LS RPC 之前先查本地已译缓存，99% 后续轮次零网络直接返回
+  if (hasProcessedTitleFast(conversationId, options.dataDir)) {
+    return { skipped: 'not_eligible' };
+  }
   if (budget.expired(250)) {
     return { skipped: 'budget_exhausted' };
   }
+
+  const [{ callLocalLsRpc }, titleTranslatorMod] = await Promise.all([
+    import('../lib/ls-rpc.mjs'),
+    import('../lib/title-translator.mjs'),
+  ]);
+  const {
+    CONVERSATION_SERVICE_PREFIX,
+    readTranslatedTitlesMap,
+    recordTranslatedTitles,
+    translateTitlesBatch,
+    writeConversationTitle,
+  } = titleTranslatorMod;
+  const {
+    deriveChineseTitle,
+    extractFirstUserRequest,
+    getEffectiveTrajectoryTitle,
+    needsTitleTranslation,
+    shouldAutoRenameSummary,
+  } = require('../lib/title-utils.cjs');
 
   const invokeRpc = typeof options.callRpc === 'function'
     ? options.callRpc
@@ -88,13 +153,18 @@ export async function runAutoTitle(payload = {}, options = {}) {
   }
 
   const effectiveTitle = getEffectiveTrajectoryTitle(summaryObj);
-  const firstPrompt = extractFirstUserRequest(payload.transcriptPath, payload.lastUserInput);
-  const preferredSource = state.thoughtTranslateEngine === 'model' ? 'llm' : 'google';
+  const needTrans = needsTitleTranslation(effectiveTitle);
+  const firstPrompt =
+    !needTrans || effectiveTitle.length < 18
+      ? extractFirstUserRequest(payload.transcriptPath, payload.lastUserInput)
+      : '';
+  const preferredSource = 'google';
+  const translateTimeout = Math.max(250, Math.floor(budget.clamp(1900) / 2));
 
   let nextTitle = '';
   let source = 'rule';
 
-  if (needsTitleTranslation(effectiveTitle)) {
+  if (needTrans) {
     if (budget.expired(400)) {
       return { skipped: 'budget_exhausted' };
     }
@@ -104,7 +174,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
         state,
         invokeRpc,
         fetchFn: options.fetchFn,
-        timeoutMs: budget.clamp(1900),
+        timeoutMs: translateTimeout,
       }
     );
     nextTitle = translated || '';
@@ -120,7 +190,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
           invokeRpc,
           fetchFn: options.fetchFn,
           maxLen: 16,
-          timeoutMs: budget.clamp(1900),
+          timeoutMs: translateTimeout,
         }
       );
       nextTitle = generated || '';

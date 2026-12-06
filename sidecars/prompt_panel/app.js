@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.16';
+  const PANEL_CTRL_VERSION = '2.3.17';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -13,7 +13,6 @@
   const CONFIRM_ARM_MS = 350;
   const USAGE_FRESH_MS = 60_000;
   const BRAIN_SCAN_FRESH_MS = 8 * 60_000;
-  const CHECK_SVG = '<svg class="icon" width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke-width="2"/></svg>';
   const SPINNER_HTML = '<span class="btn-spinner" aria-hidden="true"></span>';
 
   function mountKupaDeskPanel(opts = {}) {
@@ -38,9 +37,8 @@
       activeTab: 'features', // 'features' | 'tools' | 'maint'
       toastTimer: null,
       toastBumpTimer: null,
-      thoughtConfigOpen: false,
       cnNeedsReload: false,
-      activeConfirm: '', // '' | 'mainRestart' | 'advRestart' | 'releaseRestart' | 'restore' | 'cleanBrain'
+      activeConfirm: '', // '' | 'mainRestart' | 'advRestart' | 'releaseRestart' | 'cleanBrain'
       confirmBrainToken: '',
       confirmArmTimer: null,
       confirmArmed: true,
@@ -50,27 +48,41 @@
       usageData: null,
       usageLoadedAt: 0,
       usageRefreshing: false,
+      usageFailStreak: 0,
+      usageNextRetryAt: 0,
       brainData: null,
       brainLoadedAt: 0,
       brainScanning: false,
       exportingMd: false,
       lastExportedFile: null,
       activeConversationId: '',
-      thoughtModels: null,
-      thoughtModelDropdownOpen: false,
-      focusedModelIndex: -1,
       translatingHistoryTitles: false,
       titleJustDone: false,
       titleDoneTimer: null,
       rescanningTitles: false,
+      predictModels: null,
+      predictModelsLoadedAt: 0,
+      predictModelsLoading: false,
       refreshing: false,
       busyAction: '',
       revealedOnce: false,
     };
 
     const isConfirmOpen = (key) => ui.activeConfirm === key;
+    let destroyed = false;
     let stateEpoch = 0;
     let stateLoadPending = null;
+    let colorProbeCanvas = null;
+    let colorProbeCtx = null;
+
+    function setHtmlIfChanged(el, key, html) {
+      if (!el) return;
+      if (el.dataset) {
+        if (el.dataset.renderKey === key) return;
+        el.dataset.renderKey = key;
+      }
+      el.innerHTML = html;
+    }
 
     function beginStateMutation() {
       stateLoadPending = null;
@@ -98,21 +110,7 @@
       try {
         const str = String(cssColor || '').trim();
         if (!str) return null;
-        if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
-          const cv = document.createElement('canvas');
-          if (cv && typeof cv.getContext === 'function') {
-            cv.width = 1;
-            cv.height = 1;
-            const ctx = cv.getContext('2d', { willReadFrequently: true });
-            if (ctx) {
-              ctx.clearRect(0, 0, 1, 1);
-              ctx.fillStyle = str;
-              ctx.fillRect(0, 0, 1, 1);
-              const px = ctx.getImageData(0, 0, 1, 1).data;
-              if (px && px[3] > 0) return [px[0] / 255, px[1] / 255, px[2] / 255];
-            }
-          }
-        }
+        // 优先走零分配正则快路径（Chromium getComputedStyle 常规色均直接归一化为 rgb()/rgba()）
         const rgbMatch = str.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)/i);
         if (rgbMatch) return [Number(rgbMatch[1]) / 255, Number(rgbMatch[2]) / 255, Number(rgbMatch[3]) / 255];
         const colorFnMatch = str.match(/^color\(\s*(?:srgb|display-p3)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/i);
@@ -122,13 +120,32 @@
           const l = oklchMatch[2] === '%' ? Number(oklchMatch[1]) / 100 : Number(oklchMatch[1]);
           return [l, l, l];
         }
+        if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+          if (!colorProbeCanvas) {
+            const cv = document.createElement('canvas');
+            if (cv && typeof cv.getContext === 'function') {
+              cv.width = 1;
+              cv.height = 1;
+              colorProbeCanvas = cv;
+              colorProbeCtx = cv.getContext('2d', { willReadFrequently: true });
+            }
+          }
+          if (colorProbeCtx) {
+            colorProbeCtx.clearRect(0, 0, 1, 1);
+            colorProbeCtx.fillStyle = str;
+            colorProbeCtx.fillRect(0, 0, 1, 1);
+            const px = colorProbeCtx.getImageData(0, 0, 1, 1).data;
+            if (px && px[3] > 0) return [px[0] / 255, px[1] / 255, px[2] / 255];
+          }
+        }
       } catch (_e) {}
       return null;
     }
 
     let themeObserver = null;
+    let themeRafId = 0;
     function syncScheme() {
-      if (embedded) return;
+      if (destroyed || embedded) return;
       const htmlEl = document.documentElement;
       const explicit = String(htmlEl.getAttribute('data-color-mode') || '').toLowerCase();
       if (explicit === 'dark' || explicit === 'light') {
@@ -156,11 +173,23 @@
         themeEl.dataset.theme = theme;
       }
     }
+    function scheduleSyncScheme() {
+      if (destroyed || embedded) return;
+      if (typeof requestAnimationFrame === 'function') {
+        if (themeRafId) return;
+        themeRafId = requestAnimationFrame(() => {
+          themeRafId = 0;
+          syncScheme();
+        });
+      } else {
+        syncScheme();
+      }
+    }
     if (embedded) {
       if (opts.initialTheme) themeEl.dataset.theme = opts.initialTheme;
     } else {
       syncScheme();
-      themeObserver = new MutationObserver(syncScheme);
+      themeObserver = new MutationObserver(scheduleSyncScheme);
       themeObserver.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ['style', 'class', 'data-color-mode'],
@@ -204,6 +233,7 @@
     }
 
     function toast(msg, variant = 'info') {
+      if (destroyed) return;
       const el = $('toast');
       if (!el) return;
       const wasVisible = el.classList.contains('show');
@@ -218,29 +248,37 @@
         void el.offsetWidth;
         el.classList.add('bump');
         clearTimeout(ui.toastBumpTimer);
-        ui.toastBumpTimer = setTimeout(() => el.classList.remove('bump'), 180);
+        ui.toastBumpTimer = setTimeout(() => {
+          if (!destroyed) el.classList.remove('bump');
+        }, 180);
       }
       clearTimeout(ui.toastTimer);
       const holdMs = variant === 'error' ? 3600 : variant === 'warn' ? 3000 : 2400;
       ui.toastTimer = setTimeout(() => {
+        if (destroyed) return;
         el.classList.remove('show', 'bump');
         el.setAttribute('aria-hidden', 'true');
       }, holdMs);
     }
 
     function pulseSwitchError(inputEl) {
+      if (destroyed) return;
       const sw = inputEl?.closest?.('.switch');
       if (!sw) return;
       sw.classList.remove('error-shake');
       void sw.offsetWidth;
       sw.classList.add('error-shake');
-      setTimeout(() => sw.classList.remove('error-shake'), 300);
+      setTimeout(() => {
+        if (!destroyed) sw.classList.remove('error-shake');
+      }, 300);
     }
 
     function armConfirmProtection() {
+      if (destroyed) return;
       ui.confirmArmed = false;
       clearTimeout(ui.confirmArmTimer);
       ui.confirmArmTimer = setTimeout(() => {
+        if (destroyed) return;
         ui.confirmArmed = true;
         if (ui.data) {
           renderToolsTab();
@@ -251,7 +289,6 @@
 
     const POST_BRIDGE_MAP = {
       '/api/cn/settings': 'cn.settings',
-      '/api/cn/action': 'cn.action',
       '/api/cn/scan-history-titles': 'cn.scanHistoryTitles',
       '/api/cn/translate-history-titles': 'cn.translateHistoryTitles',
       '/api/cdp/configure-shortcuts': 'cdp.configureShortcuts',
@@ -274,13 +311,14 @@
           return invokeFn('state', {
             etag: qs.get('etag') || '',
             force: qs.get('force') === '1',
+            refreshEnv: qs.get('refreshEnv') === '1',
           });
         }
-        if (pathname === '/api/cn/models') return invokeFn('cn.models', {});
         if (pathname === '/api/cn/status') return invokeFn('cn.status', {});
         if (pathname === '/api/cdp/status') return invokeFn('cdp.status', {});
         if (pathname === '/api/usage/stats') return invokeFn('usage.stats', { force: qs.get('force') === '1' });
         if (pathname === '/api/brain/scan') return invokeFn('brain.scan', {});
+        if (pathname === '/api/prompt/predict-models') return invokeFn('prompt.predictModels', { force: qs.get('force') === '1' });
         throw new Error(`未知接口: ${pathname}`);
       }
       const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
@@ -308,18 +346,6 @@
       return data;
     }
 
-    async function loadThoughtModels() {
-      try {
-        const res = await apiGet('/api/cn/models');
-        if (Array.isArray(res?.models) && res.models.length > 0) {
-          ui.thoughtModels = res.models;
-          if (ui.data) renderClientView();
-        }
-      } catch {
-        // 忽略拉取失败
-      }
-    }
-
     function formatTokensCompact(n) {
       const v = Number(n || 0);
       if (!Number.isFinite(v) || v <= 0) return '0';
@@ -338,27 +364,38 @@
       return `${b} B`;
     }
 
-    async function loadUsageStats({ force = false, silent = true } = {}) {
+    async function loadUsageStats({ force = false, silent = true, skipRender = false } = {}) {
+      if (destroyed) return;
       if (ui.usageRefreshing && !force) return;
+      if (!force && ui.usageNextRetryAt > Date.now()) return;
       ui.usageRefreshing = true;
-      if (ui.data) renderToolsTab();
+      if (!skipRender && ui.data) renderToolsTab();
       try {
         const res = await apiGet(`/api/usage/stats${force ? '?force=1' : ''}`);
+        if (destroyed) return;
         if (res && typeof res === 'object') {
           ui.usageData = res;
           ui.usageLoadedAt = Date.now();
+          ui.usageFailStreak = 0;
+          ui.usageNextRetryAt = 0;
           if (!silent) toast('用量统计已刷新', 'success');
+        } else {
+          ui.usageFailStreak = Math.min(ui.usageFailStreak + 1, 4);
+          ui.usageNextRetryAt = Date.now() + Math.min(USAGE_FRESH_MS, 15_000 * 2 ** (ui.usageFailStreak - 1));
         }
       } catch (err) {
+        if (destroyed) return;
+        ui.usageFailStreak = Math.min(ui.usageFailStreak + 1, 4);
+        ui.usageNextRetryAt = Date.now() + Math.min(USAGE_FRESH_MS, 15_000 * 2 ** (ui.usageFailStreak - 1));
         if (!silent) toast(`刷新用量失败：${err.message}`, 'error');
       } finally {
         ui.usageRefreshing = false;
-        if (ui.data) renderToolsTab();
+        if (!destroyed && ui.data) renderToolsTab();
       }
     }
 
-    async function loadBrainScan() {
-      if (ui.brainScanning) return;
+    async function loadBrainScan({ skipRender = false } = {}) {
+      if (destroyed || ui.brainScanning) return;
       // 任何重扫立即撤销已打开的旧清理确认，防止确认清单 A 却提交清单 B（P1-1）
       if (isConfirmOpen('cleanBrain')) {
         resetConfirms();
@@ -366,9 +403,10 @@
         ui.confirmBrainToken = '';
       }
       ui.brainScanning = true;
-      if (ui.data) renderToolsTab();
+      if (!skipRender && ui.data) renderToolsTab();
       try {
         const res = await apiGet('/api/brain/scan');
+        if (destroyed) return;
         if (res && typeof res === 'object') {
           ui.brainData = res;
           ui.brainLoadedAt = Date.now();
@@ -377,7 +415,7 @@
         // 静默兜底
       } finally {
         ui.brainScanning = false;
-        if (ui.data) renderToolsTab();
+        if (!destroyed && ui.data) renderToolsTab();
       }
     }
 
@@ -388,19 +426,23 @@
     }
 
     function setActiveTab(nextTab, { focusTab = false } = {}) {
+      if (destroyed) return;
       const target = normalizeTabName(nextTab);
       if (ui.activeTab !== target) {
         ui.activeTab = target;
         resetConfirms();
-        closeOpenDropdowns({ restoreFocus: false });
         if (opts.scrollEl && typeof opts.scrollEl.scrollTo === 'function') {
           opts.scrollEl.scrollTo({ top: 0, behavior: 'auto' });
         }
       }
       const now = Date.now();
       if (target === 'tools') {
-        if (!ui.usageData || now - ui.usageLoadedAt > USAGE_FRESH_MS) void loadUsageStats();
-        if (!ui.brainData || now - ui.brainLoadedAt > BRAIN_SCAN_FRESH_MS) void loadBrainScan();
+        if ((!ui.usageData || now - ui.usageLoadedAt > USAGE_FRESH_MS) && now >= ui.usageNextRetryAt) {
+          void loadUsageStats({ skipRender: true });
+        }
+        if (!ui.brainData || now - ui.brainLoadedAt > BRAIN_SCAN_FRESH_MS) {
+          void loadBrainScan({ skipRender: true });
+        }
       }
       renderHeader();
       renderTabs();
@@ -414,6 +456,7 @@
     }
 
     function renderTabs() {
+      if (destroyed) return;
       const seg = $('panel-tab-seg');
       if (seg) {
         seg.dataset.active = ui.activeTab;
@@ -436,11 +479,11 @@
     }
 
     function renderHeader() {
+      if (destroyed || !ui.data) return;
       const d = ui.data;
       const cdp = d.cdp || {};
       const cn = d.cnToolkit || {};
       const ds = d.desktop;
-      const legacyPatched = Boolean(cn.legacyAsarPatched || cn.hasCn || cn.hasFileReveal || cn.hasKupadeskDesktop);
 
       const dot = $('status-dot');
       const pill = $('status-pill');
@@ -459,10 +502,6 @@
         dot.classList.add('warning');
         pill.classList.add('warning');
         pill.textContent = '加载异常';
-      } else if (legacyPatched) {
-        dot.classList.add('warning');
-        pill.classList.add('warning');
-        pill.textContent = '旧版补丁';
       } else {
         dot.classList.add('warning');
         pill.classList.add('warning');
@@ -489,6 +528,7 @@
     }
 
     function renderToolsTab() {
+      if (destroyed) return;
       const u = ui.usageData;
       const b = ui.brainData;
 
@@ -496,7 +536,11 @@
       const exportBtn = $('export-md-btn');
       if (exportBtn) {
         exportBtn.disabled = Boolean(ui.exportingMd || ui.busyAction);
-        exportBtn.innerHTML = ui.exportingMd ? `${SPINNER_HTML}<span>导出中…</span>` : '导出 .md';
+        setHtmlIfChanged(
+          exportBtn,
+          ui.exportingMd ? 'exporting' : 'idle',
+          ui.exportingMd ? `${SPINNER_HTML}<span>导出中…</span>` : '导出 .md'
+        );
       }
       const expWrap = $('export-result-wrap');
       const expText = $('export-result-text');
@@ -518,10 +562,10 @@
       if (catList && cleanBtn) {
         if (ui.brainScanning && !b) {
           if (reclaimBadge) reclaimBadge.classList.add('hidden');
-          catList.innerHTML = '';
+          setHtmlIfChanged(catList, 'empty', '');
           catList.classList.add('hidden');
           cleanBtn.disabled = true;
-          cleanBtn.innerHTML = `${SPINNER_HTML}<span>正在扫描可释放空间…</span>`;
+          setHtmlIfChanged(cleanBtn, 'scanning', `${SPINNER_HTML}<span>正在扫描可释放空间…</span>`);
         } else if (b) {
           const reclaim = Number(b.reclaimableBytes || 0);
           if (reclaimBadge) {
@@ -534,33 +578,43 @@
           const cats = Array.isArray(b.categories) ? b.categories.filter((c) => c.bytes > 0) : [];
           if (cats.length > 0) {
             catList.classList.remove('hidden');
-            catList.innerHTML = cats
-              .map(
-                (c) =>
-                  `<span class="brain-cat-pill">${esc(c.label)} <strong class="tabular-nums">${esc(formatBytesCompact(c.bytes))}</strong></span>`
-              )
-              .join('');
+            const catKey = cats.map((c) => `${c.id || c.label}:${c.bytes}`).join('|');
+            setHtmlIfChanged(
+              catList,
+              catKey,
+              cats
+                .map(
+                  (c) =>
+                    `<span class="brain-cat-pill">${esc(c.label)} <strong class="tabular-nums">${esc(formatBytesCompact(c.bytes))}</strong></span>`
+                )
+                .join('')
+            );
           } else {
-            catList.innerHTML = '';
+            setHtmlIfChanged(catList, 'empty', '');
             catList.classList.add('hidden');
           }
           const busyClean = ui.busyAction === 'cleanBrain';
           cleanBtn.disabled = Boolean(busyClean || ui.busyAction || reclaim < 1024);
-          cleanBtn.innerHTML = busyClean
-            ? `${SPINNER_HTML}<span>正在安全清理…</span>`
-            : reclaim >= 1024
-              ? `清理可回收缓存（${formatBytesCompact(reclaim)}）`
-              : '脑区很干净，暂无可回收缓存';
+          const cleanKey = busyClean ? 'cleaning' : reclaim >= 1024 ? `reclaim:${reclaim}` : 'clean';
+          setHtmlIfChanged(
+            cleanBtn,
+            cleanKey,
+            busyClean
+              ? `${SPINNER_HTML}<span>正在安全清理…</span>`
+              : reclaim >= 1024
+                ? `清理可回收缓存（${formatBytesCompact(reclaim)}）`
+                : '脑区很干净，暂无可回收缓存'
+          );
           const confText = $('brain-clean-confirm-text');
           if (confText && reclaim >= 1024) {
             confText.textContent = `将清理 ${b.cleanableConversationCount || 0} 个历史会话的临时缓存（约 ${formatBytesCompact(reclaim)}），近 24 小时活跃会话、完整对话日志、Markdown 产物与上传附件均严格保留。`;
           }
         } else {
           if (reclaimBadge) reclaimBadge.classList.add('hidden');
-          catList.innerHTML = '';
+          setHtmlIfChanged(catList, 'empty', '');
           catList.classList.add('hidden');
           cleanBtn.disabled = false;
-          cleanBtn.textContent = '扫描可释放空间';
+          setHtmlIfChanged(cleanBtn, 'scan', '扫描可释放空间');
         }
       }
       const tokenMatches = Boolean(ui.confirmBrainToken && ui.confirmBrainToken === (b?.scanToken || ''));
@@ -640,44 +694,6 @@
       }
     }
 
-    function buildModelGroups(thoughtModelId) {
-      const rawAccountModels = Array.isArray(ui.thoughtModels)
-        ? ui.thoughtModels.filter(
-            (m) =>
-              m &&
-              m.group === 'account' &&
-              m.id !== 'MODEL_GOOGLE_GEMINI_2_5_FLASH' &&
-              m.id !== 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE'
-          )
-        : [];
-      const groups = [
-        {
-          title: '推荐极速',
-          items: [
-            { id: 'auto', label: '自动优先极速 (2.5 Flash)', badge: '默认' },
-            { id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE', label: 'Gemini 2.5 Flash Lite', badge: '超极速' },
-          ],
-        },
-        ...(rawAccountModels.length
-          ? [
-              {
-                title: '账号可用模型',
-                items: rawAccountModels.map((m) => ({ id: m.id, label: m.label || m.id })),
-              },
-            ]
-          : []),
-        {
-          title: '对话跟随',
-          items: [{ id: 'current', label: '跟随当前对话模型' }],
-        },
-      ];
-      const flat = groups.flatMap((gr) => gr.items);
-      if (!flat.some((o) => o.id === thoughtModelId) && /^MODEL_/.test(thoughtModelId)) {
-        groups.push({ title: '已保存模型', items: [{ id: thoughtModelId, label: thoughtModelId }] });
-      }
-      return groups;
-    }
-
     function formatChangelogSummary(raw) {
       const text = String(raw || '').trim();
       if (!text) return '';
@@ -689,6 +705,7 @@
     }
 
     function renderReleaseBanner() {
+      if (destroyed) return;
       const d = ui.data;
       const rel = d?.release || null;
       const wrap = $('release-banner-wrap');
@@ -706,7 +723,7 @@
       const applying = Boolean(ui.applyingRelease || rel?.applying);
       if (checkBtn) {
         checkBtn.disabled = Boolean(checking || applying || ui.busyAction);
-        checkBtn.innerHTML = checking ? `${SPINNER_HTML}<span>检查中…</span>` : '检查更新';
+        setHtmlIfChanged(checkBtn, checking ? 'checking' : 'idle', checking ? `${SPINNER_HTML}<span>检查中…</span>` : '检查更新');
       }
 
       const pendingRestart = Boolean(rel?.pendingRestart);
@@ -734,7 +751,11 @@
         if (actionBtn) {
           const busyRestart = ui.busyAction === 'restart';
           actionBtn.disabled = Boolean(ui.busyAction);
-          actionBtn.innerHTML = busyRestart ? `${SPINNER_HTML}<span>重启中…</span>` : '立即重启生效';
+          setHtmlIfChanged(
+            actionBtn,
+            busyRestart ? 'restarting' : 'restart',
+            busyRestart ? `${SPINNER_HTML}<span>重启中…</span>` : '立即重启生效'
+          );
         }
         if (dismissBtn) dismissBtn.classList.add('hidden');
         if (changelogEl) changelogEl.classList.add('hidden');
@@ -752,7 +773,11 @@
         }
         if (actionBtn) {
           actionBtn.disabled = Boolean(applying || ui.busyAction);
-          actionBtn.innerHTML = applying ? `${SPINNER_HTML}<span>更新中…</span>` : '一键更新';
+          setHtmlIfChanged(
+            actionBtn,
+            applying ? 'applying' : 'apply',
+            applying ? `${SPINNER_HTML}<span>更新中…</span>` : '一键更新'
+          );
         }
         if (dismissBtn) dismissBtn.classList.toggle('hidden', applying);
         const summary = formatChangelogSummary(rel.changelog);
@@ -766,6 +791,7 @@
     }
 
     function renderClientView() {
+      if (destroyed || !ui.data) return;
       renderReleaseBanner();
       const d = ui.data;
       const cdp = d.cdp || {};
@@ -778,7 +804,6 @@
       const attachedCount = Number(cdp.attachedCount || 0);
       const scConfigured = Boolean(shortcuts.anyConfigured);
       const isMac = shortcuts.platform === 'darwin' || cn.platform === 'darwin';
-      const legacyPatched = Boolean(cn.legacyAsarPatched || cn.hasCn || cn.hasFileReveal || cn.hasKupadeskDesktop);
       const ruleOk = Boolean(cn.hasCnLanguageRule);
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
 
@@ -796,9 +821,7 @@
         dsBadge.classList.add('ok');
         dsBadge.textContent = '已开启';
         const winPart = attachedCount > 0 ? `${attachedCount} 个窗口生效 · ` : '';
-        dsSub.textContent = legacyPatched
-          ? '已开启（检测到旧版补丁残留，可在下方一键清理）'
-          : `${winPart}免改原文件，更新不丢失`;
+        dsSub.textContent = `${winPart}免改原文件，更新不丢失`;
       } else if (hasInjectError) {
         dsBadge.classList.add('warn');
         dsBadge.textContent = '加载异常';
@@ -813,19 +836,23 @@
       const showSetup = !cdpConnected;
       setCollapse($('cdp-setup-wrap'), showSetup);
       if (showSetup) {
-        $('cdp-alert-title').textContent = legacyPatched ? '检测到旧版补丁，建议切换免改包增强' : '桌面实时增强未开启';
-        $('cdp-alert-badge').textContent = legacyPatched ? '旧版补丁' : '需重启';
+        $('cdp-alert-title').textContent = '桌面实时增强未开启';
+        $('cdp-alert-badge').textContent = '需重启';
         $('cdp-mac-cmd-row').classList.toggle('hidden', !isMac);
         dsHint.textContent = isMac
           ? '点击「重启客户端并开启」立即生效，或复制下方终端命令启动。'
           : '点击「重启并开启增强」自动配置防覆盖快捷方式并重启一次。';
         const primaryBtn = $('cdp-primary-btn');
         const busyRestart = ui.busyAction === 'restart';
-        primaryBtn.innerHTML = busyRestart
-          ? `${SPINNER_HTML}<span>正在安排重启…</span>`
-          : isMac
-            ? '重启客户端并开启'
-            : '重启并开启增强';
+        setHtmlIfChanged(
+          primaryBtn,
+          busyRestart ? 'restarting' : isMac ? 'mac' : 'win',
+          busyRestart
+            ? `${SPINNER_HTML}<span>正在安排重启…</span>`
+            : isMac
+              ? '重启客户端并开启'
+              : '重启并开启增强'
+        );
         primaryBtn.disabled = Boolean(ui.busyAction);
       }
 
@@ -846,17 +873,29 @@
       setCollapse($('cdp-cn-reload-wrap'), Boolean(cdpConnected && ui.cnNeedsReload && st.enableCn === false));
       const cnReloadBtn = $('cdp-cn-reload-btn');
       cnReloadBtn.disabled = Boolean(ui.busyAction);
-      cnReloadBtn.innerHTML = ui.busyAction === 'reload' ? `${SPINNER_HTML}<span>刷新中…</span>` : '立即刷新窗口';
+      setHtmlIfChanged(
+        cnReloadBtn,
+        ui.busyAction === 'reload' ? 'reloading' : 'idle',
+        ui.busyAction === 'reload' ? `${SPINNER_HTML}<span>刷新中…</span>` : '立即刷新窗口'
+      );
 
       const syncBtn = $('cdp-sync-btn');
       syncBtn.disabled = Boolean(!cdpConnected || ui.busyAction);
       syncBtn.title = cdpConnected ? '重新下发全部增强模块到当前窗口' : '开启桌面实时增强后可用';
-      syncBtn.innerHTML = ui.busyAction === 'sync' ? `${SPINNER_HTML}<span>同步中…</span>` : '重新同步模块';
+      setHtmlIfChanged(
+        syncBtn,
+        ui.busyAction === 'sync' ? 'syncing' : 'idle',
+        ui.busyAction === 'sync' ? `${SPINNER_HTML}<span>同步中…</span>` : '重新同步模块'
+      );
 
       const reloadBtn = $('cdp-reload-pages-btn');
       reloadBtn.disabled = Boolean(!cdpConnected || ui.busyAction);
       reloadBtn.title = cdpConnected ? '刷新已挂载的 Antigravity 界面窗口' : '开启桌面实时增强后可用';
-      reloadBtn.innerHTML = ui.busyAction === 'reload' ? `${SPINNER_HTML}<span>刷新中…</span>` : '刷新界面窗口';
+      setHtmlIfChanged(
+        reloadBtn,
+        ui.busyAction === 'reload' ? 'reloading' : 'idle',
+        ui.busyAction === 'reload' ? `${SPINNER_HTML}<span>刷新中…</span>` : '刷新界面窗口'
+      );
 
       const isMaintTab = ui.activeTab === 'maint';
       const advRestartBtn = $('cdp-restart-only-btn');
@@ -868,13 +907,6 @@
       $('maint-secondary-links').classList.toggle('hidden', !showRestoreSc);
       const restoreScBtn = $('cdp-restore-shortcuts-btn');
       restoreScBtn.disabled = Boolean(ui.busyAction);
-
-      const showLegacyRow = Boolean(legacyPatched || cn.hasBackup);
-      $('legacy-asar-row').classList.toggle('hidden', !showLegacyRow);
-      const canRestoreAsar = Boolean(!cn.detectError && cn.writable !== false && showLegacyRow);
-      $('cn-restore-official-btn').disabled = !canRestoreAsar || Boolean(ui.busyAction);
-      setCollapse($('cn-restore-confirm-wrap'), isMaintTab && showLegacyRow && isConfirmOpen('restore'), $('cn-restore-official-btn'));
-      $('cn-confirm-restore-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
 
       const rel = d.release || null;
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
@@ -924,15 +956,15 @@
       const titleBtnEl = $('cn-translate-history-btn');
       if (titleBusy) {
         titleInfoEl.textContent = '正在将英文历史标题译为中文…';
-        titleBtnEl.innerHTML = `${SPINNER_HTML}<span>翻译中…</span>`;
+        setHtmlIfChanged(titleBtnEl, 'translating', `${SPINNER_HTML}<span>翻译中…</span>`);
         titleBtnEl.disabled = true;
       } else if (ui.titleJustDone) {
         titleInfoEl.textContent = '✓ 历史英文标题已全部译为中文';
-        titleBtnEl.textContent = '已完成';
+        setHtmlIfChanged(titleBtnEl, 'done', '已完成');
         titleBtnEl.disabled = true;
       } else if (pendingTitleCount > 0) {
         titleInfoEl.textContent = `发现 ${pendingTitleCount} 条英文历史标题`;
-        titleBtnEl.textContent = `全部译为中文 (${pendingTitleCount})`;
+        setHtmlIfChanged(titleBtnEl, `pending:${pendingTitleCount}`, `全部译为中文 (${pendingTitleCount})`);
         titleBtnEl.disabled = false;
       }
 
@@ -942,102 +974,81 @@
       $('cn-pwsh-guard-row').classList.toggle('hidden', !isWin);
       const guardOk = Boolean(cn.hasPwshGuardRule && st.pwshCommandGuard !== false);
       $('cn-pwsh-guard').checked = guardOk;
-      $('cn-prompt-predict').checked = st.enablePromptPredict !== false;
       $('cn-prompt-presets').checked = st.enablePromptPresets !== false;
+      const predictOn = st.enablePromptPredict === true;
+      $('cn-prompt-predict').checked = predictOn;
+      setCollapse($('cn-prompt-predict-opts-wrap'), predictOn);
+      renderPromptPredictControls(st, ui.data?.promptPredict || null);
+      if (predictOn) void loadPredictModels();
+      $('cn-auto-translate-thinking').checked = st.autoTranslateThinking !== false;
+    }
 
-      // 思考过程展开自动译中（详情默认收起为简洁单行摘要，点「调整引擎」才展开）
-      const thoughtEnabled = st.autoTranslateThinking !== false;
-      const thoughtEngine = st.thoughtTranslateEngine === 'model' ? 'model' : 'google';
-      const thoughtModelId =
-        st.thoughtTranslateModelId || (st.thoughtTranslateModel === 'current' ? 'current' : 'auto');
-      if (!thoughtEnabled) {
-        ui.thoughtConfigOpen = false;
-        ui.thoughtModelDropdownOpen = false;
-      } else if (thoughtEngine !== 'model') {
-        ui.thoughtModelDropdownOpen = false;
-      }
-
-      const modelGroups = buildModelGroups(thoughtModelId);
-      const flatModels = modelGroups.flatMap((gr) => gr.items);
-      const activeModelOpt = flatModels.find((o) => o.id === thoughtModelId) || modelGroups[0].items[0];
-
-      $('cn-auto-translate-thinking').checked = thoughtEnabled;
-      const summaryEl = $('cn-thought-summary-text');
-      const configMeta = $('cn-thought-config-meta');
-      const configToggle = $('cn-thought-config-toggle');
-      if (summaryEl) {
-        summaryEl.textContent = thoughtEnabled
-          ? thoughtEngine === 'google'
-            ? '免费在线翻译（默认推荐，不耗额度）'
-            : `AI 模型 · ${activeModelOpt.label.replace(/\s*\([^)]+\)/, '')}`
-          : '展开即译、收起即停';
-      }
-      if (configMeta) configMeta.classList.toggle('hidden', !thoughtEnabled);
-      if (configToggle) {
-        configToggle.setAttribute('aria-expanded', String(ui.thoughtConfigOpen));
-        configToggle.textContent = ui.thoughtConfigOpen ? '收起' : '调整引擎';
-      }
-
-      setCollapse($('cn-thought-opts-wrap'), thoughtEnabled && ui.thoughtConfigOpen, configToggle);
-      setCollapse($('cn-thought-model-wrap'), thoughtEngine === 'model');
-
-      const segEl = $('cn-thought-engine-seg');
-      segEl.dataset.active = thoughtEngine;
-      for (const btn of segEl.querySelectorAll('[data-thought-engine]')) {
-        const on = btn.dataset.thoughtEngine === thoughtEngine;
-        btn.classList.toggle('on', on);
-        btn.setAttribute('aria-pressed', String(on));
-      }
-
-      $('cn-thought-model-label').textContent = activeModelOpt.label;
-      $('cn-thought-model-trigger').setAttribute('aria-expanded', String(ui.thoughtModelDropdownOpen));
-
-      const modelPanelWrap = $('cn-thought-model-panel-wrap');
-      const modelPanel = $('cn-thought-model-panel');
-      setCollapse(modelPanelWrap, ui.thoughtConfigOpen && ui.thoughtModelDropdownOpen);
-      if (ui.thoughtConfigOpen && ui.thoughtModelDropdownOpen) {
-        const panelKey = `${modelGroups.map((gr) => `${gr.title}:${gr.items.map((it) => it.id).join(',')}`).join('|')}@${thoughtModelId}`;
-        if (modelPanel.dataset.panelKey !== panelKey) {
-          modelPanel.dataset.panelKey = panelKey;
-          modelPanel.innerHTML = modelGroups
-            .map((gr) => {
-              const rows = gr.items
-                .map((it) => {
-                  const on = it.id === thoughtModelId;
-                  return `<button type="button" class="model-select-item${on ? ' on' : ''}" role="option" aria-selected="${on}" data-pick-thought-model="${esc(it.id)}" data-pick-label="${esc(it.label)}"><span class="model-select-item-main"><span class="model-select-item-text">${esc(it.label)}</span>${it.badge ? `<span class="model-select-badge">${esc(it.badge)}</span>` : ''}</span>${on ? `<span class="model-select-check">${CHECK_SVG}</span>` : ''}</button>`;
-                })
-                .join('');
-              return `<div class="model-select-group">${esc(gr.title)}</div>${rows}`;
-            })
-            .join('');
+    function renderPromptPredictControls(st, pp) {
+      const sel = $('cn-prompt-predict-model');
+      const statusEl = $('cn-prompt-predict-status');
+      const curModel = typeof st?.promptPredictModel === 'string' && st.promptPredictModel.trim() ? st.promptPredictModel.trim() : 'auto';
+      const list = Array.isArray(ui.predictModels) ? ui.predictModels : [];
+      if (sel) {
+        const optItems = [{ id: 'auto', label: '自动推荐（低消耗）' }, ...list];
+        if (curModel !== 'auto' && !optItems.some((m) => m.id === curModel)) {
+          optItems.push({ id: curModel, label: curModel });
         }
-        syncModelFocusHighlight();
+        const renderKey = optItems.map((m) => `${m.id}:${m.label}`).join('|');
+        setHtmlIfChanged(
+          sel,
+          renderKey,
+          optItems.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('')
+        );
+        if (sel.value !== curModel) sel.value = curModel;
+      }
+      if (statusEl) {
+        if (!pp || st?.enablePromptPredict !== true) {
+          statusEl.textContent = '走官方 agy CLI 常驻流，关闭开关即停止后台进程';
+        } else if (!pp.available) {
+          statusEl.textContent = '未检测到官方 agy CLI（请安装 agy 或设置环境变量 AGY_BIN）';
+        } else if (pp.lastError) {
+          statusEl.textContent = `异常：${pp.lastError}`;
+        } else if (pp.warmed) {
+          const modelLabel = pp.activeModel || curModel;
+          statusEl.textContent = `已就绪 · ${modelLabel}${pp.cacheSize > 0 ? `（已缓存 ${pp.cacheSize} 条）` : ''}`;
+        } else if (pp.running || pp.starting) {
+          statusEl.textContent = `后台 agy 预热中…（${pp.activeModel || '自动选模'}）`;
+        } else {
+          statusEl.textContent = '待命 · 回复结束后将通过官方 agy CLI 生成下一句建议';
+        }
       }
     }
 
-    function syncModelFocusHighlight() {
-      const panel = $('cn-thought-model-panel');
-      if (!panel) return;
-      const items = Array.from(panel.querySelectorAll('[data-pick-thought-model]'));
-      items.forEach((btn, idx) => {
-        btn.classList.toggle('focused', idx === ui.focusedModelIndex);
-      });
-      if (ui.focusedModelIndex >= 0 && items[ui.focusedModelIndex]) {
-        try {
-          items[ui.focusedModelIndex].scrollIntoView({ block: 'nearest' });
-        } catch (_e) {}
+    async function loadPredictModels({ force = false } = {}) {
+      if (destroyed || ui.predictModelsLoading) return;
+      if (!force && ui.predictModels && Date.now() - ui.predictModelsLoadedAt < 5 * 60_000) return;
+      ui.predictModelsLoading = true;
+      try {
+        const res = await apiGet(`/api/prompt/predict-models${force ? '?force=1' : ''}`);
+        if (destroyed) return;
+        if (Array.isArray(res?.models)) {
+          ui.predictModels = res.models;
+          ui.predictModelsLoadedAt = Date.now();
+          if (ui.data) renderPromptPredictControls(ui.data?.cnToolkit?.state || {}, ui.data?.promptPredict || null);
+        }
+      } catch (_e) {
+        // 静默兜底保留默认选项
+      } finally {
+        ui.predictModelsLoading = false;
       }
     }
 
     function renderAll() {
-      if (!ui.data) return;
+      if (destroyed || !ui.data) return;
       $('loading').classList.add('hidden');
       const appEl = $('app');
       appEl.classList.remove('hidden');
       if (!ui.revealedOnce) {
         ui.revealedOnce = true;
         if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => appEl.classList.add('ready'));
+          requestAnimationFrame(() => {
+            if (!destroyed) appEl.classList.add('ready');
+          });
         } else {
           appEl.classList.add('ready');
         }
@@ -1048,29 +1059,31 @@
       renderTabs();
       renderClientView();
       renderToolsTab();
-      if (onStateUpdate) {
+      if (onStateUpdate && !destroyed) {
         try {
           onStateUpdate(ui.data);
         } catch (_e) {}
       }
     }
 
-    async function loadState({ force = false } = {}) {
-      if (stateLoadPending && !force) return stateLoadPending;
+    async function loadState({ force = false, refreshEnv = false } = {}) {
+      if (destroyed) return;
+      if (stateLoadPending && !force && !refreshEnv) return stateLoadPending;
       const reqEpoch = ++stateEpoch;
       const run = (async () => {
         try {
           const qs = new URLSearchParams();
-          if (!force && ui.etag) qs.set('etag', ui.etag);
+          if (!force && !refreshEnv && ui.etag) qs.set('etag', ui.etag);
           if (force) qs.set('force', '1');
+          if (refreshEnv) qs.set('refreshEnv', '1');
           const res = await apiGet(`/api/state?${qs.toString()}`);
-          if (reqEpoch !== stateEpoch) return;
+          if (destroyed || reqEpoch !== stateEpoch) return;
           if (res.unchanged) return;
           ui.etag = res.etag || '';
           ui.data = res;
           renderAll();
         } catch (err) {
-          if (reqEpoch === stateEpoch && !ui.data) {
+          if (!destroyed && reqEpoch === stateEpoch && !ui.data) {
             $('loading').querySelector('.loading-caption').textContent = `加载失败：${err.message}`;
           }
         } finally {
@@ -1082,64 +1095,6 @@
       stateLoadPending = run;
       return run;
     }
-
-    function closeOpenDropdowns({ restoreFocus = false } = {}) {
-      let closed = false;
-      if (ui.thoughtModelDropdownOpen) {
-        ui.thoughtModelDropdownOpen = false;
-        ui.focusedModelIndex = -1;
-        closed = true;
-        if (ui.data) renderClientView();
-        if (restoreFocus) $('cn-thought-model-trigger')?.focus();
-      }
-      return closed;
-    }
-
-    const docClickHandler = (e) => {
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-      if (ui.thoughtModelDropdownOpen && !path.includes($('cn-thought-model-row'))) {
-        closeOpenDropdowns({ restoreFocus: false });
-      }
-    };
-    document.addEventListener('click', docClickHandler, true);
-
-    const docFocusInHandler = (e) => {
-      if (!ui.thoughtModelDropdownOpen) return;
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-      if (!path.includes($('cn-thought-model-row'))) {
-        closeOpenDropdowns({ restoreFocus: false });
-      }
-    };
-    document.addEventListener('focusin', docFocusInHandler, true);
-
-    const docKeydownHandler = (e) => {
-      if (!ui.thoughtModelDropdownOpen) return;
-      const modelRow = $('cn-thought-model-row');
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        closeOpenDropdowns({ restoreFocus: true });
-        return;
-      }
-      // 仅当焦点位于模型下拉组件内时响应方向键与 Enter，避免误拦截其他控件按键
-      if (!modelRow || !path.includes(modelRow)) return;
-      const panel = $('cn-thought-model-panel');
-      const items = panel ? Array.from(panel.querySelectorAll('[data-pick-thought-model]')) : [];
-      if (e.key === 'ArrowDown' && items.length > 0) {
-        e.preventDefault();
-        ui.focusedModelIndex = (ui.focusedModelIndex + 1 + items.length) % items.length;
-        syncModelFocusHighlight();
-      } else if (e.key === 'ArrowUp' && items.length > 0) {
-        e.preventDefault();
-        ui.focusedModelIndex = (ui.focusedModelIndex - 1 + items.length) % items.length;
-        syncModelFocusHighlight();
-      } else if (e.key === 'Enter' && ui.focusedModelIndex >= 0 && items[ui.focusedModelIndex]) {
-        e.preventDefault();
-        items[ui.focusedModelIndex].click();
-      }
-    };
-    document.addEventListener('keydown', docKeydownHandler, true);
 
     $('status-pill')?.addEventListener('click', () => {
       setActiveTab('maint');
@@ -1166,24 +1121,26 @@
     });
 
     $('refresh-status-btn').addEventListener('click', async () => {
-      if (ui.refreshing) return;
+      if (destroyed || ui.refreshing) return;
       ui.refreshing = true;
       renderHeader();
       try {
-        await Promise.all([loadState({ force: true }), loadThoughtModels()]);
-        toast('状态已更新', 'success');
+        await loadState({ force: true, refreshEnv: true });
+        if (!destroyed) toast('状态已更新', 'success');
       } catch (err) {
-        toast(`刷新失败：${err.message}`, 'error');
+        if (!destroyed) toast(`刷新失败：${err.message}`, 'error');
       } finally {
         ui.refreshing = false;
-        if (ui.data) renderHeader();
+        if (!destroyed && ui.data) renderHeader();
       }
     });
 
     async function saveCnSetting(patch, msg, inputEl = null) {
+      if (destroyed) return;
       const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cn/settings', patch);
+        if (destroyed) return;
         const committed = commitStateSnapshot(res, mutEpoch);
         if (Object.prototype.hasOwnProperty.call(patch, 'enableCn')) {
           ui.cnNeedsReload = Boolean(res.needsReload);
@@ -1201,6 +1158,7 @@
           toast(msg, 'success');
         }
       } catch (err) {
+        if (destroyed) return;
         if (ui.data) renderClientView();
         pulseSwitchError(inputEl);
         toast(`保存失败：${err.message}`, 'error');
@@ -1454,32 +1412,6 @@
       )
     );
 
-    $('cn-restore-official-btn').addEventListener('click', () => {
-      if (isConfirmOpen('restore')) resetConfirms();
-      else resetConfirms('restore');
-      renderClientView();
-    });
-    $('cn-cancel-restore-btn').addEventListener('click', () => {
-      resetConfirms();
-      renderClientView();
-      $('cn-restore-official-btn')?.focus();
-    });
-    $('cn-confirm-restore-btn').addEventListener('click', async () => {
-      if (ui.busyAction || !ui.confirmArmed || ui.activeTab !== 'maint' || !isConfirmOpen('restore')) return;
-      ui.busyAction = 'restoreAsar';
-      renderClientView();
-      try {
-        const res = await apiPost('/api/cn/action', { action: 'restore-official' });
-        resetConfirms();
-        toast(res?.message || '已安排清理旧版补丁并重启客户端', 'success');
-      } catch (err) {
-        toast(`清理失败：${err.message}`, 'error');
-      } finally {
-        ui.busyAction = '';
-        renderClientView();
-      }
-    });
-
     // ---------- 卡片 2 事件 ----------
     $('cn-auto-title').addEventListener('change', (e) =>
       saveCnSetting(
@@ -1516,6 +1448,7 @@
       const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cn/translate-history-titles', {});
+        if (destroyed) return;
         if (res && typeof res === 'object' && 'cnToolkit' in res) commitStateSnapshot(res, mutEpoch);
         else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         const hr = res?.historyTitleResult || {};
@@ -1532,6 +1465,7 @@
             ui.titleJustDone = true;
             clearTimeout(ui.titleDoneTimer);
             ui.titleDoneTimer = setTimeout(() => {
+              if (destroyed) return;
               ui.titleJustDone = false;
               if (ui.data) renderClientView();
             }, 950);
@@ -1573,13 +1507,6 @@
         e.target
       )
     );
-    $('cn-prompt-predict').addEventListener('change', (e) =>
-      saveCnSetting(
-        { enablePromptPredict: e.target.checked },
-        e.target.checked ? '已开启下一句提示词预知' : '已关闭下一句提示词预知',
-        e.target
-      )
-    );
     $('cn-prompt-presets').addEventListener('change', (e) =>
       saveCnSetting(
         { enablePromptPresets: e.target.checked },
@@ -1587,6 +1514,20 @@
         e.target
       )
     );
+    $('cn-prompt-predict').addEventListener('change', (e) => {
+      const checked = e.target.checked;
+      setCollapse($('cn-prompt-predict-opts-wrap'), checked);
+      if (checked) void loadPredictModels();
+      void saveCnSetting(
+        { enablePromptPredict: checked },
+        checked ? '已开启输入框下一句预知（官方 agy CLI）' : '已关闭输入框下一句预知并停止后台进程',
+        e.target
+      );
+    });
+    $('cn-prompt-predict-model').addEventListener('change', (e) => {
+      const val = String(e.target.value || 'auto').trim() || 'auto';
+      void saveCnSetting({ promptPredictModel: val }, `已切换预知模型：${val === 'auto' ? '自动推荐' : val}`);
+    });
     $('cn-auto-translate-thinking').addEventListener('change', (e) =>
       saveCnSetting(
         { autoTranslateThinking: e.target.checked },
@@ -1594,47 +1535,6 @@
         e.target
       )
     );
-    $('cn-thought-config-toggle').addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      ui.thoughtConfigOpen = !ui.thoughtConfigOpen;
-      if (!ui.thoughtConfigOpen) ui.thoughtModelDropdownOpen = false;
-      else if (!ui.thoughtModels) void loadThoughtModels();
-      if (ui.data) renderClientView();
-    });
-    $('cn-thought-engine-seg').addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-thought-engine]');
-      if (!btn) return;
-      const nextEngine = btn.dataset.thoughtEngine === 'google' ? 'google' : 'model';
-      const curEngine = ui.data?.cnToolkit?.state?.thoughtTranslateEngine === 'model' ? 'model' : 'google';
-      if (nextEngine === curEngine) return;
-      saveCnSetting(
-        { thoughtTranslateEngine: nextEngine },
-        nextEngine === 'model'
-          ? '已切换为 AI 模型翻译（实验：调用客户端内部接口）'
-          : '已切换为免费在线翻译（不消耗额度）'
-      );
-    });
-    $('cn-thought-model-trigger').addEventListener('click', () => {
-      ui.thoughtModelDropdownOpen = !ui.thoughtModelDropdownOpen;
-      ui.focusedModelIndex = -1;
-      if (ui.thoughtModelDropdownOpen && !ui.thoughtModels) void loadThoughtModels();
-      if (ui.data) renderClientView();
-    });
-    $('cn-thought-model-panel').addEventListener('click', (e) => {
-      const item = e.target.closest('[data-pick-thought-model]');
-      if (!item) return;
-      const nextId = String(item.dataset.pickThoughtModel || 'auto').trim();
-      const label = item.dataset.pickLabel || nextId;
-      ui.thoughtModelDropdownOpen = false;
-      ui.focusedModelIndex = -1;
-      const curId = ui.data?.cnToolkit?.state?.thoughtTranslateModelId || 'auto';
-      if (nextId === curId) {
-        if (ui.data) renderClientView();
-        return;
-      }
-      saveCnSetting({ thoughtTranslateModelId: nextId }, `思考翻译模型已切换为：${label}`);
-    });
 
     // ---------- 分页 2：工具事件 ----------
     $('export-md-btn').addEventListener('click', async () => {
@@ -1730,34 +1630,37 @@
 
     // ---------- 生命周期与控制器 ----------
     void loadState({ force: true });
-    void loadThoughtModels();
 
     const pollTimer = setInterval(() => {
-      if (!isVisibleFn()) return;
+      if (destroyed || !isVisibleFn()) return;
       void loadState();
-      if (ui.activeTab === 'tools' && Date.now() - ui.usageLoadedAt > USAGE_FRESH_MS) {
+      const now = Date.now();
+      if (ui.activeTab === 'tools' && now - ui.usageLoadedAt > USAGE_FRESH_MS && now >= ui.usageNextRetryAt) {
         void loadUsageStats();
       }
     }, POLL_MS);
 
     function resetTransients() {
-      resetConfirms();
-      closeOpenDropdowns({ restoreFocus: false });
-      if (ui.data) {
+      if (destroyed) return;
+      const hadConfirm = Boolean(ui.activeConfirm || ui.confirmBrainToken || !ui.confirmArmed);
+      if (hadConfirm) resetConfirms();
+      if (hadConfirm && ui.data) {
         renderToolsTab();
         renderClientView();
       }
     }
 
     const visHandler = () => {
+      if (destroyed) return;
       if (!isVisibleFn()) {
         resetTransients();
       } else {
         void loadState({ force: true });
-        if (ui.activeTab === 'tools') void loadUsageStats();
+        if (ui.activeTab === 'tools' && Date.now() >= ui.usageNextRetryAt) void loadUsageStats();
       }
     };
     const focusHandler = () => {
+      if (destroyed) return;
       if (isVisibleFn()) void loadState();
     };
     document.addEventListener('visibilitychange', visHandler);
@@ -1765,6 +1668,7 @@
 
     return {
       switchView(view) {
+        if (destroyed) return;
         if (view === 'features' || view === 'settings' || view === 'tools' || view === 'maint') {
           setActiveTab(view);
         }
@@ -1773,24 +1677,32 @@
         ui.activeConversationId = typeof id === 'string' ? id.trim() : '';
       },
       setTheme(theme) {
-        if (theme && themeEl) themeEl.dataset.theme = theme;
+        if (!destroyed && theme && themeEl) themeEl.dataset.theme = theme;
       },
-      reload(force = true) {
-        if (ui.activeTab === 'tools') void loadUsageStats({ force });
-        return loadState({ force });
+      reload(force = true, refreshEnv = false) {
+        if (destroyed) return;
+        if (ui.activeTab === 'tools' && (force || Date.now() >= ui.usageNextRetryAt)) {
+          void loadUsageStats({ force });
+        }
+        return loadState({ force, refreshEnv });
       },
       resetTransients,
-      closeOpenDropdowns: () => closeOpenDropdowns({ restoreFocus: true }),
+      closeOpenDropdowns: () => false,
       destroy() {
+        if (destroyed) return;
+        destroyed = true;
         clearInterval(pollTimer);
         clearTimeout(ui.toastTimer);
         clearTimeout(ui.toastBumpTimer);
         clearTimeout(ui.confirmArmTimer);
         clearTimeout(ui.titleDoneTimer);
+        if (themeRafId && typeof cancelAnimationFrame === 'function') {
+          try { cancelAnimationFrame(themeRafId); } catch (_e) {}
+          themeRafId = 0;
+        }
         if (themeObserver) themeObserver.disconnect();
-        document.removeEventListener('click', docClickHandler, true);
-        document.removeEventListener('focusin', docFocusInHandler, true);
-        document.removeEventListener('keydown', docKeydownHandler, true);
+        colorProbeCanvas = null;
+        colorProbeCtx = null;
         document.removeEventListener('visibilitychange', visHandler);
         window.removeEventListener('focus', focusHandler);
       },

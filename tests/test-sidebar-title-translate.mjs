@@ -146,61 +146,12 @@ try {
   }
   console.log('Test 2 (持久化映射、上限裁剪与 auto/history 筛选) PASSED');
 
-  // 3. translateTitlesBatch：批量标记、模型降级、标记破坏回退、Google 双端点回退
+  // 3. translateTitlesBatch：Google 免费通道批量标记、分隔符破坏兜底与双端点回退
   {
-    const rpcCalls = [];
-    const batchRes = await titleTranslator.translateTitlesBatch(
-      ['Witchfire Game Mod Development', 'Monster Hunter Wilds Combo Mod', 'Damai Root Detection Bypass'],
-      {
-        state: { thoughtTranslateEngine: 'model', thoughtTranslateModelId: 'auto' },
-        invokeRpc: async (method, body) => {
-          rpcCalls.push(body);
-          return {
-            response: [
-              '[[KDT_0]] 女巫之火游戏 Mod 开发',
-              '[[KDT_1]] 怪物猎人荒野连招 Mod',
-              '[[KDT_2]] 大麦 Root 检测绕过',
-            ].join('\n'),
-          };
-        },
-      }
-    );
-    assert.equal(rpcCalls.length, 1, '3条标题应合并成单次批量模型调用');
-    assert.equal(rpcCalls[0].model, 'MODEL_GOOGLE_GEMINI_2_5_FLASH');
-    assert.deepEqual(batchRes, [
-      '女巫之火游戏 Mod 开发',
-      '怪物猎人荒野连招 Mod',
-      '大麦 Root 检测绕过',
-    ]);
-
-    // 批量分隔符被破坏时自动并发逐条保底译出
-    let modeCalls = 0;
-    const corruptedRes = await titleTranslator.translateTitlesBatch(
-      ['Alpha Feature', 'Beta Fix'],
-      {
-        state: { thoughtTranslateEngine: 'model', thoughtTranslateModelId: 'MODEL_CLAUDE_TEST' },
-        invokeRpc: async (_method, body) => {
-          modeCalls++;
-          if (body.model === 'MODEL_CLAUDE_TEST') {
-            throw Object.assign(new Error('unsupported'), { status: 400 });
-          }
-          if (body.prompt.includes('[[KDT_0]]')) {
-            return { response: '没有按照编号标记输出的内容' };
-          }
-          if (body.prompt.includes('Alpha Feature')) return { response: '功能优化研发' };
-          return { response: '测试问题修复' };
-        },
-      }
-    );
-    assert.equal(modeCalls >= 3, true);
-    assert.deepEqual(corruptedRes, ['功能优化研发', '测试问题修复']);
-
-    // 免费 Google 网页引擎 + 备选域名降级
     const fetchUrls = [];
     const googleRes = await titleTranslator.translateTitlesBatch(
       ['Witchfire Game Mod Development', 'Damai Root Detection Bypass'],
       {
-        state: { thoughtTranslateEngine: 'google' },
         fetchFn: async (url) => {
           fetchUrls.push(url);
           if (url.includes('translate.googleapis.com')) {
@@ -217,7 +168,7 @@ try {
     assert.equal(fetchUrls[1].includes('translate.google.com'), true);
     assert.deepEqual(googleRes, ['女巫之火游戏 Mod 开发', '大麦 Root 检测绕过']);
   }
-  console.log('Test 3 (批量标记解析、模型/域名降级与破坏兜底) PASSED');
+  console.log('Test 3 (免费通道批量标记解析与双域名降级) PASSED');
 
   // 4. applyTranslatedTitles 并发写回与 hooks/auto-title.mjs v2.35.1 保护手动重命名
   {
@@ -267,38 +218,11 @@ try {
     );
     assert.deepEqual(secondRun, { skipped: 'not_eligible' });
     assert.equal(annotationWrites.length, 1, '手动改回英文后不得再次写回');
-
-    // 手动切换为 AI 模型引擎时 hooks/auto-title.mjs 也同步生效
-    cnCore.writeState({ thoughtTranslateEngine: 'model' }, hookData);
-    const modelHookRun = await autoTitleMod.runAutoTitle(
-      { conversationId: 'conv-v235-model', lastUserInput: 'Debug root detection' },
-      {
-        dataDir: hookData,
-        lsAddress: '127.0.0.1:9999',
-        callRpc: async (method, body) => {
-          if (method === 'GetAllCascadeTrajectories') {
-            return { trajectorySummaries: { 'conv-v235-model': { annotations: { title: 'Damai Root Detection Bypass' } } } };
-          }
-          if (method === 'GetModelResponse') {
-            return { response: '大麦 Root 检测绕过' };
-          }
-          if (method === 'UpdateConversationAnnotations') {
-            annotationWrites.push(body);
-            return {};
-          }
-          return {};
-        },
-      }
-    );
-    assert.equal(modelHookRun.renamed, true);
-    assert.equal(modelHookRun.source, 'llm');
-    assert.equal(modelHookRun.title, '大麦 Root 检测绕过');
   }
-  console.log('Test 4 (hooks/auto-title v2.35.1、手动重命名保护与引擎联动) PASSED');
+  console.log('Test 4 (hooks/auto-title v2.35.1 与手动重命名保护) PASSED');
 
-  // 5. 宿主机路由、桌面桥接白名单与前端 UI 静态契约校验
+  // 5. Sidecar 路由与前端 UI 静态契约校验
   {
-    const mainHostSrc = readFileSync(join(PLUGIN_ROOT, 'desktop', 'main-host.cjs'), 'utf8');
     const sidecarMainSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'main.mjs'), 'utf8');
     const sidecarControllerSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'controller.mjs'), 'utf8');
     const sidecarTitleSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'title-coordinator.mjs'), 'utf8');
@@ -307,13 +231,12 @@ try {
     const indexHtmlSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'index.html'), 'utf8');
     const appJsSrc = readFileSync(join(PLUGIN_ROOT, 'sidecars', 'prompt_panel', 'app.js'), 'utf8');
 
-    assert.equal(mainHostSrc.includes("'cn.translateHistoryTitles'"), true);
     assert.equal(sidecarControllerSrc.includes("case 'cn.translateHistoryTitles':"), true);
     assert.equal(
       sidecarMainSrc.includes("['/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST']"),
       true
     );
-    assert.equal(sidecarControllerSrc.includes('cnTitleStats:'), true);
+    assert.equal(/\bcnTitleStats\s*[,:]/.test(sidecarControllerSrc), true);
     assert.equal(sidecarMainSrc.includes('clearInterval(autoTitleTimer)'), true);
     assert.equal(sidecarMainSrc.includes('AUTO_TITLE_POLL_MS = 45_000'), true);
     assert.equal(sidecarTitleSrc.includes('includeConversationList: false'), true);
@@ -531,6 +454,72 @@ try {
     assert.equal(sidecarTitleSrc.includes('mergeConversationSummaries'), true);
   }
   console.log('Test 7 (UpdateConversation 优先与 404 回退、ls-rpc 路径头契约校验) PASSED');
+
+  // 8. hooks/auto-title.mjs 已译会话提前零 RPC 返回 + 避免顶层静态加载 cn-core.cjs 等重模块
+  {
+    const hookSrc = readFileSync(join(PLUGIN_ROOT, 'hooks', 'auto-title.mjs'), 'utf8');
+    assert.equal(hookSrc.includes("require('../lib/cn-core.cjs')"), false, 'hooks/auto-title.mjs 不得顶层静态加载重型 cn-core.cjs');
+    assert.equal(/import\s*\(\s*'\.\.\/lib\/title-translator\.mjs'\s*\)/.test(hookSrc), true, 'hooks/auto-title.mjs 应动态延迟加载 title-translator.mjs');
+
+    const earlyDir = join(tempBase, 'early-skip-hook');
+    mkdirSync(earlyDir, { recursive: true });
+    titleTranslator.recordTranslatedTitles(
+      [{ convId: 'conv-already-done', title: '已完成译名会话', originalTitle: 'Already Done', source: 'google' }],
+      { dataDir: earlyDir }
+    );
+    let rpcCount = 0;
+    const skippedRes = await autoTitleMod.runAutoTitle(
+      { conversationId: 'CONV-ALREADY-DONE', lastUserInput: 'Turn 50 follow-up' },
+      {
+        dataDir: earlyDir,
+        lsAddress: '127.0.0.1:9999',
+        callRpc: async () => {
+          rpcCount++;
+          throw new Error('已译会话不应发起任何 LS RPC');
+        },
+      }
+    );
+    assert.deepEqual(skippedRes, { skipped: 'not_eligible' });
+    assert.equal(rpcCount, 0, '已译会话命中 translated-titles.json 时必须零 RPC 直接跳过');
+  }
+  console.log('Test 8 (hooks/auto-title.mjs 零 RPC 快路径与延迟加载) PASSED');
+
+  // 9. translateTitlesBatch 传输/超时故障不触发 12× 逐条放大重试且连续故障批间熔断
+  {
+    const thirtyTitles = Array.from({ length: 30 }, (_, i) => `Refactor Service Module Number ${i + 1}`);
+
+    // 9a. Google 引擎网络超时：每批 2 个域名失败，连续 2 批即熔断（4 次调用，绝非 30+ 逐条放大）
+    let googleCalls = 0;
+    const googleOut = await titleTranslator.translateTitlesBatch(thirtyTitles, {
+      fetchFn: async () => {
+        googleCalls++;
+        throw new Error('ETIMEDOUT');
+      },
+      timeoutMs: 200,
+    });
+    assert.equal(googleOut.length, 30);
+    assert.equal(googleCalls, 4, `Google 传输故障应仅尝试 2 批 × 2 端点 = 4 次并熔断，实测 ${googleCalls}`);
+
+    // 9b. Google 引擎请求成功但分隔符被破坏时仍正常降级逐条翻译
+    let googleFallbackCalls = 0;
+    const googleCorruptOut = await titleTranslator.translateTitlesBatch(
+      ['Alpha Task Title', 'Beta Task Title'],
+      {
+        fetchFn: async (_url, init) => {
+          googleFallbackCalls++;
+          const body = String(init?.body || '');
+          if (body.includes('KDT_1')) {
+            return { ok: true, json: async () => [[['被破坏的合并译文缺少标记']]] };
+          }
+          if (body.includes('Alpha')) return { ok: true, json: async () => [[['阿尔法任务标题']]] };
+          return { ok: true, json: async () => [[['贝塔任务标题']]] };
+        },
+      }
+    );
+    assert.equal(googleFallbackCalls, 3);
+    assert.deepEqual(googleCorruptOut, ['阿尔法任务标题', '贝塔任务标题']);
+  }
+  console.log('Test 9 (translateTitlesBatch 传输故障防逐条放大与批间熔断) PASSED');
 
   console.log('\nALL SIDEBAR TITLE TRANSLATION TESTS PASSED!');
 } finally {

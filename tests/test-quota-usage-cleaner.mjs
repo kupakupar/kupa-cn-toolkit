@@ -12,9 +12,11 @@ import {
 } from '../lib/quota-usage.mjs';
 import {
   cleanBrainCache,
+  cleanBrainCacheAsync,
   exportConversationToFile,
   renderConversationMarkdown,
   scanBrainCache,
+  scanBrainCacheAsync,
 } from '../lib/workspace-tools.mjs';
 
 const results = [];
@@ -274,6 +276,121 @@ try {
     assert.equal(stats.today.inputTokens, 1200);
     assert.equal(stats.today.cacheReadTokens, 4800);
     assert.equal(stats.today.outputTokens, 300);
+  });
+
+  await run('7. scanBrainCacheAsync & cleanBrainCacheAsync support single-flight, 15s TTL cache, TOCTOU & cache invalidation', async () => {
+    const brainDir = join(tmpRoot, 'brain-clean-async');
+    const nowMs = Date.now();
+    const oldTime = new Date(nowMs - 72 * 3600 * 1000);
+    const convA = '12121212-1212-1212-1212-121212121212';
+    const convB = '34343434-3434-3434-3434-343434343434';
+
+    const dirA = join(brainDir, convA);
+    mkdirSync(join(dirA, 'scratch'), { recursive: true });
+    writeFileSync(join(dirA, 'scratch', 'temp.log'), 'a'.repeat(3072), 'utf8');
+    writeFileSync(join(dirA, 'notes.md'), '# keep', 'utf8');
+    utimesSync(join(dirA, 'scratch', 'temp.log'), oldTime, oldTime);
+    utimesSync(join(dirA, 'scratch'), oldTime, oldTime);
+    utimesSync(join(dirA, 'notes.md'), oldTime, oldTime);
+    utimesSync(dirA, oldTime, oldTime);
+
+    const dirB = join(brainDir, convB);
+    mkdirSync(join(dirB, 'scratch'), { recursive: true });
+    writeFileSync(join(dirB, 'scratch', 'fresh.log'), 'b'.repeat(1024), 'utf8');
+
+    // Concurrent calls share single-flight promise and identical scanToken
+    const [s1, s2] = await Promise.all([
+      scanBrainCacheAsync({ brainDir, minAgeHours: 24, nowMs }),
+      scanBrainCacheAsync({ brainDir, minAgeHours: 24, nowMs }),
+    ]);
+    assert.equal(s1.scanToken, s2.scanToken, '并发 scanBrainCacheAsync 应复用 single-flight');
+    assert.equal(s1.cleanableConversationCount, 1);
+    assert.equal(s1.protectedConversationCount, 1);
+    assert.equal(s1.reclaimableBytes, 3072);
+
+    // Subsequent call within 15s TTL returns cached response
+    const s3 = await scanBrainCacheAsync({ brainDir, minAgeHours: 24, nowMs: nowMs + 5000 });
+    assert.equal(s3.scanToken, s1.scanToken, '15s TTL 内重复扫描应命中缓存');
+
+    // Parity with sync scanBrainCache
+    const syncScan = scanBrainCache({ brainDir, minAgeHours: 24, nowMs });
+    assert.equal(s1.totalBytes, syncScan.totalBytes);
+    assert.equal(s1.reclaimableBytes, syncScan.reclaimableBytes);
+    assert.equal(s1.protectedBytes, syncScan.protectedBytes);
+
+    // Clean async consumes scanToken, removes target, invalidates cache & rescans fresh
+    const cleanRes = await cleanBrainCacheAsync({ brainDir, minAgeHours: 24, scanToken: s1.scanToken, nowMs });
+    assert.equal(cleanRes.ok, true);
+    assert.equal(cleanRes.removedCount, 1);
+    assert.equal(cleanRes.freedBytes, 3072);
+    assert.equal(cleanRes.remainingReclaimableBytes, 0);
+    assert.ok(cleanRes.scanAfter && cleanRes.scanAfter.scanToken !== s1.scanToken);
+    assert.equal(existsSync(join(dirA, 'scratch')), false);
+    assert.equal(existsSync(join(dirA, 'notes.md')), true);
+    assert.equal(existsSync(join(dirB, 'scratch', 'fresh.log')), true);
+  });
+
+  await run('8. quota-usage caches 0-request empty snapshots & pushTranscriptLine skips JSON.parse on non-token lines', async () => {
+    const brainDir = join(tmpRoot, 'brain-empty-negcache');
+    const dataDir = join(tmpRoot, 'data-empty-negcache');
+    const convEmpty = '56565656-5656-5656-5656-565656565656';
+    const logsDir = join(brainDir, convEmpty, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    const nowIso = new Date().toISOString();
+    writeFileSync(join(logsDir, 'transcript.jsonl'), JSON.stringify({ type: 'USER_INPUT', content: 'ping' }) + '\n', 'utf8');
+
+    let lsGenCalls = 0;
+    const svc = createQuotaUsageService({
+      getLsConfigFn: () => ({ addr: '127.0.0.1:9999', csrf: 'tok' }),
+      getDataDirFn: () => dataDir,
+      getBrainDirFn: () => brainDir,
+      invokeRpcFn: async (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return { trajectorySummaries: { [convEmpty]: { stepCount: 1, lastModifiedTime: nowIso } } };
+        }
+        return {};
+      },
+      streamGeneratorMetaFn: async () => {
+        lsGenCalls++;
+        return { generatorMetadata: [] };
+      },
+    });
+
+    const first = await svc.getUsageStats({ force: true });
+    assert.equal(lsGenCalls, 1);
+    assert.equal(first.trackedConversations, 0);
+    const diskLedger = JSON.parse(readFileSync(join(dataDir, 'usage-stats.json'), 'utf8'));
+    assert.equal(diskLedger.convSnapshots[convEmpty]?.source, 'ls-empty');
+    assert.equal(diskLedger.convSnapshots[convEmpty]?.requests, 0);
+    assert.ok(diskLedger.convSnapshots[convEmpty]?.checkedTranscriptSig);
+
+    // Subsequent cache-miss sync MUST NOT re-query LS for unchanged 0-request trajectory
+    svc.invalidate();
+    await svc.getUsageStats({ force: false });
+    assert.equal(lsGenCalls, 1, '0-request 空快照应阻止后续轮次穿透重拉 LS RPC');
+
+    // pushTranscriptLine regex pre-check skips JSON.parse for escaped TOOL_RESULT & 0-token PLANNER_RESPONSE
+    const lines = [
+      JSON.stringify({ type: 'TOOL_RESULT', content: 'fake "type":"PLANNER_RESPONSE","input_tokens":99999 ' + 'x'.repeat(2048) }),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', input_tokens: 0, output_tokens: 0, thinking: 'y'.repeat(2048) }),
+      JSON.stringify({ type: 'CHECKPOINT' }),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: nowIso, input_tokens: 500, cache_read_tokens: 1500, output_tokens: 200 }),
+    ].join('\n');
+
+    const origParse = JSON.parse;
+    let parseCount = 0;
+    JSON.parse = (...args) => {
+      parseCount++;
+      return origParse(...args);
+    };
+    let parsed;
+    try {
+      parsed = parseTranscriptJsonlUsage(lines, { convId: 'conv-regex', fallbackIso: nowIso });
+    } finally {
+      JSON.parse = origParse;
+    }
+    assert.equal(parseCount, 2, '仅 CHECKPOINT 与含非零 token 的 PLANNER_RESPONSE 应进入 JSON.parse');
+    assert.equal(parsed.requests, 1);
   });
 } finally {
   rmSync(tmpRoot, { recursive: true, force: true });

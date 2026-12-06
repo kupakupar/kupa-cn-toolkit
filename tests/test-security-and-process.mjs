@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PLUGIN_ROOT } from './_helpers.mjs';
@@ -9,6 +9,7 @@ import { cleanBrainCache } from '../lib/workspace-tools.mjs';
 
 const require = createRequire(import.meta.url);
 const winProcess = require(path.join(PLUGIN_ROOT, 'lib/win-process.cjs'));
+const cdpLauncher = require(path.join(PLUGIN_ROOT, 'lib/cdp-launcher.cjs'));
 
 // 1. win-process quoting, injection defense & safe env passing
 {
@@ -138,6 +139,133 @@ const winProcess = require(path.join(PLUGIN_ROOT, 'lib/win-process.cjs'));
   // dryRun without token remains allowed
   const dryRes = cleanBrainCache({ requireScanToken: true, dryRun: true, scanToken: '', brainDir: path.join(tmpdir(), 'nonexistent-kupa-brain-dir-999') });
   assert.equal(dryRes.ok, true);
+}
+
+// 4. P0-3 & P2 regression: win-process fixed-path-first + 300s negative cache & cdp-launcher async APIs
+{
+  assert.equal(winProcess.NODE_EXE_CACHE_TTL_MS, 300_000, 'Node 路径正/负缓存 TTL 必须为 300s');
+  const winProcSrc = readFileSync(path.join(PLUGIN_ROOT, 'lib/win-process.cjs'), 'utf8');
+  assert.ok(
+    winProcSrc.indexOf('const fixedCandidates') < winProcSrc.indexOf("'where.exe'"),
+    'resolveRealNodeExecutable 必须先查固定常见路径再回退 where.exe'
+  );
+  assert.equal(typeof winProcess.spawnDetachedNodeScriptAsync, 'function');
+
+  assert.equal(typeof cdpLauncher.configureShortcutsAsync, 'function');
+  assert.equal(typeof cdpLauncher.restoreShortcutsAsync, 'function');
+  assert.equal(typeof cdpLauncher.restartInCdpModeAsync, 'function');
+  assert.equal(typeof cdpLauncher.configureShortcuts, 'function');
+  assert.equal(typeof cdpLauncher.restoreShortcuts, 'function');
+  assert.equal(typeof cdpLauncher.restartInCdpMode, 'function');
+
+  if (process.platform === 'win32') {
+    const tmpScRoot = mkdtempSync(path.join(tmpdir(), 'kupa-async-sc-'));
+    const fakeInstall = path.join(tmpScRoot, 'app');
+    const fakeExe = path.join(fakeInstall, 'Antigravity.exe');
+    const fakeAsar = path.join(fakeInstall, 'resources', 'app.asar');
+    const fakeDesktop = path.join(tmpScRoot, 'Desktop');
+    const fakePrograms = path.join(tmpScRoot, 'Programs');
+    const ledgerPath = path.join(tmpScRoot, 'ledger.json');
+    mkdirSync(path.dirname(fakeAsar), { recursive: true });
+    mkdirSync(fakeDesktop, { recursive: true });
+    mkdirSync(fakePrograms, { recursive: true });
+    writeFileSync(fakeExe, 'stub-exe', 'utf8');
+    writeFileSync(fakeAsar, 'stub-asar', 'utf8');
+
+    try {
+      const customDirs = { desktopDir: fakeDesktop, programsDir: fakePrograms };
+      const officialLnk = path.join(fakeDesktop, 'Antigravity.lnk');
+      const dedicatedDesktopLnk = path.join(fakeDesktop, 'Antigravity (Kupa CN).lnk');
+
+      // 预置一个带用户自定义参数的官方快捷方式，验证异步配置记录账本与精准还原
+      await winProcess.runWindowsPowerShellAsync(
+        [
+          "$ProgressPreference = 'SilentlyContinue'",
+          '$ws = New-Object -ComObject WScript.Shell',
+          '$sc = $ws.CreateShortcut([string]$env:KUPA_PS_LNK)',
+          '$sc.TargetPath = [string]$env:KUPA_PS_EXE',
+          '$sc.Arguments = "--user-custom-flag"',
+          '$sc.Save()',
+        ].join('\n'),
+        { envVars: { KUPA_PS_LNK: officialLnk, KUPA_PS_EXE: fakeExe } }
+      );
+
+      // 4a: restartInCdpModeAsync dryRun + configureShortcuts 必须零副作用
+      const dryAsync = await cdpLauncher.restartInCdpModeAsync({
+        installDir: fakeInstall,
+        dryRun: true,
+        configureShortcuts: true,
+        customDirs,
+        ledgerPath,
+      });
+      assert.equal(dryAsync.ok, true);
+      assert.equal(dryAsync.dryRun, true);
+      assert.equal(dryAsync.wouldConfigureShortcuts, true);
+      assert.equal(existsSync(dedicatedDesktopLnk), false, 'dryRun 绝不能创建快捷方式');
+
+      // 4b: configureShortcutsAsync 单次异步 PS 应完成修改官方 + 创建专用 + 返回最新完整 status
+      const cfgRes = await cdpLauncher.configureShortcutsAsync({
+        installDir: fakeInstall,
+        createDedicated: true,
+        customDirs,
+        ledgerPath,
+      });
+      assert.equal(cfgRes.ok, true);
+      assert.equal(cfgRes.status.supported, true);
+      assert.equal(cfgRes.status.officialConfigured, true);
+      assert.equal(cfgRes.status.dedicatedConfigured, true);
+      assert.equal(cfgRes.status.anyConfigured, true);
+      assert.equal(existsSync(dedicatedDesktopLnk), true);
+      const desktopOfficialAfterCfg = cfgRes.status.shortcuts.find((s) => s.id === 'desktop-official');
+      assert.ok(desktopOfficialAfterCfg?.arguments.includes('--user-custom-flag'));
+      assert.ok(desktopOfficialAfterCfg?.arguments.includes('--remote-debugging-port=0'));
+
+      // 验证账本准确保存了用户原参数
+      const savedLedger = JSON.parse(readFileSync(ledgerPath, 'utf8'));
+      const officialRec = Object.values(savedLedger.modifiedOfficial)[0];
+      assert.equal(officialRec?.originalArgs, '--user-custom-flag');
+
+      // 4c: restoreShortcutsAsync 单次异步 PS 应还原官方原参数、删除专用快捷方式并返回最新 status
+      const restRes = await cdpLauncher.restoreShortcutsAsync({
+        installDir: fakeInstall,
+        customDirs,
+        ledgerPath,
+      });
+      assert.equal(restRes.ok, true);
+      assert.equal(restRes.status.anyConfigured, false);
+      assert.equal(restRes.status.officialConfigured, false);
+      assert.equal(restRes.status.dedicatedConfigured, false);
+      assert.equal(existsSync(dedicatedDesktopLnk), false);
+      const desktopOfficialAfterRest = restRes.status.shortcuts.find((s) => s.id === 'desktop-official');
+      assert.equal(desktopOfficialAfterRest?.arguments, '--user-custom-flag', '还原后必须精确保留用户原有启动参数');
+    } finally {
+      rmSync(tmpScRoot, { recursive: true, force: true });
+    }
+  }
+}
+
+// 5. Read-only ASAR package.json version parser (zero patching/writing code)
+{
+  const tmpAsarDir = mkdtempSync(path.join(tmpdir(), 'kupa-asar-ro-'));
+  try {
+    const pkgBytes = Buffer.from(JSON.stringify({ name: 'antigravity', version: '2.38.0' }), 'utf8');
+    const headerJson = Buffer.from(JSON.stringify({ files: { 'package.json': { size: pkgBytes.length, offset: '0' } } }), 'utf8');
+    const alignedLen = (headerJson.length + 3) & ~3;
+    const headerPayloadSize = 4 + alignedLen;
+    const headerBuf = Buffer.alloc(4 + headerPayloadSize);
+    headerBuf.writeUInt32LE(headerPayloadSize, 0);
+    headerBuf.writeUInt32LE(headerJson.length, 4);
+    headerJson.copy(headerBuf, 8);
+    const sizeBuf = Buffer.alloc(8);
+    sizeBuf.writeUInt32LE(4, 0);
+    sizeBuf.writeUInt32LE(headerBuf.length, 4);
+    const fakeAsar = path.join(tmpAsarDir, 'app.asar');
+    writeFileSync(fakeAsar, Buffer.concat([sizeBuf, headerBuf, pkgBytes]));
+    assert.equal(winProcess.readAsarPackageVersion(fakeAsar), '2.38.0', '只读 ASAR 解析器必须准确读取 package.json version');
+    assert.equal(winProcess.readAsarPackageVersion(path.join(tmpAsarDir, 'missing.asar')), '', '缺失文件应安全返回空串');
+  } finally {
+    rmSync(tmpAsarDir, { recursive: true, force: true });
+  }
 }
 
 console.log('ALL BATCH 3 SECURITY & PROCESS TESTS PASSED!');

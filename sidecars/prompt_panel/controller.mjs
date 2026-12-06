@@ -6,28 +6,36 @@
  */
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { cleanBrainCache, scanBrainCache } from '../../lib/brain-cleaner.mjs';
-import { exportConversationToFile } from '../../lib/conversation-exporter.mjs';
-import { callLocalLsRpc } from '../../lib/ls-rpc.mjs';
+import * as workspaceTools from '../../lib/workspace-tools.mjs';
 import {
   deletePromptPreset,
   listPromptPresets,
   markPromptPresetUsed,
   savePromptPreset,
 } from '../../lib/prompt-presets.mjs';
-import {
-  dismissPromptPrediction,
-  invalidatePromptPredictions,
-  lookupSavedPrediction,
-  predictNextPrompt,
-} from '../../lib/prompt-predictor.mjs';
 
 const require = createRequire(import.meta.url);
 const { getPluginVersion, getLsConfigFromEnv, CDP_BUNDLE_SETTING_KEYS } = require('../../lib/runtime-config.cjs');
 const defaultLlmTranslation = require('../../lib/llm-translation.cjs');
 
-const DESKTOP_STATUS_TTL_MS = 30_000;
+const CN_STATUS_TTL_MS = 5 * 60_000;
+const PLUGIN_VERSION_TTL_MS = 30_000;
 const SHORTCUTS_STATUS_TTL_MS = 10 * 60_000;
+const DEFAULT_CDP_STATUS = Object.freeze({
+  mode: 'cdp',
+  connected: false,
+  connecting: false,
+  port: 0,
+  attachedCount: 0,
+  attachedTargets: [],
+  injectedFeatures: {},
+  lastError: '',
+});
+const DEFAULT_TITLE_STATS = Object.freeze({
+  pendingEnglishCount: 0,
+  translating: false,
+  metaReady: false,
+});
 
 function parseOptionalPositiveNum(raw, fallback) {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : fallback;
@@ -46,47 +54,105 @@ function computeEtag(payload) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 24);
 }
 
+function buildDesktopSummary(cnToolkit) {
+  return {
+    platform: cnToolkit?.platform || process.platform,
+    supportedAutoRestart: cnToolkit?.supportedAutoRestart ?? process.platform === 'win32',
+    hasSystemNode: Boolean(cnToolkit?.hasSystemNode),
+    nodeExecutable: cnToolkit?.nodeExecutable || '',
+    installDir: cnToolkit?.installDir || '',
+    resourcesDir: cnToolkit?.resourcesDir || '',
+    detectError: cnToolkit?.detectError || '',
+    clientVersion: cnToolkit?.clientVersion || '',
+  };
+}
+
+function buildReleaseQuickSig(rel) {
+  if (!rel || typeof rel !== 'object') return '';
+  return [
+    rel.currentVersion || '',
+    rel.runningVersion || '',
+    rel.installedVersion || '',
+    rel.latestVersion || '',
+    rel.hasUpdate ? '1' : '0',
+    rel.pendingRestart ? '1' : '0',
+    rel.checking ? '1' : '0',
+    rel.applying ? '1' : '0',
+    rel.checkedAt || 0,
+    rel.lastError || '',
+    rel.appliedVersion || '',
+    rel.appliedAt || '',
+    rel.size || 0,
+    rel.changelog || '',
+  ].join('|');
+}
+
 export function createSidecarController({
   pluginRoot,
   cnCore = null,
   cdpLauncher = null,
-  desktopInstaller = null,
   llmTranslation = defaultLlmTranslation,
   contextMonitorService = null,
   quotaUsageService = null,
   selfUpdater = null,
   titleCoordinator = null,
+  promptPredictor = null,
   getCdpInjector = () => null,
   getLsConfigFn = getLsConfigFromEnv,
-  callRpcFn = callLocalLsRpc,
-  scanBrainCacheFn = scanBrainCache,
-  cleanBrainCacheFn = cleanBrainCache,
-  exportConversationFn = exportConversationToFile,
-  predictNextPromptFn = predictNextPrompt,
-  lookupSavedPredictionFn = lookupSavedPrediction,
-  dismissPromptPredictionFn = dismissPromptPrediction,
-  invalidatePromptPredictionsFn = invalidatePromptPredictions,
+  scanBrainCacheFn = null,
+  cleanBrainCacheFn = null,
+  exportConversationFn = workspaceTools.exportConversationToFile,
   listPromptPresetsFn = listPromptPresets,
   savePromptPresetFn = savePromptPreset,
   deletePromptPresetFn = deletePromptPreset,
   markPromptPresetUsedFn = markPromptPresetUsed,
 } = {}) {
-  let desktopStatusCache = { at: 0, value: null };
-  let cnStatusCache = { at: 0, value: null };
+  let cnStatusCache = { at: 0, value: null, desktopSummary: null };
+  let cnStatusRev = 0;
   let shortcutsStatusCache = { at: 0, value: null };
+  let shortcutsRev = 0;
   let shortcutsRefreshInFlight = null;
-  let promptPredictEnabledCache = { at: 0, value: null };
+  let pluginVersionCache = { at: 0, value: '' };
+  let lastStateMemo = { sig: '', etag: '' };
+  const brainScanInFlight = new Map();
   let shortcutAutoHealAttempted = false;
 
-  function isPromptPredictEnabled() {
+  function setCnStatusCache(val, at = Date.now()) {
+    cnStatusCache = { at, value: val, desktopSummary: buildDesktopSummary(val) };
+    cnStatusRev += 1;
+    lastStateMemo = { sig: '', etag: '' };
+  }
+
+  function clearCnStatusCache() {
+    cnStatusCache = { at: 0, value: null, desktopSummary: null };
+    cnStatusRev += 1;
+    lastStateMemo = { sig: '', etag: '' };
+  }
+
+  function setShortcutsStatusCache(val, at = Date.now()) {
+    shortcutsStatusCache = { at, value: val };
+    shortcutsRev += 1;
+    lastStateMemo = { sig: '', etag: '' };
+  }
+
+  function clearShortcutsStatusCache() {
+    shortcutsStatusCache = { at: 0, value: null };
+    shortcutsRev += 1;
+    lastStateMemo = { sig: '', etag: '' };
+  }
+
+  function getCachedPluginVersion({ force = false } = {}) {
     const now = Date.now();
-    if (promptPredictEnabledCache.value !== null && now - promptPredictEnabledCache.at < 1000) {
-      return promptPredictEnabledCache.value;
+    if (!force && pluginVersionCache.value && now - pluginVersionCache.at < PLUGIN_VERSION_TTL_MS) {
+      return pluginVersionCache.value;
     }
-    const cur = cnCore?.readState?.();
-    const enabled = cur ? cur.enablePromptPredict !== false : false;
-    promptPredictEnabledCache = { at: now, value: enabled };
-    return enabled;
+    const ver = getPluginVersion(pluginRoot);
+    pluginVersionCache = { at: now, value: ver };
+    return ver;
+  }
+
+  function getCachedCnState() {
+    return cnStatusCache.value?.state || null;
   }
 
   function getCachedShortcutsStatus({ force = false } = {}) {
@@ -99,7 +165,7 @@ export function createSidecarController({
     }
     try {
       const val = cdpLauncher.inspectShortcuts();
-      shortcutsStatusCache = { at: now, value: val };
+      setShortcutsStatusCache(val, now);
       return val;
     } catch (err) {
       return { supported: false, anyConfigured: false, shortcuts: [], error: err?.message || '快捷方式检测失败' };
@@ -118,7 +184,7 @@ export function createSidecarController({
           : cdpLauncher.inspectShortcuts()
       )
       .then((val) => {
-        shortcutsStatusCache = { at: Date.now(), value: val };
+        setShortcutsStatusCache(val, Date.now());
         return val;
       })
       .catch((err) => ({
@@ -152,107 +218,88 @@ export function createSidecarController({
     return await refreshShortcutsAsync();
   }
 
-  function getCachedDesktopStatus({ force = false } = {}) {
-    if (!desktopInstaller) {
-      return { supported: false, detectError: '桌面挂载模块未就绪', installed: false };
-    }
-    const now = Date.now();
-    if (!force && desktopStatusCache.value && now - desktopStatusCache.at < DESKTOP_STATUS_TTL_MS) {
-      return desktopStatusCache.value;
-    }
-    try {
-      const val = desktopInstaller.inspectDesktopStatus({ skipLog: true });
-      desktopStatusCache = { at: now, value: val };
-      return val;
-    } catch (err) {
-      return { supported: false, detectError: err?.message || '检测失败', installed: false };
-    }
-  }
-
   function getCachedCnStatus({ force = false } = {}) {
     if (!cnCore) {
-      return { detectError: '中文增强模块未就绪', updateCovered: false };
+      return { detectError: '中文增强模块未就绪' };
     }
     const now = Date.now();
-    if (!force && cnStatusCache.value && now - cnStatusCache.at < DESKTOP_STATUS_TTL_MS) {
+    if (!force && cnStatusCache.value && now - cnStatusCache.at < CN_STATUS_TTL_MS) {
       return cnStatusCache.value;
     }
     try {
-      const val = cnCore.inspectEnvironment({ syncInitialState: true, skipLog: true });
-      cnStatusCache = { at: now, value: val };
+      const val = cnCore.inspectEnvironment({ syncInitialState: true });
+      setCnStatusCache(val, now);
       return val;
     } catch (err) {
-      return { detectError: err?.message || '检测失败', updateCovered: false };
+      return { detectError: err?.message || '检测失败' };
     }
   }
 
-  async function listCnTranslationModels() {
-    const { addr, csrf } = getLsConfigFn();
-    if (!addr) {
-      return {
-        models: llmTranslation.BUILTIN_FAST_TRANSLATE_MODELS.map((b) => ({
-          id: b.model,
-          label: b.label,
-          group: 'fast',
-        })),
-      };
-    }
-    return await llmTranslation.listAvailableTranslationModels({
-      endpointKey: `${addr}:${csrf}`,
-      lsRpcFn: (method, body) =>
-        callRpcFn(addr, csrf, method, body, {
-          timeoutMs: 2500,
-          connectHeader: true,
-        }),
-    });
-  }
-
-  async function buildStateResponse(clientEtag = '', { force = false } = {}) {
+  async function buildStateResponse(clientEtag = '', { force = false, refreshEnv = false } = {}) {
     titleCoordinator?.ensureInitialMetaRefresh?.();
-    const cnToolkit = getCachedCnStatus({ force });
+    const shouldRefreshEnv = Boolean(refreshEnv);
+    let cnToolkit = getCachedCnStatus({ force: shouldRefreshEnv });
+    if (force && !shouldRefreshEnv && cnStatusCache.value && typeof cnCore?.readState === 'function') {
+      try {
+        const freshState = cnCore.readState();
+        if (freshState && JSON.stringify(freshState) !== JSON.stringify(cnStatusCache.value.state)) {
+          cnToolkit = { ...cnStatusCache.value, state: freshState };
+          setCnStatusCache(cnToolkit, cnStatusCache.at);
+        }
+      } catch {
+        // 轻量读盘失败时沿用已缓存状态
+      }
+    }
+
+    const pluginVersion = getCachedPluginVersion({ force: shouldRefreshEnv });
     const cdpInjector = getCdpInjector?.() || null;
+    const cdp = cdpInjector ? cdpInjector.getStatus() : DEFAULT_CDP_STATUS;
+    const shortcuts = await getCachedShortcutsStatusAsync({
+      force: shouldRefreshEnv,
+      allowStale: !shouldRefreshEnv,
+    });
+    const cnTitleStats = titleCoordinator ? titleCoordinator.getStats() : DEFAULT_TITLE_STATS;
+    const release = selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: pluginVersion };
+    const promptPredict = promptPredictor && typeof promptPredictor.getStatus === 'function' ? promptPredictor.getStatus() : null;
+
+    const quickSig = [
+      pluginVersion,
+      cnStatusCache.value ? String(cnStatusRev) : `err:${cnToolkit?.detectError || ''}`,
+      shortcutsStatusCache.value ? String(shortcutsRev) : `err:${shortcuts?.error || ''}`,
+      `${cnTitleStats.pendingEnglishCount || 0}:${cnTitleStats.translating ? 1 : 0}:${cnTitleStats.metaReady ? 1 : 0}`,
+      buildReleaseQuickSig(release),
+      promptPredict
+        ? `${promptPredict.enabled ? 1 : 0}:${promptPredict.available ? 1 : 0}:${promptPredict.running ? 1 : 0}:${promptPredict.warmed ? 1 : 0}:${promptPredict.activeModel || ''}:${promptPredict.cacheSize || 0}:${promptPredict.lastError || ''}`
+        : '',
+      JSON.stringify(cdp),
+    ].join('\x1f');
+
+    if (clientEtag && !force && !shouldRefreshEnv && lastStateMemo.etag && quickSig === lastStateMemo.sig) {
+      if (clientEtag === lastStateMemo.etag) {
+        return { unchanged: true, etag: lastStateMemo.etag };
+      }
+    }
+
     // 直接从 cnToolkit 推导 desktop 摘要，避免每次 /api/state 轮询重复解压读取 app.asar
-    const desktopSummary = {
-      platform: cnToolkit?.platform || process.platform,
-      supportedAutoRestart: cnToolkit?.supportedAutoRestart ?? process.platform === 'win32',
-      hasSystemNode: Boolean(cnToolkit?.hasSystemNode),
-      nodeExecutable: cnToolkit?.nodeExecutable || '',
-      installDir: cnToolkit?.installDir || '',
-      resourcesDir: cnToolkit?.resourcesDir || '',
-      asarPath: cnToolkit?.asarPath || '',
-      writable: Boolean(cnToolkit?.writable),
-      detectError: cnToolkit?.detectError || '',
-      clientVersion: cnToolkit?.clientVersion || '',
-      installed: Boolean(!cnToolkit?.detectError && cnToolkit?.hasKupadeskDesktop),
-      hasCnToolkit: Boolean(cnToolkit?.hasCn),
-      hasContextMonitor: Boolean(cnToolkit?.hasContextMonitor),
-      hasFileReveal: Boolean(cnToolkit?.hasFileReveal),
-    };
+    const desktopSummary =
+      cnStatusCache.value === cnToolkit && cnStatusCache.desktopSummary
+        ? cnStatusCache.desktopSummary
+        : buildDesktopSummary(cnToolkit);
+
     const core = {
-      pluginVersion: getPluginVersion(pluginRoot),
+      pluginVersion,
       runtimeMode: 'cdp',
-      cdp: cdpInjector
-        ? cdpInjector.getStatus()
-        : {
-            mode: 'cdp',
-            connected: false,
-            connecting: false,
-            port: 0,
-            attachedCount: 0,
-            attachedTargets: [],
-            injectedFeatures: {},
-            lastError: '',
-          },
-      shortcuts: await getCachedShortcutsStatusAsync({ force, allowStale: !force }),
+      cdp,
+      shortcuts,
       desktop: desktopSummary,
       cnToolkit,
-      cnTitleStats: titleCoordinator
-        ? titleCoordinator.getStats()
-        : { pendingEnglishCount: 0, translating: false, metaReady: false },
-      release: selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: getPluginVersion(pluginRoot) },
+      cnTitleStats,
+      release,
+      ...(promptPredict ? { promptPredict } : {}),
     };
-    const etag = computeEtag(core);
-    if (clientEtag && clientEtag === etag) {
+    const etag = quickSig === lastStateMemo.sig && lastStateMemo.etag ? lastStateMemo.etag : computeEtag(core);
+    lastStateMemo = { sig: quickSig, etag };
+    if (clientEtag && !force && !shouldRefreshEnv && clientEtag === etag) {
       return { unchanged: true, etag };
     }
     return { ...core, etag };
@@ -262,10 +309,16 @@ export function createSidecarController({
     if (shortcutAutoHealAttempted || !cdpLauncher || process.platform === 'darwin') return;
     shortcutAutoHealAttempted = true;
     void refreshShortcutsAsync()
-      .then((st) => {
+      .then(async (st) => {
         if (st && st.supported && st.exeExists && (!st.officialConfigured || !st.dedicatedConfigured)) {
-          cdpLauncher.configureShortcuts({ createDedicated: true });
-          shortcutsStatusCache = { at: 0, value: null };
+          const configureFn = cdpLauncher.configureShortcutsAsync || cdpLauncher.configureShortcuts;
+          if (typeof configureFn !== 'function') return;
+          const res = await configureFn.call(cdpLauncher, { createDedicated: true });
+          if (res && res.status && typeof res.status === 'object') {
+            setShortcutsStatusCache(res.status, Date.now());
+          } else {
+            clearShortcutsStatusCache();
+          }
         }
       })
       .catch(() => {
@@ -280,7 +333,8 @@ export function createSidecarController({
       case 'state': {
         const etag = typeof data?.etag === 'string' ? data.etag : '';
         const force = data?.force === true || data?.force === '1' || data?.force === 'true';
-        return await buildStateResponse(etag, { force });
+        const refreshEnv = data?.refreshEnv === true || data?.refreshEnv === '1' || data?.refreshEnv === 'true';
+        return await buildStateResponse(etag, { force, refreshEnv });
       }
       case 'panel.assets': {
         return llmTranslation.readPanelAssets(pluginRoot);
@@ -302,26 +356,6 @@ export function createSidecarController({
       case 'thought.translate': {
         return await llmTranslation.translateBatchToZhCN(data?.texts);
       }
-      case 'thought.translateModel': {
-        const { addr, csrf } = getLsConfigFn();
-        if (!addr) {
-          throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
-        }
-        return await llmTranslation.translateBatchViaModel(data?.texts, {
-          endpointKey: `${addr}:${csrf}`,
-          lsRpcFn: (method, body) =>
-            callRpcFn(addr, csrf, method, body, {
-              timeoutMs: 25_000,
-              connectHeader: true,
-            }),
-          modelStrategy: data?.modelStrategy || 'fast',
-          modelId: data?.modelId || 'auto',
-          currentModel: data?.currentModel || '',
-        });
-      }
-      case 'thought.listModels': {
-        return await listCnTranslationModels();
-      }
       case 'promptPresets.list': {
         return listPromptPresetsFn();
       }
@@ -334,50 +368,24 @@ export function createSidecarController({
       case 'promptPresets.use': {
         return markPromptPresetUsedFn(data || {});
       }
-      case 'prompt.predict.lookup': {
-        if (!isPromptPredictEnabled()) {
-          return { hit: false, state: '', suggestion: '', disabled: true };
-        }
-        return lookupSavedPredictionFn(data || {}, { isEnabledFn: isPromptPredictEnabled });
-      }
-      case 'prompt.predict.dismiss': {
-        if (!isPromptPredictEnabled()) {
-          return { ok: false, disabled: true };
-        }
-        return dismissPromptPredictionFn(data || {}, { isEnabledFn: isPromptPredictEnabled });
-      }
       case 'prompt.predict': {
-        if (!isPromptPredictEnabled()) {
-          return { suggestion: '', disabled: true };
+        if (!promptPredictor || typeof promptPredictor.predictNextPrompt !== 'function') {
+          return { suggestion: '', completed: false, disabled: true };
         }
-        const { addr, csrf } = getLsConfigFn();
-        if (!addr) {
-          throw actionError(503, '尚未连接到 Antigravity 语言服务', 'ls_unavailable');
+        return await promptPredictor.predictNextPrompt(data || {});
+      }
+      case 'prompt.predictStatus': {
+        if (!promptPredictor || typeof promptPredictor.getStatus !== 'function') {
+          return { enabled: false, available: false };
         }
-        let accountConfigs = [];
-        try {
-          const listed = await listCnTranslationModels();
-          if (Array.isArray(listed?.models)) {
-            accountConfigs = listed.models.map((m) => ({
-              model: m.id,
-              label: m.label,
-            }));
-          }
-        } catch {
-          // 忽略模型目录拉取失败，继续走内置极速模型链
+        return promptPredictor.getStatus();
+      }
+      case 'prompt.predictModels': {
+        if (!promptPredictor || typeof promptPredictor.listModels !== 'function') {
+          return { available: false, fetched: false, models: [] };
         }
-        if (!isPromptPredictEnabled()) {
-          return { suggestion: '', disabled: true };
-        }
-        return await predictNextPromptFn(data || {}, {
-          isEnabledFn: isPromptPredictEnabled,
-          accountConfigs,
-          lsRpcFn: (method, body, rpcOpts) =>
-            callRpcFn(addr, csrf, method, body, {
-              timeoutMs: rpcOpts?.timeoutMs || 9000,
-              connectHeader: true,
-            }),
-        });
+        const force = data?.force === true || data?.force === '1' || data?.force === 'true';
+        return await promptPredictor.listModels({ force });
       }
       case 'file.reveal': {
         if (!cdpLauncher || typeof cdpLauncher.revealFileInExplorer !== 'function') {
@@ -392,38 +400,53 @@ export function createSidecarController({
         };
       }
       case 'cdp.configureShortcuts': {
-        if (!cdpLauncher || typeof cdpLauncher.configureShortcuts !== 'function') {
+        const configureFn = cdpLauncher?.configureShortcutsAsync || cdpLauncher?.configureShortcuts;
+        if (typeof configureFn !== 'function') {
           throw actionError(500, '快捷方式配置模块未就绪', 'cdp_launcher_unavailable');
         }
-        const shortcutResult = cdpLauncher.configureShortcuts({
+        const shortcutResult = await configureFn.call(cdpLauncher, {
           installDir: data?.installDir,
           createDedicated: data?.createDedicated !== false,
         });
-        shortcutsStatusCache = { at: 0, value: null };
+        if (shortcutResult?.status && typeof shortcutResult.status === 'object') {
+          setShortcutsStatusCache(shortcutResult.status, Date.now());
+        } else {
+          clearShortcutsStatusCache();
+        }
         return { ...(await buildStateResponse('', { force: true })), shortcutResult };
       }
       case 'cdp.restoreShortcuts': {
-        if (!cdpLauncher || typeof cdpLauncher.restoreShortcuts !== 'function') {
+        const restoreFn = cdpLauncher?.restoreShortcutsAsync || cdpLauncher?.restoreShortcuts;
+        if (typeof restoreFn !== 'function') {
           throw actionError(500, '快捷方式还原模块未就绪', 'cdp_launcher_unavailable');
         }
-        const shortcutResult = cdpLauncher.restoreShortcuts({
+        const shortcutResult = await restoreFn.call(cdpLauncher, {
           installDir: data?.installDir,
         });
-        shortcutsStatusCache = { at: 0, value: null };
+        if (shortcutResult?.status && typeof shortcutResult.status === 'object') {
+          setShortcutsStatusCache(shortcutResult.status, Date.now());
+        } else {
+          clearShortcutsStatusCache();
+        }
         return { ...(await buildStateResponse('', { force: true })), shortcutResult };
       }
       case 'cdp.restart': {
-        if (!cdpLauncher || typeof cdpLauncher.restartInCdpMode !== 'function') {
+        const restartFn = cdpLauncher?.restartInCdpModeAsync || cdpLauncher?.restartInCdpMode;
+        if (typeof restartFn !== 'function') {
           throw actionError(500, 'CDP 重启模块未就绪', 'cdp_launcher_unavailable');
         }
         const autoConfigure = data?.configureShortcuts !== false && process.platform !== 'darwin';
-        const restartResult = cdpLauncher.restartInCdpMode({
+        const restartResult = await restartFn.call(cdpLauncher, {
           installDir: data?.installDir,
           configureShortcuts: autoConfigure,
           delayMs: data?.delayMs,
           dryRun: Boolean(data?.dryRun),
         });
-        shortcutsStatusCache = { at: 0, value: null };
+        if (restartResult?.shortcutResult?.status && typeof restartResult.shortcutResult.status === 'object') {
+          setShortcutsStatusCache(restartResult.shortcutResult.status, Date.now());
+        } else if (!data?.dryRun && autoConfigure) {
+          clearShortcutsStatusCache();
+        }
         return restartResult;
       }
       case 'cdp.reinject': {
@@ -435,29 +458,8 @@ export function createSidecarController({
         });
         return { ...(await buildStateResponse('', { force: true })), reinjectResult };
       }
-      case 'desktop.status': {
-        return getCachedDesktopStatus({ force: true });
-      }
-      case 'desktop.install':
-      case 'desktop.uninstall': {
-        if (!desktopInstaller) {
-          throw actionError(500, '桌面挂载模块未就绪', 'desktop_unavailable');
-        }
-        const op = action === 'desktop.install' ? 'install' : 'uninstall';
-        try {
-          const res = desktopInstaller.dispatchDesktopAction(op, data || {});
-          desktopStatusCache = { at: 0, value: null };
-          cnStatusCache = { at: 0, value: null };
-          return res;
-        } catch (err) {
-          throw actionError(400, err?.message || '调度桌面操作失败', 'desktop_action_failed');
-        }
-      }
       case 'cn.status': {
         return getCachedCnStatus({ force: true });
-      }
-      case 'cn.models': {
-        return listCnTranslationModels();
       }
       case 'cn.settings': {
         if (!cnCore) {
@@ -466,14 +468,18 @@ export function createSidecarController({
         try {
           const prevState = cnCore.readState();
           const cnStatus = cnCore.updateSettings(data || {});
-          cnStatusCache = { at: Date.now(), value: cnStatus };
-          promptPredictEnabledCache = {
-            at: Date.now(),
-            value: cnStatus?.state ? cnStatus.state.enablePromptPredict !== false : null,
-          };
+          setCnStatusCache(cnStatus, Date.now());
 
-          if (cnStatus?.state?.enablePromptPredict === false) {
-            invalidatePromptPredictionsFn();
+          const predictChanged =
+            (Object.prototype.hasOwnProperty.call(data || {}, 'enablePromptPredict') &&
+              cnStatus?.state?.enablePromptPredict !== prevState?.enablePromptPredict) ||
+            (Object.prototype.hasOwnProperty.call(data || {}, 'promptPredictModel') &&
+              cnStatus?.state?.promptPredictModel !== prevState?.promptPredictModel);
+          if (predictChanged && promptPredictor && typeof promptPredictor.syncState === 'function') {
+            if (cnStatus?.state?.promptPredictModel !== prevState?.promptPredictModel) {
+              promptPredictor.clearCache?.();
+            }
+            promptPredictor.syncState({ resetBackoff: true });
           }
 
           const bundleKeyChanged = CDP_BUNDLE_SETTING_KEYS.some(
@@ -502,20 +508,6 @@ export function createSidecarController({
           return { ...(await buildStateResponse('')), cnStatus, needsReload, ...(syncWarning ? { syncWarning } : {}) };
         } catch (err) {
           throw actionError(400, err?.message || '更新中文增强设置失败', 'cn_settings_failed');
-        }
-      }
-      case 'cn.action': {
-        if (!cnCore) {
-          throw actionError(500, '中文增强模块未就绪', 'cn_unavailable');
-        }
-        try {
-          const res = cnCore.dispatchAction(data || {});
-          cnStatusCache = { at: 0, value: null };
-          desktopStatusCache = { at: 0, value: null };
-          promptPredictEnabledCache = { at: 0, value: null };
-          return res;
-        } catch (err) {
-          throw actionError(400, err?.message || '调度中文增强操作失败', 'cn_action_failed');
         }
       }
       case 'cn.scanHistoryTitles': {
@@ -555,10 +547,25 @@ export function createSidecarController({
       }
       case 'brain.scan': {
         const minAgeHours = parseOptionalPositiveNum(data?.minAgeHours, 24);
-        return scanBrainCacheFn({
-          activeConvIds: titleCoordinator?.getRunningSet?.() || new Set(),
-          minAgeHours,
-        });
+        const scanFn = scanBrainCacheFn || workspaceTools.scanBrainCacheAsync || workspaceTools.scanBrainCache;
+        const inflightKey = String(minAgeHours);
+        if (brainScanInFlight.has(inflightKey)) {
+          return await brainScanInFlight.get(inflightKey);
+        }
+        const p = Promise.resolve()
+          .then(() =>
+            scanFn({
+              activeConvIds: titleCoordinator?.getRunningSet?.() || new Set(),
+              minAgeHours,
+            })
+          )
+          .finally(() => {
+            if (brainScanInFlight.get(inflightKey) === p) {
+              brainScanInFlight.delete(inflightKey);
+            }
+          });
+        brainScanInFlight.set(inflightKey, p);
+        return await p;
       }
       case 'brain.clean': {
         const { addr, csrf } = getLsConfigFn();
@@ -567,8 +574,9 @@ export function createSidecarController({
         }
         const minAgeHours = parseOptionalPositiveNum(data?.minAgeHours, 24);
         const categories = Array.isArray(data?.categories) ? data.categories : undefined;
+        const cleanFn = cleanBrainCacheFn || workspaceTools.cleanBrainCacheAsync || workspaceTools.cleanBrainCache;
         try {
-          return cleanBrainCacheFn({
+          return await cleanFn({
             activeConvIds: titleCoordinator?.getRunningSet?.() || new Set(),
             minAgeHours,
             categories,
@@ -610,9 +618,8 @@ export function createSidecarController({
           if (cdpInjector && typeof cdpInjector.invalidateBundleCache === 'function') {
             cdpInjector.invalidateBundleCache();
           }
-          cnStatusCache = { at: 0, value: null };
-          desktopStatusCache = { at: 0, value: null };
-          promptPredictEnabledCache = { at: 0, value: null };
+          clearCnStatusCache();
+          pluginVersionCache = { at: 0, value: '' };
           return { ...(await buildStateResponse('', { force: true })), applyResult };
         } catch (err) {
           throw actionError(400, err?.message || '自动升级失败', 'release_apply_failed');
@@ -624,8 +631,8 @@ export function createSidecarController({
   }
 
   return {
+    getCachedCnState,
     getCachedCnStatus,
-    getCachedDesktopStatus,
     getCachedShortcutsStatus,
     buildStateResponse,
     handlePanelAction,

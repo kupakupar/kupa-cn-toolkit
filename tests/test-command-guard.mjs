@@ -167,10 +167,15 @@ try {
     assert.equal(cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT.includes('trigger: always_on'), true);
     assert.equal(cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT.includes('alwaysApply: true'), true);
 
-    // 旧版无 frontmatter 默认规则应自动迁移到最新版
+    // 旧版无 frontmatter 及 v2.3.16 默认规则应自动迁移到最新版
     writeFileSync(ruleTemp, cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT.replace(/^---[\s\S]*?---\n\n/, ''), 'utf8');
     cnCore.syncPwshGuardRuleFile(true, ruleTemp);
     assert.equal(readFileSync(ruleTemp, 'utf8'), cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT, '旧版无 frontmatter 规则应平滑迁移');
+
+    const ruleTemplates = require(join(PLUGIN_ROOT, 'lib', 'rule-templates.cjs'));
+    writeFileSync(ruleTemp, ruleTemplates.PWSH_GUARD_RULE_LEGACY_V2316_TEXT, 'utf8');
+    cnCore.syncPwshGuardRuleFile(true, ruleTemp);
+    assert.equal(readFileSync(ruleTemp, 'utf8'), cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT, 'v2.3.16 旧版 pwsh 规则应平滑迁移至瘦身版');
 
     writeFileSync(ruleTemp, '# 自定义保留\n', 'utf8');
     cnCore.syncPwshGuardRuleFile(true, ruleTemp);

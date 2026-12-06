@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.16",
-  "tag": "v2.3.16",
-  "publishedAt": "2026-12-05T15:59:20.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.16/kupa-cn-toolkit-v2.3.16.zip",
-  "sha256": "3c33fafe81b84ec193a28399b13fbc7f8b36e48f4e3b57a3f98efc5911312cae",
-  "size": 651621,
+  "version": "2.3.17",
+  "tag": "v2.3.17",
+  "publishedAt": "2026-12-06T05:08:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.17/kupa-cn-toolkit-v2.3.17.zip",
+  "sha256": "40844828ad0fd91a629f1080f83749ae8897e1748b1b0f3c0ec719fe6b2b8587",
+  "size": 610106,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.16：补全 Antigravity 2.38.0 遗漏英文词条（Sign in、Review in Hub、Stop Server、Take Over，词库总数增至 4,442 条），并同步补齐回归校验。"
+  "changelog": "Kupa CN Toolkit v2.3.17：全面性能加固（B 方案 23 项主线程/隐藏页暂停/流式投影/增量池优化）、彻底移除未公开内部推理 RPC（GetModelResponse）与 fetch/WebSocket 令牌劫持、彻底清除历史 app.asar 改包代码、瘦身排版与 PowerShell 规则，并新增基于官方 agy CLI stream-json 常驻流的可选「输入框下一句预知」（默认关闭按需开启）。"
 }

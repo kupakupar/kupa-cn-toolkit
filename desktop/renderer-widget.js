@@ -172,7 +172,7 @@
           if (!themeProbeEl || !themeProbeEl.isConnected) {
             themeProbeEl = document.createElement('span');
             themeProbeEl.setAttribute(THEME_PROBE_ATTR, '1');
-            themeProbeEl.setAttribute('data-ag-localization-skip', 'true');
+            markOwnHost(themeProbeEl);
             themeProbeEl.style.cssText =
               'position:fixed;width:0;height:0;opacity:0;pointer-events:none;visibility:hidden;color:var(--background, #18181b);';
             (htmlEl || document.body).appendChild(themeProbeEl);
@@ -449,149 +449,45 @@
           opacity 160ms cubic-bezier(0.4, 0, 1, 1),
           transform 160ms cubic-bezier(0.4, 0, 1, 1);
       }
-      .kd-fw-win[data-dock="left"] {
-        transform-origin: top left;
-      }
+      .kd-fw-win[data-dock="left"] { transform-origin: top left; }
       .kd-fw-win[data-state="open"] {
         opacity: 1;
         transform: translate3d(0, 0, 0) scale(1);
-        transition:
-          opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
-          transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .kd-fw-win[data-state="closing"] {
-        pointer-events: none;
-        opacity: 0;
-        transform: scale(0.985);
-      }
-      .kd-fw-win.is-dragging {
-        transition: none !important;
-        will-change: transform;
-      }
-      .kd-fw-win.is-snapping {
-        transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-      }
-      .kd-fw-win.hidden {
-        display: none !important;
-      }
+      .kd-fw-win[data-state="closing"] { pointer-events: none; opacity: 0; transform: scale(0.985); }
+      .kd-fw-win.is-dragging { transition: none !important; will-change: transform; }
+      .kd-fw-win.is-snapping { transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
+      .kd-fw-win.hidden { display: none !important; }
       .kd-fw-chrome {
-        height: 34px;
-        flex: none;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 0 8px 0 10px;
-        border-bottom: 1px solid var(--pi-line);
-        background: var(--pi-card);
-        cursor: grab;
-        user-select: none;
+        height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--pi-line);
+        background: var(--pi-card); cursor: grab; user-select: none;
       }
-      .kd-fw-chrome.dragging {
-        cursor: grabbing;
-      }
-      .kd-fw-title {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        min-width: 0;
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--pi-fg);
-      }
-      .kd-fw-grip {
-        color: var(--pi-fg-muted);
-        opacity: 0.65;
-        flex: none;
-      }
-      .kd-fw-logo {
-        width: 15px;
-        height: 15px;
-        border-radius: 3.5px;
-        object-fit: cover;
-        flex: none;
-        display: block;
-      }
-      .kd-fw-actions {
-        display: inline-flex;
-        align-items: center;
-        gap: 2px;
-        flex: none;
-      }
+      .kd-fw-chrome.dragging { cursor: grabbing; }
+      .kd-fw-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-weight: 600; color: var(--pi-fg); }
+      .kd-fw-grip { color: var(--pi-fg-muted); opacity: 0.65; flex: none; }
+      .kd-fw-logo { width: 15px; height: 15px; border-radius: 3.5px; object-fit: cover; flex: none; display: block; }
+      .kd-fw-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
       .kd-fw-btn {
-        width: 24px;
-        height: 24px;
-        padding: 0;
-        border: 0;
-        border-radius: 6px;
-        background: transparent;
-        color: var(--pi-fg-muted);
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition:
-          background-color 140ms cubic-bezier(0.2, 0, 0, 1),
-          color 140ms cubic-bezier(0.2, 0, 0, 1),
-          transform 90ms cubic-bezier(0.2, 0, 0, 1);
+        width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent;
+        color: var(--pi-fg-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+        transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
       }
-      .kd-fw-btn svg {
-        transition: transform 200ms cubic-bezier(0.34, 1.4, 0.64, 1);
-      }
-      .kd-fw-btn:hover {
-        background: var(--pi-hover);
-        color: var(--pi-fg);
-      }
-      .kd-fw-btn:active {
-        background: var(--pi-press);
-        transform: scale(0.93);
-      }
-      .kd-fw-btn.on {
-        color: var(--pi-primary);
-        background: color-mix(in srgb, var(--pi-primary) 12%, transparent);
-      }
-      #kd-fw-pin-btn:not(.on) svg {
-        transform: rotate(-18deg);
-      }
-      #kd-fw-pin-btn.on svg {
-        transform: rotate(0deg);
-      }
-      .kd-fw-scroll {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow-y: auto;
-        overflow-x: hidden;
-        scrollbar-gutter: stable;
-        position: relative;
-        background: var(--pi-bg);
-      }
-      .kd-fw-scroll::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
-      }
-      .kd-fw-scroll::-webkit-scrollbar-button {
-        display: none;
-        width: 0;
-        height: 0;
-      }
-      .kd-fw-scroll::-webkit-scrollbar-thumb {
-        background: color-mix(in srgb, var(--pi-fg) 20%, transparent);
-        border-radius: 999px;
-      }
-      .kd-fw-scroll::-webkit-scrollbar-thumb:hover {
-        background: color-mix(in srgb, var(--pi-fg) 34%, transparent);
-      }
-      .kd-fw-scroll::-webkit-scrollbar-track {
-        background: transparent;
-      }
-      .kd-panel-body {
-        min-height: 100%;
-      }
-      .kd-fw-resizer {
-        position: absolute;
-        z-index: 40;
-        touch-action: none;
-      }
+      .kd-fw-btn svg { transition: transform 200ms cubic-bezier(0.34, 1.4, 0.64, 1); }
+      .kd-fw-btn:hover { background: var(--pi-hover); color: var(--pi-fg); }
+      .kd-fw-btn:active { background: var(--pi-press); transform: scale(0.93); }
+      .kd-fw-btn.on { color: var(--pi-primary); background: color-mix(in srgb, var(--pi-primary) 12%, transparent); }
+      #kd-fw-pin-btn:not(.on) svg { transform: rotate(-18deg); }
+      #kd-fw-pin-btn.on svg { transform: rotate(0deg); }
+      .kd-fw-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; position: relative; background: var(--pi-bg); }
+      .kd-fw-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+      .kd-fw-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+      .kd-fw-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pi-fg) 20%, transparent); border-radius: 999px; }
+      .kd-fw-scroll::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--pi-fg) 34%, transparent); }
+      .kd-fw-scroll::-webkit-scrollbar-track { background: transparent; }
+      .kd-panel-body { min-height: 100%; }
+      .kd-fw-resizer { position: absolute; z-index: 40; touch-action: none; }
       .kd-fw-resizer-w { top: 34px; bottom: 10px; left: 0; width: 6px; cursor: ew-resize; }
       .kd-fw-resizer-e { top: 34px; bottom: 10px; right: 0; width: 6px; cursor: ew-resize; }
       .kd-fw-resizer-s { left: 10px; right: 10px; bottom: 0; height: 6px; cursor: ns-resize; }
@@ -633,7 +529,8 @@
       const logoEl = root.getElementById('kd-tb-logo');
       if (logoEl) {
         const logoUrl = getLogoDataUrl();
-        if (logoUrl && logoEl.getAttribute('src') !== logoUrl) {
+        if (logoUrl && logoEl.__kdLastLogoUrl !== logoUrl) {
+          logoEl.__kdLastLogoUrl = logoUrl;
           logoEl.setAttribute('src', logoUrl);
           logoEl.src = logoUrl;
         }
@@ -707,6 +604,7 @@
       logoImg.alt = '';
       logoImg.setAttribute('aria-hidden', 'true');
       if (logoUrl) {
+        logoImg.__kdLastLogoUrl = logoUrl;
         logoImg.setAttribute('src', logoUrl);
         logoImg.src = logoUrl;
       }
@@ -784,10 +682,17 @@
       syncFloatAnchorObserver();
     }
 
+    let pendingForceReload = false;
     async function loadState({ force = false } = {}) {
-      if (destroyed || (pollInFlight && !force)) return;
+      if (destroyed || (pluginDisabled && !force)) return;
+      if (pollInFlight) {
+        if (force && stateLoadedOnce) pendingForceReload = true;
+        return;
+      }
+      const now = Date.now();
+      if (!force && !stateData && lastFetchAt > 0 && now - lastFetchAt < 2500) return;
       pollInFlight = true;
-      lastFetchAt = Date.now();
+      lastFetchAt = now;
       try {
         const data = await bridgeCall('state', {
           etag: force ? '' : stateEtag,
@@ -813,6 +718,10 @@
         }
       } finally {
         pollInFlight = false;
+        if (!destroyed && pendingForceReload) {
+          pendingForceReload = false;
+          void loadState({ force: true });
+        }
       }
     }
 
@@ -827,8 +736,9 @@
       const minH = Math.min(320, maxH);
       const h = Math.max(minH, Math.min(floatGeo.height || 580, maxH));
 
+      const needAnchorRect = floatGeo.dock === 'anchor' || !Number.isFinite(floatGeo.top);
       const anchorRect =
-        anchorEl && anchorEl.isConnected && typeof anchorEl.getBoundingClientRect === 'function'
+        needAnchorRect && anchorEl && anchorEl.isConnected && typeof anchorEl.getBoundingClientRect === 'function'
           ? anchorEl.getBoundingClientRect()
           : null;
       const hasValidAnchor = Boolean(
@@ -881,11 +791,12 @@
       const prevLeft = floatGeo.left;
       const prevTop = floatGeo.top;
       clampFloatGeo(anchorEl);
-      win.style.left = `${floatGeo.left}px`;
-      win.style.top = `${floatGeo.top}px`;
-      win.style.width = `${floatGeo.width}px`;
-      win.style.height = `${floatGeo.height}px`;
-      win.setAttribute('data-dock', floatGeo.dock);
+      const setPx = (k, v) => { const s = `${v}px`; if (win.style[k] !== s) win.style[k] = s; };
+      setPx('left', floatGeo.left);
+      setPx('top', floatGeo.top);
+      setPx('width', floatGeo.width);
+      setPx('height', floatGeo.height);
+      if (win.getAttribute('data-dock') !== floatGeo.dock) win.setAttribute('data-dock', floatGeo.dock);
 
       if (
         animateFlip &&
@@ -908,9 +819,12 @@
       }
 
       if (pinBtn) {
-        pinBtn.classList.toggle('on', Boolean(floatGeo.pinned));
-        pinBtn.setAttribute('aria-pressed', String(Boolean(floatGeo.pinned)));
-        pinBtn.title = floatGeo.pinned ? '已固定（点击外部不自动收起）' : '未固定（点击外部自动收起）';
+        const pinned = Boolean(floatGeo.pinned);
+        const pressedStr = String(pinned);
+        const nextTitle = pinned ? '已固定（点击外部不自动收起）' : '未固定（点击外部自动收起）';
+        if (pinBtn.classList.contains('on') !== pinned) pinBtn.classList.toggle('on', pinned);
+        if (pinBtn.getAttribute('aria-pressed') !== pressedStr) pinBtn.setAttribute('aria-pressed', pressedStr);
+        if (pinBtn.title !== nextTitle) pinBtn.title = nextTitle;
       }
     }
 
@@ -946,6 +860,7 @@
           } catch (_e) {}
         }
         applyFloatGeo();
+        syncFloatAnchorObserver();
         dragState = {
           kind: 'drag',
           startX: e.clientX,
@@ -977,6 +892,7 @@
           } catch (_e) {}
         }
         applyFloatGeo();
+        syncFloatAnchorObserver();
         dragState = {
           kind: 'resize',
           edge: resizer.getAttribute('data-fw-resize'),
@@ -1069,6 +985,7 @@
         dragState = null;
         latestPointer = null;
         applyFloatGeo(floatLastAnchor, { animateFlip: didSnap });
+        syncFloatAnchorObserver();
         saveFloatGeo();
       };
       window.addEventListener('pointerup', finishPointer);
@@ -1112,6 +1029,7 @@
       floatGeo.dock = 'anchor';
       floatGeo.top = null;
       applyFloatGeo(floatLastAnchor, { animateFlip: true });
+      syncFloatAnchorObserver();
       saveFloatGeo();
     }
 
@@ -1155,11 +1073,12 @@
         try { floatWindowCleanup(); } catch (_e) {}
         floatWindowCleanup = null;
       }
-      if (floatHost && floatHost.isConnected) {
-        if (floatPanelCtrl && typeof floatPanelCtrl.destroy === 'function') {
-          try { floatPanelCtrl.destroy(); } catch (_e) {}
-        }
-        floatHost.remove();
+      if (floatPanelCtrl && typeof floatPanelCtrl.destroy === 'function') {
+        try { floatPanelCtrl.destroy(); } catch (_e) {}
+        floatPanelCtrl = null;
+      }
+      if (floatHost) {
+        try { floatHost.remove(); } catch (_e) {}
       }
 
       floatHost = document.createElement('div');
@@ -1243,25 +1162,6 @@
           const res = await bridgeCall(action, payload);
           if (action === 'state') {
             lastFetchAt = Date.now();
-          }
-          if (action === 'cn.models') {
-            const baseModels = Array.isArray(res?.models) ? res.models : [];
-            const hasAccount = baseModels.some((m) => m && m.group === 'account');
-            if (!hasAccount) {
-              try {
-                const localModels = await (window.__kupaRendererLsRpc ? window.__kupaRendererLsRpc.listTranslationModels() : Promise.resolve([]));
-                if (Array.isArray(localModels) && localModels.length > 0) {
-                  const merged = [];
-                  const seen = new Set();
-                  for (const m of [...baseModels, ...localModels]) {
-                    if (!m || !m.id || seen.has(m.id)) continue;
-                    seen.add(m.id);
-                    merged.push(m);
-                  }
-                  return { ...(res && typeof res === 'object' ? res : {}), models: merged };
-                }
-              } catch (_e) {}
-            }
           }
           return res;
         } catch (err) {
@@ -1351,6 +1251,9 @@
       if (floatOpeningPromise) return floatOpeningPromise;
       floatOpeningPromise = (async () => {
         try {
+          const hadCtrl = Boolean(
+            floatHost && floatHost.isConnected && floatPanelCtrl && floatPanelCtrlVersion === String(window.__kupadeskMountPanelVersion || '')
+          );
           const ctrl = await ensureFloatingWindow();
           if (destroyed || !ctrl || !floatDesiredOpen) {
             return false;
@@ -1371,7 +1274,7 @@
           }
           renderAllTopbars();
           syncFloatAnchorObserver();
-          if (ctrl && typeof ctrl.reload === 'function') {
+          if (hadCtrl && ctrl && typeof ctrl.reload === 'function') {
             void ctrl.reload(true);
           }
           return true;
@@ -1412,6 +1315,7 @@
     }
 
 
+    let syncRaf = 0;
     function syncUi() {
       if (destroyed) return;
       detectTheme();
@@ -1420,52 +1324,36 @@
       if (curComposer !== lastComposerRef) {
         lastComposerRef = curComposer;
         stateEtag = '';
-        if (curComposer) {
-          void loadState({ force: true });
+        if (curComposer && !pluginDisabled) {
+          void loadState({ force: Boolean(stateLoadedOnce) });
         }
-      } else if (!stateData && (topbarInstances.size > 0 || fallbackTopbarHost)) {
-        void loadState({ force: true });
+      } else if (!stateData && !pluginDisabled && (topbarInstances.size > 0 || fallbackTopbarHost)) {
+        void loadState({ force: false });
       }
       if (floatOpen) applyFloatGeo();
-      syncFloatAnchorObserver();
     }
 
     function scheduleSync() {
       if (destroyed || syncScheduled) return;
       syncScheduled = true;
-      requestAnimationFrame(() => {
+      syncRaf = requestAnimationFrame(() => {
+        syncRaf = 0;
         syncScheduled = false;
         syncUi();
       });
     }
 
+    const OWN_FALLBACK_SEL = `[data-kupa-own="1"], [${TOPBAR_HOST_ATTR}], [data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], [data-kupa-prompt-ghost="1"]`;
     function isOwnNode(target) {
       if (!target) return false;
-      if (window.__kupaRuntime?.isOwnNode && window.__kupaRuntime.isOwnNode(target)) return true;
-      if (themeProbeEl && (target === themeProbeEl || (themeProbeEl.contains && themeProbeEl.contains(target)))) {
+      if (themeProbeEl && (target === themeProbeEl || (themeProbeEl.contains && themeProbeEl.contains(target)))) return true;
+      if (window.__kupaRuntime?.isOwnNode) return Boolean(window.__kupaRuntime.isOwnNode(target));
+      if (target.getAttribute && (target.getAttribute('data-kupa-own') === '1' || target.getAttribute(THEME_PROBE_ATTR) === '1' || target.getAttribute(TOPBAR_HOST_ATTR))) {
         return true;
       }
-      if (
-        target.getAttribute &&
-        (target.getAttribute('data-kupa-own') === '1' ||
-          target.getAttribute(THEME_PROBE_ATTR) === '1' ||
-          target.getAttribute('data-kd-thought-trans') === '1' ||
-          target.getAttribute('data-kd-thought-ctrl') === '1' ||
-          target.getAttribute('data-kd-thought-menu') === '1' ||
-          target.getAttribute('data-kupa-prompt-ghost') === '1')
-      ) {
-        return true;
-      }
-      if (
-        target.closest &&
-        target.closest('[data-kupa-own="1"], [data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], [data-kd-thought-menu="1"], [data-kupa-prompt-ghost="1"]')
-      ) {
-        return true;
-      }
+      if (target.closest && target.closest(OWN_FALLBACK_SEL)) return true;
       if (toastHost && (target === toastHost || toastHost.contains(target))) return true;
       if (floatHost && (target === floatHost || floatHost.contains(target))) return true;
-      if (target.getAttribute && target.getAttribute(TOPBAR_HOST_ATTR)) return true;
-      if (target.closest && target.closest(`[${TOPBAR_HOST_ATTR}]`)) return true;
       if (fallbackTopbarHost && (target === fallbackTopbarHost || fallbackTopbarHost.contains(target))) return true;
       for (const tInst of topbarInstances.values()) {
         if (target === tInst.host || tInst.host.contains(target)) return true;
@@ -1483,40 +1371,47 @@
       return role === 'tooltip' || (role === 'dialog' && n.hasAttribute?.('data-side') && n.getAttribute?.('aria-modal') !== 'true') || Boolean(n.matches?.(WIDGET_FLOATING_SEL));
     }
 
+    function isAllOwnOrFloating(list) {
+      if (!list || list.length === 0) return true;
+      for (let i = 0; i < list.length; i++) {
+        if (!isOwnNode(list[i]) && !isWidgetFloatingNode(list[i])) return false;
+      }
+      return true;
+    }
+
     const domObserver = new MutationObserver((records) => {
       if (destroyed) return;
       let needSync = false;
-      let urgentTopbar = false;
       for (const r of records) {
+        if (needSync) break;
         if (r.type === 'characterData') continue;
-        const rawTarget = r.target && r.target.nodeType === 3 ? r.target.parentElement : r.target;
-        if (!rawTarget || isOwnNode(rawTarget)) continue;
-        if (r.type === 'attributes' && r.attributeName === 'aria-expanded') continue;
-        if (r.type === 'attributes' && (r.attributeName === 'class' || r.attributeName === 'style')) {
-          if (rawTarget === document.documentElement || rawTarget === document.body || rawTarget.matches?.(WIDGET_TOPBAR_ATTR_SEL)) needSync = true;
+        if (r.type === 'attributes') {
+          const attr = r.attributeName;
+          if (attr === 'aria-expanded') continue;
+          const rawTarget = r.target && r.target.nodeType === 3 ? r.target.parentElement : r.target;
+          if (!rawTarget) continue;
+          if (attr === 'class' || attr === 'style') {
+            if (
+              (rawTarget === document.documentElement || rawTarget === document.body || rawTarget.matches?.(WIDGET_TOPBAR_ATTR_SEL)) &&
+              !isOwnNode(rawTarget)
+            ) {
+              needSync = true;
+            }
+            continue;
+          }
+          if (isOwnNode(rawTarget) || rawTarget.closest?.(WIDGET_NOISE_SEL)) continue;
+          needSync = true;
           continue;
         }
-        if (typeof rawTarget.closest === 'function' && rawTarget.closest(WIDGET_NOISE_SEL)) continue;
+        const rawTarget = r.target && r.target.nodeType === 3 ? r.target.parentElement : r.target;
+        if (!rawTarget || isOwnNode(rawTarget) || rawTarget.closest?.(WIDGET_NOISE_SEL)) continue;
         if (r.type === 'childList') {
-          const changed = [...Array.from(r.addedNodes || []), ...Array.from(r.removedNodes || [])];
-          if (changed.length > 0 && changed.every((n) => isOwnNode(n) || isWidgetFloatingNode(n))) continue;
+          const changedLen = (r.addedNodes ? r.addedNodes.length : 0) + (r.removedNodes ? r.removedNodes.length : 0);
+          if (changedLen > 0 && isAllOwnOrFloating(r.addedNodes) && isAllOwnOrFloating(r.removedNodes)) continue;
         }
         needSync = true;
-        if (!urgentTopbar && r.type === 'childList' && r.addedNodes && r.addedNodes.length > 0) {
-          for (const n of r.addedNodes) {
-            if (n && n.nodeType === 1 && (n.tagName === 'HEADER' || n.matches?.('[data-testid="conversation-view"], [data-testid="conversation-header"], [data-testid="pane-titlebar-toolbar"]') || n.querySelector?.('header, [data-testid="conversation-header"], [data-testid="pane-titlebar-toolbar"]'))) {
-              urgentTopbar = true;
-              break;
-            }
-          }
-        }
       }
-      if (urgentTopbar) {
-        syncTopbarTriggers();
-        scheduleSync();
-      } else if (needSync) {
-        scheduleSync();
-      }
+      if (needSync) scheduleSync();
       if (window.__kupaThoughtTranslate && typeof window.__kupaThoughtTranslate.onMutations === 'function') {
         try { window.__kupaThoughtTranslate.onMutations(records); } catch (_e) {}
       }
@@ -1533,19 +1428,43 @@
         subtree: true,
         characterData: false,
         attributes: true,
-        attributeFilter: ['class', 'style', 'hidden', 'data-cascade-id', 'data-testid', 'aria-expanded', 'data-theme', 'data-color-mode'],
+        attributeFilter: ['style', 'hidden', 'data-cascade-id', 'data-testid', 'aria-expanded', 'data-theme', 'data-color-mode'],
       });
+    };
+    const rebindDomObserver = () => {
+      if (destroyed || !domObserverRoot) return;
+      try {
+        domObserver.disconnect();
+        startDomObserver(domObserverRoot);
+        for (const t of Array.from(thoughtObservedTargets)) {
+          if (!t || t.isConnected === false) {
+            thoughtObservedTargets.delete(t);
+            continue;
+          }
+          try { domObserver.observe(t, { childList: true, subtree: true, characterData: true }); } catch (_e) {}
+        }
+      } catch (_e) {}
     };
     const observeThoughtTarget = (target) => {
       if (destroyed || !target || thoughtObservedTargets.has(target)) return;
       thoughtObservedTargets.add(target);
       try { domObserver.observe(target, { childList: true, subtree: true, characterData: true }); } catch (_e) {}
     };
+    const unobserveThoughtTarget = (target) => {
+      if (destroyed || thoughtObservedTargets.size === 0) return;
+      let changed = Boolean(target && thoughtObservedTargets.delete(target));
+      for (const t of Array.from(thoughtObservedTargets)) {
+        if (!t || t.isConnected === false) {
+          thoughtObservedTargets.delete(t);
+          changed = true;
+        }
+      }
+      if (changed) rebindDomObserver();
+    };
     const resetThoughtTargets = () => {
       if (destroyed || thoughtObservedTargets.size === 0) return;
       thoughtObservedTargets.clear();
-      if (!domObserverRoot) return;
-      try { domObserver.disconnect(); startDomObserver(domObserverRoot); } catch (_e) {}
+      rebindDomObserver();
     };
     if (document.documentElement) {
       startDomObserver(document.documentElement);
@@ -1590,6 +1509,16 @@
     };
 
     let resizeRaf = 0;
+    let anchorGeoRaf = 0;
+    const scheduleAnchorGeo = () => {
+      if (destroyed || !floatOpen || floatGeo.dock !== 'anchor') return;
+      if (typeof requestAnimationFrame !== 'function') { applyFloatGeo(); return; }
+      if (anchorGeoRaf) return;
+      anchorGeoRaf = requestAnimationFrame(() => {
+        anchorGeoRaf = 0;
+        if (!destroyed && floatOpen && floatGeo.dock === 'anchor') applyFloatGeo();
+      });
+    };
     const onWindowResize = () => {
       if (destroyed) return;
       if (typeof requestAnimationFrame === 'function') {
@@ -1614,7 +1543,7 @@
     function syncFloatAnchorObserver() {
       if (typeof ResizeObserver !== 'function') return;
       const nextTarget =
-        floatOpen && floatLastAnchor && floatLastAnchor.isConnected
+        floatOpen && floatGeo.dock === 'anchor' && floatLastAnchor && floatLastAnchor.isConnected
           ? floatLastAnchor.closest?.('[data-testid="conversation-view"], header') || floatLastAnchor.parentElement || floatLastAnchor
           : null;
       if (nextTarget === floatAnchorRoTarget) return;
@@ -1624,9 +1553,7 @@
       }
       floatAnchorRoTarget = nextTarget;
       if (nextTarget) {
-        floatAnchorRo = new ResizeObserver(() => {
-          if (!destroyed && floatOpen) onWindowResize();
-        });
+        floatAnchorRo = new ResizeObserver(scheduleAnchorGeo);
         try { floatAnchorRo.observe(nextTarget); } catch (_e) {}
       }
     }
@@ -1649,17 +1576,17 @@
 
     const onVisibilityChange = () => {
       if (destroyed || document.hidden || pluginDisabled || floatOpen) return;
-      if (Date.now() - lastFetchAt >= 12000) void loadState({ force: false });
+      if (!stateLoadedOnce || Date.now() - lastFetchAt >= 12000) void loadState({ force: false });
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     const pollInterval = setInterval(() => {
-      if (destroyed) return;
+      if (destroyed || document.hidden) return;
       // 悬浮窗打开且页面可见时由嵌入控制面板单通道轮询，杜绝稳态双轮询
-      if (floatOpen && !document.hidden) return;
+      if (floatOpen) return;
       const now = Date.now();
-      // 首次拉取成功前保持 2.5s 快速建连；稳态隐藏悬浮窗放宽至 12s（后台 25s）降低空闲 CDP 通信噪声
-      const interval = !stateLoadedOnce ? 2500 : document.hidden ? 25000 : 12000;
+      // 首次拉取成功前保持 2.5s 快速建连；稳态放宽至 12s，隐藏页完全暂停并由 visibilitychange 恢复
+      const interval = !stateLoadedOnce ? 2500 : 12000;
       if (!pluginDisabled && now - lastFetchAt >= interval) {
         void loadState({ force: false });
       }
@@ -1690,6 +1617,7 @@
       reloadState: (opts) => loadState(opts),
       showToast,
       observeThoughtTarget,
+      unobserveThoughtTarget,
       resetThoughtTargets,
       applyStateFromSetting: (res) => {
         if (destroyed) return;
@@ -1714,14 +1642,16 @@
       clearTimeout(toastTimer);
       clearTimeout(floatCloseTimer);
       clearTimeout(floatSnapTimer);
-      if (resizeRaf && typeof cancelAnimationFrame === 'function') {
-        try { cancelAnimationFrame(resizeRaf); } catch (_e) {}
-        resizeRaf = 0;
+      if (typeof cancelAnimationFrame === 'function') {
+        if (resizeRaf) { try { cancelAnimationFrame(resizeRaf); } catch (_e) {} resizeRaf = 0; }
+        if (anchorGeoRaf) { try { cancelAnimationFrame(anchorGeoRaf); } catch (_e) {} anchorGeoRaf = 0; }
+        if (syncRaf) { try { cancelAnimationFrame(syncRaf); } catch (_e) {} syncRaf = 0; }
       }
       if (cancelDomRootWait) {
         try { cancelDomRootWait(); } catch (_e) {}
         cancelDomRootWait = null;
       }
+      thoughtObservedTargets.clear();
       try { domObserver.disconnect(); } catch (_e) {}
       window.removeEventListener('pointerdown', handleOutsideDismiss, true);
       window.removeEventListener('blur', onWindowBlur);
@@ -1758,15 +1688,11 @@
         try { tInst.host?.remove(); } catch (_e) {}
       }
       topbarInstances.clear();
-      floatHost = null;
-      floatRoot = null;
-      toastHost = null;
-      toastRoot = null;
-      fallbackTopbarHost = null;
-      fallbackTopbarRoot = null;
-      themeProbeEl = null;
+      floatHost = floatRoot = toastHost = toastRoot = fallbackTopbarHost = fallbackTopbarRoot = null;
+      themeProbeEl = domObserverRoot = lastComposerRef = floatLastAnchor = null;
       floatOpen = false;
       floatDesiredOpen = false;
+      pendingForceReload = false;
       window.__kupadeskDesktopMounted = false;
       delete window.__kupaDesktopHost;
       delete window.__kupadeskShowToast;

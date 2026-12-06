@@ -138,4 +138,184 @@ const require = createRequire(import.meta.url);
   rt.destroyAll();
 }
 
+// 3. cdp-runtime-core.js 性能回归：rgb 正则快路径 + 64 条缓存、themeObserver rAF+100ms 防抖、isOwnNode O(1)/批缓存、waitForRoot requireBody
+{
+  const src = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-runtime-core.js'), 'utf8');
+  let canvasCreates = 0;
+  let getImageDataCalls = 0;
+  let computedStyleCalls = 0;
+  let closestCalls = 0;
+  const observedEls = [];
+  const moCallbacks = [];
+
+  const makeElem = (tag, props = {}) => {
+    const attrs = new Map(Object.entries(props.attrs || {}));
+    return {
+      nodeType: 1,
+      id: props.id || '',
+      tagName: tag.toUpperCase(),
+      isConnected: true,
+      dataset: props.dataset || {},
+      classList: { contains: (c) => Boolean(props.classes?.includes(c)) },
+      style: {},
+      parentElement: props.parentElement || null,
+      children: [],
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      closest(sel) {
+        closestCalls++;
+        if (attrs.get('data-kupa-own') === '1' && sel.includes('data-kupa-own')) return this;
+        return this.parentElement ? this.parentElement.closest(sel) : null;
+      },
+      getRootNode() {
+        return props.rootNode || mockDoc;
+      },
+      appendChild(ch) {
+        ch.parentElement = this;
+        this.children.push(ch);
+      },
+      remove() {
+        this.isConnected = false;
+      },
+    };
+  };
+
+  const mockHtml = makeElem('html');
+  let mockBody = null; // 模拟早期注入：documentElement 已存在但 body 尚未挂载
+  let currentColor = 'rgb(20, 20, 24)';
+  const mockDoc = {
+    readyState: 'loading',
+    documentElement: mockHtml,
+    get body() { return mockBody; },
+    getElementById: () => null,
+    createElement: (tag) => {
+      if (tag === 'canvas') {
+        canvasCreates++;
+        return {
+          width: 1,
+          height: 1,
+          getContext: () => ({
+            clearRect() {},
+            fillRect() {},
+            set fillStyle(v) { this._fill = v; },
+            getImageData() {
+              getImageDataCalls++;
+              return { data: new Uint8ClampedArray([240, 240, 245, 255]) };
+            },
+          }),
+        };
+      }
+      return makeElem(tag);
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  let rafSeq = 1;
+  const rafMap = new Map();
+  const sandbox = {
+    document: mockDoc,
+    MutationObserver: class {
+      constructor(cb) { moCallbacks.push(cb); }
+      observe(el) { observedEls.push(el); }
+      disconnect() {}
+    },
+    getComputedStyle: () => {
+      computedStyleCalls++;
+      return { color: currentColor, backgroundColor: currentColor };
+    },
+    matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+    requestAnimationFrame: (fn) => {
+      const id = rafSeq++;
+      const t = setTimeout(() => {
+        rafMap.delete(id);
+        fn();
+      }, 5);
+      rafMap.set(id, t);
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      const t = rafMap.get(id);
+      if (t) { clearTimeout(t); rafMap.delete(id); }
+    },
+    setTimeout,
+    clearTimeout,
+    Date,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    Set,
+    WeakSet,
+    Map,
+    WeakMap,
+    Promise,
+    Uint8ClampedArray,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(src, sandbox, { filename: 'cdp-runtime-core-perf.js' });
+
+  const rt = sandbox.window.__kupaRuntime;
+
+  // 3a. rgb()/rgba() 走 O(1) 正则快路径，零 Canvas 分配与 getImageData；非 rgb 色值命中 64 条缓存
+  assert.deepEqual(Array.from(rt.resolveColorToSrgb('rgb(255, 0, 128)')), [1, 0, 128 / 255]);
+  assert.equal(rt.resolveColorToSrgb('rgba(10, 20, 30, 0)'), null);
+  assert.equal(canvasCreates, 0, 'rgb()/rgba() 绝不应创建 2D Canvas');
+  assert.equal(getImageDataCalls, 0, 'rgb()/rgba() 绝不应触发 getImageData');
+
+  const p3a = rt.resolveColorToSrgb('color(display-p3 0.9 0.9 0.9)');
+  const p3b = rt.resolveColorToSrgb('color(display-p3 0.9 0.9 0.9)');
+  assert.ok(p3a && p3a.length === 3);
+  assert.deepEqual(Array.from(p3a), Array.from(p3b));
+  assert.equal(getImageDataCalls, 1, '相同非 rgb 颜色字符串必须命中缓存，避免重复 getImageData');
+  for (let i = 0; i < 80; i++) {
+    rt.resolveColorToSrgb(`rgb(${i}, ${i}, ${i})`);
+  }
+  assert.equal(canvasCreates, 1, '超过 64 条 rgb 颜色后缓存淘汰仍保持零新 Canvas');
+
+  // 3b. waitForRoot({ requireBody: true }) 真正等待 body 挂载 + themeObserver rAF+100ms 防抖
+  const themeEvents = [];
+  const unsub = rt.theme.subscribe((t) => themeEvents.push(t));
+  assert.equal(observedEls.includes(mockHtml), true, '应已观察 documentElement');
+  assert.equal(observedEls.length, 1, 'body 尚未创建时不应误判完成');
+
+  mockBody = makeElem('body', { parentElement: mockHtml });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(observedEls.includes(mockBody), true, 'body 挂载后 waitForRoot(requireBody) 必须补挂 document.body 观测');
+
+  computedStyleCalls = 0;
+  currentColor = 'rgb(250, 250, 252)';
+  // 模拟拖拽分屏时高频触发 20 次 html/body style 变化
+  for (let i = 0; i < 20; i++) {
+    moCallbacks[0]([]);
+  }
+  assert.equal(computedStyleCalls, 0, 'themeObserver 突变不得同步立即调用 getComputedStyle');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(computedStyleCalls, 1, '20 次连续突变经 rAF+100ms 防抖后应仅触发 1 次样式探测');
+  assert.deepEqual(themeEvents, ['light'], '主题变化应精准广播给订阅者');
+  unsub();
+
+  // 3c. isOwnNode O(1) 快路径与同微任务父节点批缓存
+  closestCalls = 0;
+  const ownHost = makeElem('div', { parentElement: mockBody });
+  rt.markOwnHost(ownHost);
+  const shadow = { host: ownHost, getRootNode() { return this; } };
+  const shadowBtn = makeElem('button', { rootNode: shadow });
+  assert.equal(rt.isOwnNode(ownHost), true);
+  assert.equal(rt.isOwnNode(shadowBtn), true);
+  assert.equal(closestCalls, 0, '带 data-kupa-own="1" 的宿主与 ShadowRoot 内节点必须 O(1) 命中，零 closest() 遍历');
+
+  const msgContainer = makeElem('div', { parentElement: mockBody });
+  const siblings = Array.from({ length: 10 }, () => makeElem('span', { parentElement: msgContainer }));
+  for (const sp of siblings) {
+    assert.equal(rt.isOwnNode(sp), false);
+  }
+  // 仅第 1 个兄弟节点向上爬一次（span -> msgContainer -> body -> html = 4 次），后 9 个全部 O(1) 命中 parent 批缓存
+  assert.ok(closestCalls <= 4, `同微任务 10 个宿主兄弟节点应复用父缓存，实际 closestCalls=${closestCalls}`);
+
+  rt.destroyAll();
+}
+
 console.log('ALL BATCH 4 RUNTIME CORE & LOCALIZATION TESTS PASSED!');

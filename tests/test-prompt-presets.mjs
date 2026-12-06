@@ -367,6 +367,71 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
         await sleep(60);
         const closedByOtherPopover = sr.getElementById('kp-pop').getAttribute('data-state') !== 'open';
 
+        // 4.5 性能回归守卫：长预设预览截断 <=161 字（仍可搜到末尾关键词）、resize/高度变化零 getBoundingClientRect、编辑器与 xterm 噪声零重扫
+        const hugeContent = '前置说明段落 '.repeat(600) + 'TAIL_UNIQUE_TOKEN_999';
+        const hugeSaved = await window.__kupadeskDesktopBridge.invoke('promptPresets.save', { name: '超长模板', content: hugeContent });
+        const hugeId = hugeSaved.data.preset.id;
+        const extra1Saved = await window.__kupadeskDesktopBridge.invoke('promptPresets.save', { name: '额外模板 A', content: '模板 A 正文' });
+        const extra1Id = extra1Saved.data.preset.id;
+        await window.__kupadeskDesktopBridge.invoke('promptPresets.save', { name: '额外模板 B', content: '模板 B 正文' });
+        trigBtn.click();
+        await sleep(120);
+        const hugeCard = sr.querySelector('[data-kp-id="' + hugeId + '"]');
+        const hugePreviewLen = hugeCard ? (hugeCard.querySelector('.kp-item-preview')?.textContent || '').length : -1;
+        const hugeCharsLabel = hugeCard ? (hugeCard.querySelector('.kp-item-chars')?.textContent || '') : '';
+        const searchInput = sr.getElementById('kp-search-input');
+        let tailSearchMatched = false;
+        if (searchInput) {
+          searchInput.value = 'TAIL_UNIQUE_TOKEN_999';
+          searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+          tailSearchMatched = Boolean(sr.querySelector('[data-kp-id="' + hugeId + '"]')) && !sr.querySelector('[data-kp-id="' + extra1Id + '"]');
+        }
+        trigBtn.click(); // 收起弹层
+        await sleep(200);
+
+        const composerBox = document.querySelector('[data-testid="agent-input-box"]');
+        let resizeBoxRectReads = 0;
+        const origComposerRect = composerBox.getBoundingClientRect.bind(composerBox);
+        composerBox.getBoundingClientRect = function () {
+          resizeBoxRectReads++;
+          return origComposerRect();
+        };
+        for (let i = 0; i < 6; i++) {
+          window.dispatchEvent(new Event('resize'));
+        }
+        // 触发 ResizeObserver 宽度变窄（<520）及多行增高：必须通过 contentRect.width 响应，零 getBoundingClientRect
+        composerBox.style.width = '420px';
+        composerBox.style.minHeight = '140px';
+        await sleep(100);
+        const compactAppliedViaRo = trigBtn.classList.contains('compact');
+        composerBox.style.width = '560px';
+        await sleep(80);
+        composerBox.getBoundingClientRect = origComposerRect;
+
+        // 编辑器 contenteditable 与 .xterm 噪声变更不得触发 model-selector-trigger 查询
+        let noiseQueryCount = 0;
+        const origElQs = Element.prototype.querySelector;
+        Element.prototype.querySelector = function (sel) {
+          if (String(sel).includes('model-selector-trigger')) noiseQueryCount++;
+          return origElQs.call(this, sel);
+        };
+        const xterm = document.createElement('div');
+        xterm.className = 'xterm';
+        document.body.appendChild(xterm);
+        await sleep(20);
+        noiseQueryCount = 0;
+        for (let i = 0; i < 20; i++) {
+          const p = document.createElement('p');
+          p.textContent = '编辑器输入段落 ' + i;
+          ed.appendChild(p);
+          const row = document.createElement('div');
+          row.textContent = 'terminal output line ' + i;
+          xterm.appendChild(row);
+        }
+        await sleep(100);
+        Element.prototype.querySelector = origElQs;
+        xterm.remove();
+
         // 5. 热关闭彻底卸载
         window.__kupaSetFeatures({ promptPresets: false });
         await sleep(50);
@@ -379,6 +444,12 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
           hasConfirmBtn,
           deletedFromList,
           closedByOtherPopover,
+          hugePreviewLen,
+          hugeCharsLabel,
+          tailSearchMatched,
+          resizeBoxRectReads,
+          compactAppliedViaRo,
+          noiseQueryCount,
           triggerAfterDestroy: Boolean(document.querySelector('[data-kupa-presets-trigger="1"]')),
           popoverAfterDestroy: Boolean(document.getElementById('kupa-presets-popover-host')),
           installedAfterDestroy: Boolean(window.__agPromptPresetsInstalled),
@@ -397,6 +468,12 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
     assert.equal(r.hasConfirmBtn, true, '删除操作必须要求二次确认防误删');
     assert.equal(r.deletedFromList, true, '确认删除后应立即移除条目');
     assert.equal(r.closedByOtherPopover, true, '打开其他底栏弹层时应自动互斥收起');
+    assert.ok(r.hugePreviewLen > 0 && r.hugePreviewLen <= 161, `超长预设预览必须截断至 ≤161 字防 DOM 膨胀，实际 ${r.hugePreviewLen}`);
+    assert.ok(r.hugeCharsLabel.includes('4221'), `字数标签仍应显示完整长度，实际 ${r.hugeCharsLabel}`);
+    assert.equal(r.tailSearchMatched, true, '截断预览后搜索仍必须匹配长预设末尾关键词');
+    assert.equal(r.resizeBoxRectReads, 0, '关闭弹层 resize 与 ResizeObserver 响应不得触发 getBoundingClientRect 强制回流');
+    assert.equal(r.compactAppliedViaRo, true, 'ResizeObserver 应通过 contentRect.width 切换 compact 样式');
+    assert.equal(r.noiseQueryCount, 0, 'contenteditable 与 .xterm 内部变更不得穿透触发 model-selector-trigger 扫描');
     assert.equal(r.triggerAfterDestroy, false);
     assert.equal(r.popoverAfterDestroy, false);
     assert.equal(r.installedAfterDestroy, false);

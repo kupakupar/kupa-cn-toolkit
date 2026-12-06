@@ -843,6 +843,196 @@ try {
   assert.equal(cm.hideStyleAfterDestroy, false, '热卸载后必须移除隐藏样式');
   assert.notEqual(cm.afterDestroyDisplay, 'none', '热卸载后官方原生圆环必须立刻无损恢复可见');
   console.log('PASS [6] context_monitor.js 自动隐藏 2.38.0 官方重复圆环与热卸载无损恢复校验');
+
+  // Test 7: v2.3.16 P0-9 / P0-10 / P1 / P2 性能与生命周期回归（无界 textContent 零穿透、动态工具组缓存刷新、attachShadow 二次包裹销毁防复活、plugin:// 蜂群探测缓存）
+  await send('Runtime.evaluate', { expression: locJs, returnByValue: true });
+  const perfRegCheck = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      // (a) P0-10: 大容器上挂载 textContent 读取探针，验证高频短词/数字/双语按钮/History/now/?help/and/plugin 绝不触发大容器无界 textContent
+      const bigHost = document.createElement('div');
+      bigHost.id = 'perf-big-host';
+      for (let i = 0; i < 300; i++) {
+        const p = document.createElement('p');
+        p.textContent = 'Long conversation payload paragraph number ' + i + ' with filler words.';
+        bigHost.appendChild(p);
+      }
+      let bigHostTextReads = 0;
+      const origDesc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+      Object.defineProperty(bigHost, 'textContent', {
+        configurable: true,
+        get() { bigHostTextReads += 1; return origDesc.get.call(this); },
+        set(v) { return origDesc.set.call(this, v); }
+      });
+      document.body.appendChild(bigHost);
+      await new Promise((r) => setTimeout(r, 40));
+
+      bigHostTextReads = 0;
+      const triggerBox = document.createElement('div');
+      triggerBox.innerHTML = [
+        '<button id="p10-bi">设置 (Ctrl+,)</button>',
+        '<span id="p10-num">12</span>',
+        '<span id="p10-files">files</span>',
+        '<button id="p10-hist"><svg></svg><span>History</span></button>',
+        '<span id="p10-now" class="text-xs">now</span>',
+        '<span id="p10-q">?help</span>',
+        '<span id="p10-plugin">plugin</span>',
+        '<span id="p10-and-a">Foo</span><span>and</span><span id="p10-and-b">Bar</span>',
+      ].join('');
+      bigHost.appendChild(triggerBox);
+      await new Promise((r) => setTimeout(r, 60));
+      const readsAfterTriggers = bigHostTextReads;
+
+      // (a2) 验证有界容器内合法文案仍准确汉化（Terms of Service and Privacy Policy + 问卷双语选项）
+      const smallChecks = document.createElement('div');
+      smallChecks.innerHTML = [
+        '<div id="p10-legal"><a>Terms of Service</a> and <a>Google Privacy Policy</a></div>',
+        '<div id="p10-qcard"><span>1 of 2</span><button id="p10-qopt">仅当前项目 (Current project)</button><button>Skip</button><button>Continue</button></div>',
+      ].join('');
+      document.body.appendChild(smallChecks);
+      await new Promise((r) => setTimeout(r, 60));
+      const legalText = smallChecks.querySelector('#p10-legal').textContent;
+      const qOptText = smallChecks.querySelector('#p10-qopt').textContent;
+
+      // (b) P0-9: 工具组头动态插入后 domMutationEpoch 刷新缓存，活动标题与步骤仍精准汉化
+      const dynTgWrap = document.createElement('div');
+      const dynTgHead = document.createElement('div');
+      const dynTgBody = document.createElement('div');
+      const dynTgStep = document.createElement('span');
+      dynTgStep.textContent = 'Reading perf.js';
+      dynTgBody.appendChild(dynTgStep);
+      dynTgWrap.appendChild(dynTgHead);
+      dynTgWrap.appendChild(dynTgBody);
+      document.body.appendChild(dynTgWrap);
+      await new Promise((r) => setTimeout(r, 40));
+      const tgBtn = document.createElement('button');
+      tgBtn.setAttribute('data-testid', 'tool-group-collapsible');
+      tgBtn.textContent = 'Explored 2 files, ran 1 command';
+      dynTgHead.appendChild(tgBtn);
+      dynTgStep.firstChild.nodeValue = 'Editing perf.js';
+      await new Promise((r) => setTimeout(r, 60));
+      const dynTgHeadText = tgBtn.textContent;
+      const dynTgStepText = dynTgStep.textContent;
+
+      // (c) P2: Element.prototype.attachShadow 被外层二次包裹后执行 __agCnLocalizationDestroy()，新 ShadowRoot 绝不可复活旧 observer
+      const prevAttach = Element.prototype.attachShadow;
+      const outerWrapper = function() { return prevAttach.apply(this, arguments); };
+      Element.prototype.attachShadow = outerWrapper;
+      window.__agCnLocalizationDestroy();
+      const shadowHost = document.createElement('div');
+      document.body.appendChild(shadowHost);
+      const sr = shadowHost.attachShadow({ mode: 'open' });
+      const srDiv = document.createElement('div');
+      srDiv.textContent = 'Leaving Soon';
+      sr.appendChild(srDiv);
+      await new Promise((r) => setTimeout(r, 60));
+      const shadowTextAfterDestroy = srDiv.textContent;
+      // 还原外层测试包装
+      if (Element.prototype.attachShadow === outerWrapper) {
+        Element.prototype.attachShadow = prevAttach;
+      }
+
+      bigHost.remove();
+      smallChecks.remove();
+      dynTgWrap.remove();
+      shadowHost.remove();
+      return { readsAfterTriggers, legalText, qOptText, dynTgHeadText, dynTgStepText, shadowTextAfterDestroy };
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const pr = perfRegCheck.result?.value;
+  assert.ok(pr, '性能回归测试执行异常: ' + JSON.stringify(perfRegCheck));
+  assert.equal(pr.readsAfterTriggers, 0, 'P0-10: 高频触发词绝不可穿透到大容器执行无界 textContent 读取');
+  assert.equal(pr.legalText.replace(/\s+/g, ' ').trim(), '服务条款 及 Google 隐私政策', 'P0-10: 有界容器内 Terms of Service and Google Privacy Policy 应正常汉化');
+  assert.equal(pr.qOptText, '仅当前项目', 'P0-10: 有界问卷卡片内双语选项应正常剥离英文后缀');
+  assert.equal(pr.dynTgHeadText, '已浏览 2 个文件，已执行 1 条命令', 'P0-9: 工具组标题应准确汉化');
+  assert.equal(pr.dynTgStepText, '正在编辑 perf.js', 'P0-9: 动态新增工具组头后必须刷新上下文缓存并准确汉化步骤');
+  assert.equal(pr.shadowTextAfterDestroy, 'Leaving Soon', 'P2: attachShadow 被二次包裹后销毁绝不可复活旧 MutationObserver');
+
+  // (d) P1/P2 VM 回归：验证冷启动零运行期动态 new RegExp 编译、属性回声零重扫、plugin:// 非蜂群文档 getElementById 缓存生效
+  const vmPerfCheck = (() => {
+    let getElByIdCalls = 0;
+    let dynRegExpCalls = 0;
+    let initDone = false;
+    const OrigRE = RegExp;
+    function CountingRE(a, b) {
+      if (initDone) dynRegExpCalls += 1;
+      return new OrigRE(a, b);
+    }
+    CountingRE.prototype = OrigRE.prototype;
+    const NodeC = { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_FRAGMENT_NODE: 11 };
+    const makeEl = (tag, attrs = {}) => {
+      const el = {
+        nodeType: 1, tagName: tag.toUpperCase(), childNodes: [], children: [],
+        parentNode: null, parentElement: null, className: attrs.class || '', id: attrs.id || '',
+        _attrs: new Map(Object.entries(attrs)),
+        classList: { contains: () => false, add: () => {} },
+        hasAttributes() { return this._attrs.size > 0; },
+        getAttribute(k) { return k === 'class' ? (this.className || null) : k === 'id' ? (this.id || null) : (this._attrs.has(k) ? this._attrs.get(k) : null); },
+        hasAttribute(k) { return this._attrs.has(k); },
+        setAttribute(k, v) { this._attrs.set(k, String(v)); },
+        appendChild(c) {
+          c.parentNode = this; c.parentElement = this; this.childNodes.push(c);
+          if (c.nodeType === 1) this.children.push(c);
+          return c;
+        },
+        get firstChild() { return this.childNodes[0] || null; },
+        get firstElementChild() { return this.children[0] || null; },
+        get lastElementChild() { return this.children[this.children.length - 1] || null; },
+        get previousElementSibling() { return null; },
+        get nextElementSibling() { return null; },
+        get previousSibling() { return null; },
+        get nextSibling() { return null; },
+        getRootNode() { return doc; },
+        matches() { return false; },
+        closest() { return null; },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+      };
+      return el;
+    };
+    const body = makeEl('body');
+    const wrap = makeEl('div', { class: 'list' });
+    body.appendChild(wrap);
+    for (let i = 0; i < 60; i++) {
+      const btn = makeEl('button', { 'aria-label': 'Settings', title: 'Close' });
+      btn.appendChild({ nodeType: 3, nodeValue: 'Unmatched English item #' + i, parentNode: null, parentElement: null, childNodes: [], getRootNode: () => doc });
+      wrap.appendChild(btn);
+    }
+    let obsCb = null;
+    const doc = {
+      body, documentElement: makeEl('html'), readyState: 'complete',
+      getElementById() { getElByIdCalls += 1; return null; },
+      addEventListener() {}, removeEventListener() {},
+    };
+    const sb = {
+      Node: NodeC, document: doc,
+      window: { addEventListener() {}, removeEventListener() {} },
+      location: { protocol: 'plugin:', hostname: '' },
+      Element: { prototype: { attachShadow: () => ({}) } },
+      MutationObserver: class { constructor(cb) { obsCb = cb; } observe() {} disconnect() {} },
+      setTimeout: () => 1, clearTimeout: () => {},
+      RegExp: CountingRE, console,
+    };
+    sb.globalThis = sb;
+    vm.runInNewContext(locJs, sb);
+    initDone = true;
+    // 模拟 60 个按钮属性变更回声与新增未匹配节点
+    const extra = makeEl('div');
+    for (let i = 0; i < 20; i++) {
+      const b = makeEl('button', { 'aria-label': 'Settings', title: 'Close' });
+      b.appendChild({ nodeType: 3, nodeValue: 'Custom label ' + i, parentNode: null, parentElement: null, childNodes: [], getRootNode: () => doc });
+      extra.appendChild(b);
+    }
+    wrap.appendChild(extra);
+    obsCb([{ type: 'childList', addedNodes: [extra], removedNodes: [] }]);
+    obsCb(extra.children.map((b) => ({ type: 'attributes', target: b, attributeName: 'aria-label' })));
+    return { getElByIdCalls, dynRegExpCalls, sampleAria: extra.children[0].getAttribute('aria-label') };
+  })();
+  assert.equal(vmPerfCheck.sampleAria, '设置', 'P1: 属性 O(1) 词典前置仍应准确翻译');
+  assert.equal(vmPerfCheck.dynRegExpCalls, 0, 'P1: 热路径运行期严禁再动态编译 new RegExp');
+  assert.ok(vmPerfCheck.getElByIdCalls <= 12, `P2: plugin:// 非蜂群文档 isSwarmBoardDocument 应命中缓存，实际 getElementById=${vmPerfCheck.getElByIdCalls}`);
+  console.log('PASS [7] v2.3.16 P0-9/P0-10/P1/P2 性能与热重载回归校验');
 } finally {
   ws.close();
   edgeProc.kill();
@@ -850,4 +1040,4 @@ try {
   try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
 }
 
-console.log('ALL 6/6 2.38 CN LOCALIZATION & NATIVE INDICATOR TESTS PASSED');
+console.log('ALL 7/7 2.38 CN LOCALIZATION & NATIVE INDICATOR TESTS PASSED');

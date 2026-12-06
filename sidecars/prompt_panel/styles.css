@@ -898,6 +898,23 @@ button { cursor: pointer; }
   white-space: nowrap;
   flex: none;
 }
+.native-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 210px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--pi-line);
+  background: var(--pi-surface);
+  color: var(--pi-fg);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+.native-select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pi-primary) 55%, transparent);
+  outline-offset: 1px;
+}
 
 /* Apple GPU Sliding-Thumb Segmented Control */
 .segmented {

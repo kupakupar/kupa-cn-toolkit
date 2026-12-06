@@ -49,6 +49,9 @@ const FORBIDDEN_CONTENT_TOKENS = [
   'presets.upsert',
   'cloud.activate',
   'update.install',
+  'GetModelResponse',
+  '/api/desktop/action',
+  '/api/cn/action',
   /\bStartBattleMode\b/,
 ];
 
@@ -189,16 +192,7 @@ export function runArchitectureGuard() {
     }
 
     // Batch 3 architectural & security boundaries
-    assert.ok(
-      !fs.existsSync(path.join(REPO_ROOT, 'vendor/antigravity-file-reveal-plugin/reinstall_all.js')),
-      '已清理的死文件 reinstall_all.js 不得重新引入'
-    );
-    for (const psRel of [
-      'lib/cdp-launcher.cjs',
-      'lib/cn-core.cjs',
-      'desktop/install-desktop.cjs',
-      'vendor/antigravity-file-reveal-plugin/install.js',
-    ]) {
+    for (const psRel of ['lib/cdp-launcher.cjs', 'lib/cn-core.cjs']) {
       const psSrc = fs.readFileSync(path.join(REPO_ROOT, psRel), 'utf8');
       assert.ok(!/@['"](?:\\r?\\n|\r?\n)[\s\S]*?\$\{/.test(psSrc), `${psRel} 禁止使用可被注入的 PowerShell Here-String 插值`);
       assert.ok(psSrc.includes('win-process.cjs'), `${psRel} 必须统一复用 lib/win-process.cjs`);
@@ -211,36 +205,17 @@ export function runArchitectureGuard() {
     assert.ok(!locSrc.includes('JSON.stringify(fullDict, null, 4)'), 'localization_engine.js 禁止输出缩进版词典 JSON');
     assert.ok(!locSrc.includes('REPLACEMENT_ENTRIES_PLACEHOLDER'), 'localization_engine.js 禁止双份序列化 longEntries');
     assert.ok(!locSrc.includes('data-kupadesk-bar'), 'localization_engine.js 禁止保留已废弃选择器 data-kupadesk-bar');
+    assert.ok(!locSrc.includes('patchArchive') && !locSrc.includes('installLocalization'), 'localization_engine.js 禁止残留 app.asar 改包逻辑');
     const ctxSrc = fs.readFileSync(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'), 'utf8');
     assert.ok(!ctxSrc.includes('2147483647'), 'context_monitor.js 禁止使用极值 z-index 2147483647 遮挡 Toast 与右键菜单');
     assert.ok(cdpInjSrc.includes('cdp-runtime-core.js'), 'lib/cdp-injector.mjs 必须注入 lib/cdp-runtime-core.js');
-    const mainHostSrc = fs.readFileSync(path.join(REPO_ROOT, 'desktop/main-host.cjs'), 'utf8');
-    assert.ok(mainHostSrc.includes('cdp-runtime-core.js'), 'desktop/main-host.cjs 必须注入 lib/cdp-runtime-core.js');
-    const ppSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-prompt-predict.js'), 'utf8');
-    assert.ok(!ppSrc.includes('data-kupadesk-float'), 'lib/cdp-prompt-predict.js 禁止保留废弃选择器 data-kupadesk-float');
-    const ppEngineSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/prompt-predictor.mjs'), 'utf8');
-    const extractRegexArray = (src, varName) => {
-      const m = src.match(new RegExp(`const\\s+${varName}\\s*=\\s*\\[([\\s\\S]*?)\\];`));
-      assert.ok(m, `缺少敏感凭据规则表 ${varName}`);
-      return m[1]
-        .split(/\r?\n/)
-        .map((l) => l.trim().replace(/,$/, ''))
-        .filter((l) => l.startsWith('/'));
-    };
-    assert.deepEqual(
-      extractRegexArray(ppSrc, 'CLIENT_SECRET_PATTERNS'),
-      extractRegexArray(ppEngineSrc, 'SECRET_PATTERNS'),
-      'lib/cdp-prompt-predict.js 与 lib/prompt-predictor.mjs 的敏感凭据脱敏规则表必须保持严格一致'
-    );
-    assert.ok(!ppEngineSrc.includes("push('', '默认模型')"), 'prompt-predictor.mjs 禁止静默降级到未指定的默认主力模型');
 
     // Batch 5 renderer decomposition & panel CSS/state invariants
     const widgetLines = fs.readFileSync(path.join(REPO_ROOT, 'desktop/renderer-widget.js'), 'utf8').split(/\r?\n/).length;
     assert.ok(widgetLines < 1800, `desktop/renderer-widget.js 应保持拆解后轻量化 (<1800 行)，当前 ${widgetLines} 行`);
-    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'desktop/renderer-ls-rpc.js')), '缺少 desktop/renderer-ls-rpc.js');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'desktop/renderer-thought-translate.js')), '缺少 desktop/renderer-thought-translate.js');
-    assert.ok(cdpInjSrc.includes('renderer-ls-rpc.js') && cdpInjSrc.includes('renderer-thought-translate.js'), 'lib/cdp-injector.mjs 必须注入拆分后的 3 个渲染器模块');
-    assert.ok(mainHostSrc.includes('renderer-ls-rpc.js') && mainHostSrc.includes('renderer-thought-translate.js'), 'desktop/main-host.cjs 必须注入拆分后的 3 个渲染器模块');
+    assert.ok(cdpInjSrc.includes('renderer-thought-translate.js'), 'lib/cdp-injector.mjs 必须注入 renderer-thought-translate.js');
+    assert.ok(!cdpInjSrc.includes('renderer-ls-rpc.js'), 'lib/cdp-injector.mjs 禁止注入已下线的 renderer-ls-rpc.js');
     const panelCss = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/styles.css'), 'utf8');
     assert.ok(!panelCss.includes('.kd-narrow'), 'styles.css 禁止保留重复的 .kd-narrow 断点（统一由 @container 控制）');
     const panelJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
@@ -256,10 +231,40 @@ export function runArchitectureGuard() {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/brain-cleaner.mjs')), '缺少 lib/brain-cleaner.mjs');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/conversation-exporter.mjs')), '缺少 lib/conversation-exporter.mjs');
 
-    // v2.3.9 cleanup anti-regression: retired redundant task-notify & broken CWD-locked local MCP
-    for (const retired of ['lib/cdp-task-notify.js', 'mcp_config.json', 'mcp', 'rules/fast-mcp-rule.md']) {
+    // Retired module anti-regression guard (v2.3.9 + v2.3.17 de-risking cleanup)
+    for (const retired of [
+      'lib/cdp-task-notify.js',
+      'mcp_config.json',
+      'mcp',
+      'rules/fast-mcp-rule.md',
+      'desktop/install-desktop.cjs',
+      'desktop/main-host.cjs',
+      'desktop/renderer-ls-rpc.js',
+      'lib/cn-runner.cjs',
+      'vendor/antigravity-file-reveal-plugin',
+    ]) {
       assert.ok(!fs.existsSync(path.join(REPO_ROOT, retired)), `已下线的废弃模块不得重新引入: ${retired}`);
     }
+
+    // Route A prompt-predictor security invariants: official agy CLI stream-json only, zero LS RPC, parity redaction
+    const predBackendSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/prompt-predictor.mjs'), 'utf8');
+    const predClientSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-prompt-predict.js'), 'utf8');
+    assert.ok(predBackendSrc.includes('--input-format') && predBackendSrc.includes('stream-json'), 'lib/prompt-predictor.mjs 必须走官方 agy CLI stream-json 通道');
+    assert.ok(!predBackendSrc.includes('ls-rpc') && !predBackendSrc.includes('callLocalLsRpc'), 'lib/prompt-predictor.mjs 禁止依赖内部 LS RPC');
+    const extractPatternLines = (src, varName) => {
+      const m = src.match(new RegExp(`const ${varName} = \\[([\\s\\S]*?)\\];`));
+      assert.ok(m, `缺少脱敏规则表 ${varName}`);
+      return m[1]
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .join('\n');
+    };
+    assert.equal(
+      extractPatternLines(predBackendSrc, 'SECRET_PATTERNS'),
+      extractPatternLines(predClientSrc, 'CLIENT_SECRET_PATTERNS'),
+      'lib/prompt-predictor.mjs 与 lib/cdp-prompt-predict.js 脱敏规则必须严格一致'
+    );
 
     assert.ok(lineCount('sidecars/prompt_panel/main.mjs') < 350, `sidecars/prompt_panel/main.mjs 应保持薄入口 (<350 行)`);
     const controllerSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/controller.mjs'), 'utf8');
@@ -345,11 +350,8 @@ export function runArchitectureGuard() {
       adj.set(f.relPath, [...deps]);
     }
   
-    // Known legacy app.asar cycle (to be retired when legacy patcher is removed)
-    const ALLOWED_CYCLES = new Set([
-      'desktop/install-desktop.cjs->desktop/main-host.cjs',
-      'desktop/main-host.cjs->desktop/install-desktop.cjs',
-    ]);
+    // Zero module cycles allowed across the entire runtime codebase
+    const ALLOWED_CYCLES = new Set();
   
     const visiting = new Set();
     const visited = new Set();

@@ -48,7 +48,7 @@ function encodeWsTextFrame(text) {
   return Buffer.concat([header, payload]);
 }
 
-function createMockCdpServer() {
+function createMockCdpServer({ getProbeExtra = null } = {}) {
   const receivedCmds = [];
   const sockets = new Set();
   const targets = [
@@ -148,7 +148,8 @@ function createMockCdpServer() {
           const tid = sessionTargetMap.get(msg.sessionId) || '';
           if (expr.includes('window.electronNative') && expr.includes('isHub')) {
             const isHub = tid !== 'preview-1';
-            result = { result: { type: 'object', value: { isHub, isPanel: false, href: isHub ? 'https://127.0.0.1:42100/' : 'http://127.0.0.1:5173/' } } };
+            const extra = typeof getProbeExtra === 'function' ? (getProbeExtra(tid, msg.sessionId, msg.params?.contextId) || {}) : {};
+            result = { result: { type: 'object', value: { isHub, isPanel: false, href: isHub ? 'https://127.0.0.1:42100/' : 'http://127.0.0.1:5173/', ...extra } } };
           } else {
             result = { result: { type: 'object', value: { ok: true, skipped: false, errors: [] } } };
           }
@@ -632,6 +633,173 @@ await test('cn-core.cjs 支持 enableCn/enableContextMonitor/enableFileReveal/en
     assert.equal(after.cdpPort, 9222);
   } finally {
     fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6. CDP 性能回归：非 Hub 负缓存与零调试域启停、增量热切开关、导航防双遍 1.56MB 求值、getStatus 零 getState
+// ---------------------------------------------------------------------------
+await test('cdp-injector 性能回归：非 Hub 负缓存防自激、增量切开关、导航防双遍求值与 getStatus 免 getState', async () => {
+  let navProbeExtra = null;
+  const mockCdp = createMockCdpServer({
+    getProbeExtra: (tid) => (tid === 'hub-1' && navProbeExtra ? navProbeExtra : null),
+  });
+  // 增加第二个 Hub 窗口用于多窗口并行验证
+  mockCdp.targets.push({ targetId: 'hub-2', type: 'page', title: 'Antigravity 2', url: 'https://127.0.0.1:42100/w2' });
+
+  const port = await mockCdp.listen();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-cdp-perf-'));
+  const portFile = path.join(tmpDir, 'DevToolsActivePort');
+  fs.writeFileSync(portFile, `${port}\n/devtools/browser/perf-id\n`, 'utf8');
+
+  let curState = {
+    enableCn: true,
+    enableContextMonitor: true,
+    enableQuotaBadge: true,
+    enableProcessFold: true,
+    enableFileReveal: true,
+    enablePromptPresets: true,
+    enableTopbarWidget: true,
+    brandTitle: 'english',
+  };
+  let getStateCalls = 0;
+
+  const injector = createCdpInjector({
+    pluginRoot: PLUGIN_ROOT,
+    activePortFileOverride: portFile,
+    discoverIntervalMs: 200,
+    getState: () => {
+      getStateCalls++;
+      return curState;
+    },
+  });
+
+  try {
+    injector.start();
+    await waitFor(() => injector.getStatus().connected && injector.getStatus().attachedCount === 2, 6000);
+
+    // 1. 非 Hub 本地页 preview-1：不得提前开启 Runtime.enable / Page.enable，且重复 targetInfoChanged 必须命中负缓存
+    const previewAttachCmds = mockCdp.receivedCmds.filter(
+      (c) => c.method === 'Target.attachToTarget' && c.params?.targetId === 'preview-1'
+    );
+    assert.equal(previewAttachCmds.length, 1, 'preview-1 初始仅应探测一次');
+    // 找出 preview-1 曾经的 sessionId（位于 detachFromTarget）
+    const previewDetachSids = new Set(
+      mockCdp.receivedCmds.filter((c) => c.method === 'Target.detachFromTarget').map((c) => c.params?.sessionId)
+    );
+    const previewEnableCmds = mockCdp.receivedCmds.filter(
+      (c) => (c.method === 'Runtime.enable' || c.method === 'Page.enable') && previewDetachSids.has(c.sessionId)
+    );
+    assert.equal(previewEnableCmds.length, 0, '非 Hub 预检失败前绝不能启用 Runtime.enable 或 Page.enable');
+
+    // 连续推送 5 次 preview-1 的 targetInfoChanged（模拟标题/HMR/attached 变动）
+    for (let i = 0; i < 5; i++) {
+      mockCdp.broadcastEvent('Target.targetInfoChanged', {
+        targetInfo: { targetId: 'preview-1', type: 'page', title: `Vite HMR ${i}`, url: 'http://127.0.0.1:5173/' },
+      });
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    const previewAttachAfter = mockCdp.receivedCmds.filter(
+      (c) => c.method === 'Target.attachToTarget' && c.params?.targetId === 'preview-1'
+    );
+    assert.equal(previewAttachAfter.length, 1, '负缓存期内重复 targetInfoChanged 不得再次 attach 非 Hub 目标');
+
+    // 2. getStatus() 在已连接态不应调用 getState()
+    const callsBeforeStatus = getStateCalls;
+    const st1 = injector.getStatus();
+    const st2 = injector.getStatus();
+    assert.equal(st1.attachedCount, 2);
+    assert.equal(st2.injectedFeatures.quotaBadge, true);
+    assert.equal(getStateCalls, callsBeforeStatus, 'connected=true 时 getStatus() 不应调用 getState()');
+
+    // 3. 关闭单个开关（enableQuotaBadge: false）：reinjectAll 的 Runtime.evaluate 应走轻量增量（< 8KB），而非 1.56MB 整包
+    const cmdCountBeforeOff = mockCdp.receivedCmds.length;
+    curState = { ...curState, enableQuotaBadge: false };
+    const offRes = await injector.reinjectAll({ reloadPages: false });
+    assert.equal(offRes.ok, true);
+    assert.equal(offRes.reinjected, 2);
+    const offEvals = mockCdp.receivedCmds
+      .slice(cmdCountBeforeOff)
+      .filter((c) => c.method === 'Runtime.evaluate');
+    assert.equal(offEvals.length, 2, '两个可信窗口应并行完成同步');
+    for (const ev of offEvals) {
+      const expr = String(ev.params?.expression || '');
+      assert.ok(expr.includes('__kupaSetFeatures'), '关闭开关必须下发 __kupaSetFeatures');
+      assert.ok(expr.length < 8 * 1024, `纯关闭开关应仅发轻量表达式 (<8KB)，实际 ${(expr.length / 1024).toFixed(1)}KB`);
+    }
+
+    // 4. 重新开启单个开关（enableQuotaBadge: true）：Runtime.evaluate 应仅增量下发 quotaBadge（< 120KB，不含 600KB 汉化引擎）
+    const cmdCountBeforeOn = mockCdp.receivedCmds.length;
+    curState = { ...curState, enableQuotaBadge: true };
+    const onRes = await injector.reinjectAll({ reloadPages: false });
+    assert.equal(onRes.ok, true);
+    const onEvals = mockCdp.receivedCmds
+      .slice(cmdCountBeforeOn)
+      .filter((c) => c.method === 'Runtime.evaluate');
+    assert.equal(onEvals.length, 2);
+    for (const ev of onEvals) {
+      const expr = String(ev.params?.expression || '');
+      assert.ok(expr.includes('__agQuotaBadgeInstalled'), '重新开启配额徽标应增量注入 quotaBadge 模块');
+      assert.ok(!expr.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'), '增量开启单模块不得夹带 600KB 汉化整包');
+      assert.ok(expr.length < 120 * 1024, `增量注入单模块应 <120KB，实际 ${(expr.length / 1024).toFixed(1)}KB`);
+    }
+
+    // 5. 验证 createCdpBundleBuilder 共享业务主体模板与 mtime 缓存命中
+    const builder = createCdpBundleBuilder({ pluginRoot: PLUGIN_ROOT });
+    const b1 = builder.buildBundle(curState, { bridgeToken: 'tok-window-1' });
+    const b2 = builder.buildBundle(curState, { bridgeToken: 'tok-window-2' });
+    assert.equal(b1.bundleSig, b2.bundleSig, '不同窗口 token 应共享同一业务主体签名');
+    assert.ok(b1.source.includes('tok-window-1') && !b1.source.includes('tok-window-2'));
+    assert.ok(b2.source.includes('tok-window-2') && !b2.source.includes('tok-window-1'));
+    assert.ok(b1.source.includes(b1.bundleSig), 'Bundle 必须写入 __kupaBundleSig 供导航防双遍求值校验');
+
+    // 6. 导航后当前新文档已由 onNewDocument 注入同版本 bundleSig：仅补绑 Runtime.addBinding + 轻量 token/features 刷新，跳过 1.56MB 二次求值
+    const hub1Bind = mockCdp.receivedCmds.find((c) => c.method === 'Runtime.addBinding');
+    assert.ok(hub1Bind?.sessionId);
+    navProbeExtra = { injectedOk: true, bundleSig: b1.bundleSig };
+    const cmdCountBeforeNav = mockCdp.receivedCmds.length;
+    mockCdp.broadcastEvent(
+      'Runtime.executionContextsCleared',
+      {},
+      hub1Bind.sessionId
+    );
+    mockCdp.broadcastEvent(
+      'Page.frameNavigated',
+      { frame: { id: `frame-${hub1Bind.sessionId}`, url: 'https://127.0.0.1:42100/c/nav-2' } },
+      hub1Bind.sessionId
+    );
+    mockCdp.broadcastEvent(
+      'Runtime.executionContextCreated',
+      { context: { id: 888, auxData: { isDefault: true, frameId: `frame-${hub1Bind.sessionId}` } } },
+      hub1Bind.sessionId
+    );
+    await waitFor(() =>
+      mockCdp.receivedCmds
+        .slice(cmdCountBeforeNav)
+        .some((c) => c.method === 'Runtime.evaluate' && String(c.params?.expression || '').includes('__kupaCdpUpdateToken'))
+    );
+    const navCmds = mockCdp.receivedCmds.slice(cmdCountBeforeNav);
+    assert.ok(
+      navCmds.some((c) => c.method === 'Runtime.addBinding' && c.params?.executionContextId === 888),
+      '导航后必须为新执行上下文补绑 __kupaCdpSend'
+    );
+    assert.equal(
+      navCmds.filter((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument').length,
+      0,
+      '新文档已命中同版本 onNewDocument 时不得重复删除重传 1.56MB onNewDocument'
+    );
+    const navNonProbeEvals = navCmds.filter(
+      (c) => c.method === 'Runtime.evaluate' && !String(c.params?.expression || '').includes('isHub')
+    );
+    assert.equal(navNonProbeEvals.length, 1);
+    assert.ok(
+      navNonProbeEvals[0].params.expression.length < 4 * 1024,
+      `导航后轻量同步必须 <4KB，实际 ${navNonProbeEvals[0].params.expression.length}B`
+    );
+  } finally {
+    injector.stop();
+    await mockCdp.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

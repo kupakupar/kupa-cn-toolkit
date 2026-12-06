@@ -16,64 +16,28 @@ fs.mkdirSync(tmpCnDir, { recursive: true });
 
 try {
   // =========================================================================
-  // Part 1: lib/cn-core.cjs autoTranslateThinking 与引擎/自选模型/触发时机测试
+  // Part 1: lib/cn-core.cjs autoTranslateThinking 与方案1规则迁移测试
   // =========================================================================
   const cnCore = require(path.join(PLUGIN_ROOT, 'lib/cn-core.cjs'));
   const stDefault = cnCore.readState(tmpCnDir);
   assert.equal(stDefault.autoTranslateThinking, true, 'autoTranslateThinking 默认应为 true');
-  assert.equal(stDefault.thoughtTranslateEngine, 'google', 'thoughtTranslateEngine 默认应为 google（免费翻译通道）');
-  assert.equal(stDefault.thoughtTranslateModel, 'fast', 'thoughtTranslateModel 默认应为 fast');
-  assert.equal(stDefault.thoughtTranslateModelId, 'auto', 'thoughtTranslateModelId 默认应为 auto');
-  assert.equal(stDefault.thoughtTranslateTrigger, 'auto-expanded', 'thoughtTranslateTrigger 默认应为 auto-expanded');
+  assert.equal('thoughtTranslateEngine' in stDefault, false, '不应残留已移除的 thoughtTranslateEngine');
+  assert.equal('thoughtTranslateModel' in stDefault, false, '不应残留已移除的 thoughtTranslateModel');
+  assert.equal('thoughtTranslateModelId' in stDefault, false, '不应残留已移除的 thoughtTranslateModelId');
+  assert.equal('thoughtTranslateTrigger' in stDefault, false, '不应残留已移除的 thoughtTranslateTrigger');
+  assert.equal(stDefault.enablePromptPredict, false, 'enablePromptPredict 默认应为 false（按需开启）');
 
-  const afterCustom = cnCore.updateSettings(
-    {
-      autoTranslateThinking: false,
-      thoughtTranslateEngine: 'model',
-      thoughtTranslateModelId: 'MODEL_PLACEHOLDER_M403',
-      thoughtTranslateTrigger: 'auto-expanded',
-    },
+  const afterDisable = cnCore.updateSettings(
+    { autoTranslateThinking: false },
     { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }
   );
-  assert.equal(afterCustom.state.autoTranslateThinking, false);
-  assert.equal(afterCustom.state.thoughtTranslateEngine, 'model');
-  assert.equal(afterCustom.state.thoughtTranslateModelId, 'MODEL_PLACEHOLDER_M403');
-  assert.equal(afterCustom.state.thoughtTranslateModel, 'fast');
-  assert.equal(afterCustom.state.thoughtTranslateTrigger, 'auto-expanded');
-
-  const afterCurrent = cnCore.updateSettings(
-    { thoughtTranslateModelId: 'current' },
-    { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }
-  );
-  assert.equal(afterCurrent.state.thoughtTranslateModelId, 'current');
-  assert.equal(afterCurrent.state.thoughtTranslateModel, 'current');
-
-  assert.throws(
-    () => cnCore.updateSettings({ thoughtTranslateEngine: 'invalid-eng' }, { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }),
-    /无效的思考翻译引擎/
-  );
-  assert.throws(
-    () => cnCore.updateSettings({ thoughtTranslateModelId: 'bad-model-id' }, { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }),
-    /无效的思考翻译模型/
-  );
-  assert.throws(
-    () => cnCore.updateSettings({ thoughtTranslateTrigger: 'bad-trigger' }, { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }),
-    /无效的思考翻译触发时机/
-  );
+  assert.equal(afterDisable.state.autoTranslateThinking, false);
 
   const afterEnable = cnCore.updateSettings(
-    {
-      autoTranslateThinking: true,
-      thoughtTranslateEngine: 'google',
-      thoughtTranslateModelId: 'auto',
-      thoughtTranslateTrigger: 'manual-expand',
-    },
+    { autoTranslateThinking: true },
     { dataDir: tmpCnDir, manualDir: 'C:/nonexistent-antigravity-dir' }
   );
   assert.equal(afterEnable.state.autoTranslateThinking, true);
-  assert.equal(afterEnable.state.thoughtTranslateEngine, 'google');
-  assert.equal(afterEnable.state.thoughtTranslateModelId, 'auto');
-  assert.equal(afterEnable.state.thoughtTranslateTrigger, 'manual-expand');
 
   assert.equal(cnCore.CN_RULE_DEFAULT_TEXT.includes('禁止在内部推理中使用英文段落'), false, '方案1生效后不应再限制内部思考语言');
   assert.ok(cnCore.CN_RULE_DEFAULT_TEXT.includes('最终面向用户的回复内容'), '方案1应保留最终回复简体中文规范');
@@ -86,12 +50,13 @@ try {
   fs.writeFileSync(tmpRuleFile, '# 用户自定义规则\n- 自定义内容\n', 'utf8');
   cnCore.syncCnLanguageRuleFile(true, tmpRuleFile);
   assert.ok(fs.readFileSync(tmpRuleFile, 'utf8').includes('用户自定义规则'), '不得覆盖用户手改的自定义规则文件');
-  console.log('Part 1 (cn-core.cjs 思考翻译与方案1规则迁移) 通过 ✓');
+  console.log('Part 1 (cn-core.cjs 思考翻译开关与方案1规则迁移) 通过 ✓');
 
   // =========================================================================
-  // Part 2: desktop/main-host.cjs translateBatchToZhCN 批量翻译 + 缓存 + 降级 + 真实探针
+  // Part 2: lib/llm-translation.cjs translateBatchToZhCN 批量翻译 + 缓存 + 降级 + 真实探针
   // =========================================================================
-  const mainHost = require(path.join(PLUGIN_ROOT, 'desktop/main-host.cjs'));
+  assert.equal(fs.existsSync(path.join(PLUGIN_ROOT, 'desktop/main-host.cjs')), false, 'desktop/main-host.cjs 必须已彻底移除');
+  const mainHost = require(path.join(PLUGIN_ROOT, 'lib/llm-translation.cjs'));
   mainHost.clearThoughtTranslateCache();
 
   // 2.1 Mock net.fetch 测试批量合并、分隔符还原、LRU 缓存、备用域名降级
@@ -176,117 +141,110 @@ try {
   assert.ok(/[\u4e00-\u9fff]/.test(realRes.translations[1]), '第二段应翻译为中文');
   assert.ok(realRes.translations[1].includes('__KDC0__') && realRes.translations[1].includes('__KDC1__'), '必须原样保留行内代码占位符');
 
-  // 2.3 内置极速模型选型 + 自选模型 + 并发小包 + 围栏剥离 + 备选顺延链 + 列表导出
-  mainHost.clearThoughtModelCache();
-  const mockConfigs = [
-    { label: 'Orchestrator (Neon)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M537' } },
-    { label: 'Gemini 2.5 Flash Image', modelOrAlias: { model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH_IMAGE_PREVIEW' } },
-    { label: 'Claude Opus 5.5 (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M400' } },
-    { label: 'Claude Sonnet 5.5 (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M403' } },
-    { label: 'GPT-OSS 120B (Medium)', modelOrAlias: { model: 'MODEL_OPENAI_GPT_OSS_120B_MEDIUM' } },
-    { label: 'Gemini 3.8 Flash (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M320' } },
-  ];
-  const pickedAuto = mainHost.pickPreferredTranslationModel(mockConfigs, {
-    modelId: 'auto',
-    currentModel: 'MODEL_PLACEHOLDER_M400',
-  });
-  assert.equal(pickedAuto.model, 'MODEL_GOOGLE_GEMINI_2_5_FLASH', 'auto 策略应首选极速无思考版 Gemini 2.5 Flash');
-  const pickedCustom = mainHost.pickPreferredTranslationModel(mockConfigs, {
-    modelId: 'MODEL_PLACEHOLDER_M403',
-    currentModel: 'MODEL_PLACEHOLDER_M400',
-  });
-  assert.equal(pickedCustom.model, 'MODEL_PLACEHOLDER_M403', '指定具体 modelId 时必须精准命中该模型');
-  const pickedCurrent = mainHost.pickPreferredTranslationModel(mockConfigs, {
-    modelId: 'current',
-    currentModel: 'MODEL_PLACEHOLDER_M400',
-  });
-  assert.equal(pickedCurrent.model, 'MODEL_PLACEHOLDER_M400', 'current 策略应跟随当前对话模型');
+  // 2.3 验证内部模型 RPC 接口（GetModelResponse / translateBatchViaModel）已彻底下线
+  assert.equal(mainHost.translateBatchViaModel, undefined, 'translateBatchViaModel 必须已移除');
+  assert.equal(mainHost.listAvailableTranslationModels, undefined, 'listAvailableTranslationModels 必须已移除');
+  assert.equal(mainHost.pickPreferredTranslationModel, undefined, 'pickPreferredTranslationModel 必须已移除');
+  assert.equal(mainHost.clearThoughtModelCache, undefined, 'clearThoughtModelCache 必须已移除');
 
-  // languageServer 未就绪时应抛出 ls_unavailable 便于前端无缝同源兜底
-  await assert.rejects(
-    () => mainHost.translateBatchViaModel(['Hello'], { languageServer: null }),
-    (err) => err && err.code === 'ls_unavailable'
-  );
-
-  let modelRpcCalls = 0;
-  let rejectFlash25 = false;
-  let breakModelDelimiter = false;
-  const mockLsRpcFn = async (method, body) => {
-    if (method === 'GetUserStatus') {
-      return { userStatus: { cascadeModelConfigData: { clientModelConfigs: mockConfigs } } };
-    }
-    if (method === 'GetModelResponse') {
-      modelRpcCalls++;
-      if (rejectFlash25 && body.model === 'MODEL_GOOGLE_GEMINI_2_5_FLASH') {
-        throw Object.assign(new Error('invalid model'), { status: 400 });
+  // 2.4 免费 Google 通道：故障域名冷却避让 + 共享总 deadline 预算 + 批间有界并发 (2-3)
+  mainHost.clearThoughtTranslateCache();
+  {
+    const hitHosts = [];
+    let primaryBroken = true;
+    const cooldownFetch = async (url, init) => {
+      const host = new URL(url).hostname;
+      hitHosts.push(host);
+      if (primaryBroken && host === 'translate.googleapis.com') {
+        throw new Error('simulated blocked primary');
       }
-      const sepPos = String(body.prompt || '').indexOf('：\n');
-      const srcText = sepPos >= 0 ? body.prompt.slice(sepPos + 2) : body.prompt;
-      if (breakModelDelimiter && srcText.includes('[[KDP_1]]')) {
-        return { response: '没有分隔符的模型结果' };
-      }
-      const translated = srcText
+      const form = new URLSearchParams(String(init?.body || ''));
+      const q = form.get('q') || '';
+      const outText = q
         .split(/(\s*\[\[\s*KDP_\d+\s*\]\]\s*)/g)
-        .map((part) => (/^\s*\[\[\s*KDP_\d+\s*\]\]\s*$/.test(part) ? part : `模型译(${body.model || 'auto'}):${part}`))
+        .map((part) => (/^\s*\[\[\s*KDP_\d+\s*\]\]\s*$/.test(part) ? part : `译:${part}`))
         .join('');
-      return { response: `\`\`\`markdown\n${translated}\n\`\`\`` };
+      return { ok: true, status: 200, json: async () => [[[outText, q, null, null, 1]], null, 'en'] };
+    };
+    const r1 = await mainHost.translateBatchToZhCN(['Cooldown test paragraph alpha'], { fetchFn: cooldownFetch });
+    assert.deepEqual(r1.translations, ['译:Cooldown test paragraph alpha']);
+    assert.deepEqual(hitHosts, ['translate.googleapis.com', 'translate.google.com'], '首次主域名失败后应切换备用域名');
+
+    hitHosts.length = 0;
+    const r2 = await mainHost.translateBatchToZhCN(['Cooldown test paragraph beta'], { fetchFn: cooldownFetch });
+    assert.deepEqual(r2.translations, ['译:Cooldown test paragraph beta']);
+    assert.deepEqual(hitHosts, ['translate.google.com'], '主域名处于冷却窗口时后续请求应直接走健康备用域名，0 次无效重试');
+
+    // 共享总 deadline：两个挂起域名总耗时受 timeoutMs 约束，而非翻倍 2×timeoutMs
+    const llmTranslation = require(path.join(PLUGIN_ROOT, 'lib/llm-translation.cjs'));
+    llmTranslation.clearThoughtTranslateCache();
+    const hangingFetch = (_url, init) =>
+      new Promise((_res, rej) => {
+        if (init?.signal) {
+          init.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })), {
+            once: true,
+          });
+        }
+      });
+    const t0 = Date.now();
+    await assert.rejects(() => llmTranslation.requestGoogleTranslate('Deadline probe text', { fetchFn: hangingFetch, timeoutMs: 140 }));
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 260, `双域名应共享 140ms 总 deadline，而非翻倍至 280ms+（实测 ${elapsed}ms）`);
+
+    // 批间有界并发 (2-3)：4 个超 2000 字长段拆分 4 批后应并发而非串行
+    mainHost.clearThoughtTranslateCache();
+    let curInflight = 0;
+    let maxInflight = 0;
+    const parallelFetch = async (_url, init) => {
+      curInflight++;
+      if (curInflight > maxInflight) maxInflight = curInflight;
+      await new Promise((r) => setTimeout(r, 25));
+      curInflight--;
+      const form = new URLSearchParams(String(init?.body || ''));
+      const q = form.get('q') || '';
+      return { ok: true, status: 200, json: async () => [[[`译:${q}`, q, null, null, 1]], null, 'en'] };
+    };
+    const longSegs = [0, 1, 2, 3].map((i) => `Batch_${i}_` + 'word '.repeat(500));
+    const rPar = await mainHost.translateBatchToZhCN(longSegs, { fetchFn: parallelFetch });
+    assert.equal(rPar.translations.length, 4);
+    assert.ok(maxInflight >= 2 && maxInflight <= 3, `Google 批间并发应在 2-3 之间（实测 maxInflight=${maxInflight}）`);
+  }
+
+
+  // 2.6 readPanelAssets / readLogoDataUrl 按 mtimeMs 缓存且变更自动失效
+  {
+    const assetRoot = path.join(tmpRoot, 'asset-cache-fixture');
+    fs.mkdirSync(path.join(assetRoot, 'sidecars', 'prompt_panel'), { recursive: true });
+    fs.mkdirSync(path.join(assetRoot, 'assets'), { recursive: true });
+    const htmlFile = path.join(assetRoot, 'sidecars', 'prompt_panel', 'index.html');
+    const cssFile = path.join(assetRoot, 'sidecars', 'prompt_panel', 'styles.css');
+    const logoFile = path.join(assetRoot, 'assets', 'logo.svg');
+    fs.writeFileSync(htmlFile, '<html><body><div>V1</div><script>x()</script></body></html>', 'utf8');
+    fs.writeFileSync(cssFile, '.a{color:red}', 'utf8');
+    fs.writeFileSync(logoFile, '<svg><text>V1</text></svg>', 'utf8');
+
+    const a1 = mainHost.readPanelAssets(assetRoot);
+    assert.equal(a1.bodyHtml, '<div>V1</div>');
+    assert.equal(a1.css, '.a{color:red}');
+    const origReadFileSync = fs.readFileSync;
+    let diskReads = 0;
+    fs.readFileSync = (...args) => {
+      if (String(args[0] || '').startsWith(assetRoot)) diskReads++;
+      return origReadFileSync.apply(fs, args);
+    };
+    try {
+      const a2 = mainHost.readPanelAssets(assetRoot);
+      assert.equal(a2.bodyHtml, '<div>V1</div>');
+      assert.equal(diskReads, 0, '未变更静态面板资产第二次读取必须命中 mtimeMs 缓存，0 次 readFileSync');
+    } finally {
+      fs.readFileSync = origReadFileSync;
     }
-    throw new Error(`unexpected rpc ${method}`);
-  };
+    fs.writeFileSync(htmlFile, '<html><body><div>V2-UPDATED</div></body></html>', 'utf8');
+    const a3 = mainHost.readPanelAssets(assetRoot);
+    assert.equal(a3.bodyHtml, '<div>V2-UPDATED</div>', '文件体积/mtime 变更后缓存必须自动失效并读取新内容');
+  }
 
-  // 验证 listAvailableTranslationModels：含内置极速模型与去重过滤后的账号模型
-  const listed = await mainHost.listAvailableTranslationModels({ lsRpcFn: mockLsRpcFn });
-  assert.ok(listed.models.some((m) => m.id === 'MODEL_GOOGLE_GEMINI_2_5_FLASH'));
-  assert.ok(listed.models.some((m) => m.id === 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE'));
-  assert.ok(listed.models.some((m) => m.id === 'MODEL_PLACEHOLDER_M403'));
-  assert.equal(listed.models.some((m) => m.id === 'MODEL_PLACEHOLDER_M537'), false, '应过滤 Orchestrator');
-  assert.equal(listed.models.some((m) => m.id === 'MODEL_GOOGLE_GEMINI_2_5_FLASH_IMAGE_PREVIEW'), false, '应过滤 Image 模型');
-
-  // 验证 3 段输入前两段独立 + 第 3 段并发执行（共 3 次 RPC）
-  const mBatch = await mainHost.translateBatchViaModel(['First __KDC0__ seg', 'Second seg', 'Third seg'], { lsRpcFn: mockLsRpcFn });
-  assert.deepEqual(mBatch.translations, [
-    '模型译(MODEL_GOOGLE_GEMINI_2_5_FLASH):First __KDC0__ seg',
-    '模型译(MODEL_GOOGLE_GEMINI_2_5_FLASH):Second seg',
-    '模型译(MODEL_GOOGLE_GEMINI_2_5_FLASH):Third seg',
-  ]);
-  assert.equal(mBatch.model, 'MODEL_GOOGLE_GEMINI_2_5_FLASH');
-  assert.equal(mBatch.fetchedCount, 3);
-  assert.equal(modelRpcCalls, 3, '前两段各自独立抢跑 + 第 3 段并发，共 3 个小包执行');
-
-  // 缓存命中验证
-  const mCached = await mainHost.translateBatchViaModel(['First __KDC0__ seg', 'Second seg', 'Third seg'], { lsRpcFn: mockLsRpcFn });
-  assert.equal(mCached.cachedCount, 3);
-  assert.equal(mCached.fetchedCount, 0);
-  assert.equal(modelRpcCalls, 3, '命中模型缓存后应为 0 次新增 RPC');
-
-  // 指定自选模型时按新模型重译（不串用 2.5 Flash 缓存）
-  const callsBeforeCustom = modelRpcCalls;
-  const mCustom = await mainHost.translateBatchViaModel(['First __KDC0__ seg'], {
-    lsRpcFn: mockLsRpcFn,
-    modelId: 'MODEL_PLACEHOLDER_M403',
-  });
-  assert.deepEqual(mCustom.translations, ['模型译(MODEL_PLACEHOLDER_M403):First __KDC0__ seg']);
-  assert.equal(modelRpcCalls - callsBeforeCustom, 1);
-
-  // 分隔符破坏逐条兜底 + 2.5 Flash 被拒时顺延切换 2.5 Flash Lite
-  mainHost.clearThoughtModelCache();
-  rejectFlash25 = true;
-  breakModelDelimiter = true;
-  const callsBeforeFallback = modelRpcCalls;
-  const mFallback = await mainHost.translateBatchViaModel(['Solo first', 'Part A', 'Part B'], {
-    lsRpcFn: mockLsRpcFn,
-    currentModel: 'MODEL_PLACEHOLDER_M400',
-  });
-  assert.deepEqual(mFallback.translations, [
-    '模型译(MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE):Solo first',
-    '模型译(MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE):Part A',
-    '模型译(MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE):Part B',
-  ]);
-  assert.equal(mFallback.model, 'MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE');
-  assert.ok(modelRpcCalls - callsBeforeFallback >= 5);
-  rejectFlash25 = false;
-  breakModelDelimiter = false;
-  console.log('Part 2 (main-host.cjs 免费翻译 + 内置极速模型并发分包 + 真实探针) 通过 ✓');
+  console.log('Part 2 (lib/llm-translation.cjs 免费翻译 + 冷却并发 + 资产缓存 + 真实探针) 通过 ✓');
 
   // =========================================================================
   // Part 3: desktop/renderer-widget.js 展开按需翻译 DOM 沙箱完整验证
@@ -435,20 +393,29 @@ try {
     matches(sel) {
       const parts = sel.split(',').map((s) => s.trim());
       return parts.some((p) => {
-        if (p === '.relative') return this.classList.contains('relative');
-        if (p === 'button') return this.tagName === 'BUTTON';
-        if (p === 'aside') return this.tagName === 'ASIDE';
-        if (p === 'button[aria-expanded="true"]') return this.tagName === 'BUTTON' && this.getAttribute('aria-expanded') === 'true';
-        if (p.startsWith('.')) return this.classList.contains(p.slice(1));
-        const attrMatch = p.match(/^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i);
-        if (attrMatch) {
-          const val = this.getAttribute(attrMatch[1]);
-          return attrMatch[2] === undefined ? val !== null : val === attrMatch[2];
-        }
+        if (!p) return false;
         if (p.startsWith('#')) {
           return this.getAttribute('id') === p.slice(1);
         }
-        return false;
+        if (p.startsWith('.') && !p.includes('[')) {
+          return this.classList.contains(p.slice(1));
+        }
+        // 支持 tag / .class 与多个 [attr="val"] 组合选择器（如 [data-testid="thinking-collapsible-trigger"][aria-expanded="true"]）
+        const m = p.match(/^([a-z0-9-]+)?((?:\.[a-z0-9_-]+)*)((?:\[[a-z0-9-]+(?:="[^"]*")?\])*)$/i);
+        if (!m || (!m[1] && !m[2] && !m[3])) return false;
+        if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+        if (m[2]) {
+          for (const cls of m[2].slice(1).split('.')) {
+            if (!this.classList.contains(cls)) return false;
+          }
+        }
+        if (m[3]) {
+          for (const am of m[3].matchAll(/\[([a-z0-9-]+)(?:="([^"]*)")?\]/gi)) {
+            const val = this.getAttribute(am[1]);
+            if (am[2] === undefined ? val === null : val !== am[2]) return false;
+          }
+        }
+        return true;
       });
     }
     closest(sel) {
@@ -627,20 +594,12 @@ try {
   pEnglish.scrollDiv.clientHeight = 180;
 
   let autoTranslateSetting = true;
-  let thoughtEngineSetting = 'model';
-  let thoughtModelSetting = 'fast';
-  let thoughtModelIdSetting = 'auto';
-  let thoughtTriggerSetting = 'manual-expand';
-  let enableMainModelIpc = false;
-  let force415Once = false;
+  let forceEchoMode = false;
+  let forceFailBridgeOnce = false;
   let googleTranslateCalls = 0;
-  let mainModelTranslateCalls = 0;
-  let sameOriginModelCalls = 0;
-  let capturedLsAuthToken = '';
-  let lastRpcContentType = '';
+  let fetchCalledCount = 0;
   let holdTranslateMode = false; // false | 'queue'
   const rpcQueue = [];
-  const requestedModelsHistory = [];
   const requestedTextsHistory = [];
   let rafCount = 0;
 
@@ -650,30 +609,24 @@ try {
     return { promise, resolve };
   }
 
-  function encodeGrpcWebJsonFrame(obj) {
-    const encoded = new TextEncoder().encode(JSON.stringify(obj));
-    const out = new Uint8Array(5 + encoded.byteLength);
-    const view = new DataView(out.buffer);
-    view.setUint8(0, 0);
-    view.setUint32(1, encoded.byteLength, false);
-    out.set(encoded, 5);
-    return out;
+  class FakeWs {
+    constructor(url) { this.url = url; this.readyState = 1; }
+    send() {}
   }
-
-  function decodeGrpcWebJsonFrame(bytes) {
-    const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    return JSON.parse(new TextDecoder('utf-8').decode(buf.subarray(5)));
-  }
+  FakeWs.OPEN = 1;
+  const origWsSend = FakeWs.prototype.send;
+  const origFetch = async () => {
+    fetchCalledCount++;
+    return { ok: true, status: 200, text: async () => '{}' };
+  };
 
   const localStoreMap = new Map();
   const timers = [];
   const sandbox = {
     URL, Promise, Set, Map, WeakMap, WeakSet, Date, Math, JSON, Object, Array, String, Number, Boolean, Error, RegExp,
-    Uint8Array, ArrayBuffer, DataView, TextEncoder, TextDecoder, URLSearchParams,
-    WebSocket: class {
-      constructor(url) { this.url = url; this.readyState = 1; }
-      send() {}
-    },
+    Uint8Array, ArrayBuffer, DataView, TextEncoder, TextDecoder, URLSearchParams, AbortController,
+    WebSocket: FakeWs,
+    fetch: origFetch,
     MutationObserver: MockMutationObserver,
     document: docStub,
     location: { pathname: '/', origin: 'http://127.0.0.1:43210' },
@@ -682,7 +635,6 @@ try {
       setItem: (k, v) => localStoreMap.set(k, String(v)),
       removeItem: (k) => localStoreMap.delete(k),
     },
-    __APP_CONFIG__: { csrfToken: 'app-cfg-csrf-999' },
     getComputedStyle: () => ({ color: 'rgb(24, 24, 27)', display: 'block', visibility: 'visible', flexDirection: 'column' }),
     requestAnimationFrame: (fn) => {
       rafCount++;
@@ -699,144 +651,71 @@ try {
     console,
     addEventListener() {},
   };
-  sandbox.WebSocket.OPEN = 1;
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
-  sandbox.fetch = async (url, init = {}) => {
-    const u = String(url);
-    const hdrToken = init.headers?.['x-codeium-csrf-token'] || init.headers?.['X-Codeium-Csrf-Token'] || '';
-    const ct = init.headers?.['Content-Type'] || init.headers?.['content-type'] || '';
-    if (u.includes('GetUserStatus')) {
-      assert.equal(hdrToken, 'app-cfg-csrf-999', '未发消息时同源 GetUserStatus 必须直接读取 __APP_CONFIG__.csrfToken');
-      assert.equal(ct, 'application/json', '同源 RPC 应优先发送 Connect JSON');
-      const payload = {
-        userStatus: {
-          cascadeModelConfigData: {
-            clientModelConfigs: [
-              { label: 'Orchestrator (Neon)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M537' } },
-              { label: 'Claude Opus 5.5 (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M400' } },
-              { label: 'Claude Sonnet 5.5 (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M403' } },
-              { label: 'GPT-OSS 120B (Medium)', modelOrAlias: { model: 'MODEL_OPENAI_GPT_OSS_120B_MEDIUM' } },
-              { label: 'Gemini 3.8 Flash (Low)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M320' } },
-            ],
-          },
-        },
-      };
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'application/json' : '') },
-        text: async () => JSON.stringify(payload),
-      };
-    }
-    if (u.includes('GetModelResponse')) {
-      if (force415Once && ct === 'application/json') {
-        force415Once = false;
-        return {
-          ok: false,
-          status: 415,
-          headers: { get: () => 'application/json' },
-          text: async () => JSON.stringify({ message: 'unsupported media type' }),
-        };
-      }
-      sameOriginModelCalls++;
-      capturedLsAuthToken = hdrToken;
-      lastRpcContentType = ct;
-      assert.equal(hdrToken, 'app-cfg-csrf-999', '同源 GetModelResponse 必须携带 __APP_CONFIG__.csrfToken');
-      const reqBody = init.body instanceof Uint8Array ? decodeGrpcWebJsonFrame(init.body) : JSON.parse(String(init.body || '{}'));
-      requestedModelsHistory.push(reqBody.model || '');
-      const sepIdx = String(reqBody.prompt || '').indexOf('：\n');
-      const rawText = sepIdx >= 0 ? reqBody.prompt.slice(sepIdx + 2) : reqBody.prompt;
-      requestedTextsHistory.push(rawText);
-      const outText = rawText
-        .split(/(\s*\[\[\s*KDP_\d+\s*\]\]\s*)/g)
-        .map((part) => (/^\s*\[\[\s*KDP_\d+\s*\]\]\s*$/.test(part) ? part : `模型中文译(${reqBody.model}):${part}`))
-        .join('');
-      const isGrpc = ct === 'application/grpc-web+json';
-      const frame = encodeGrpcWebJsonFrame({ response: outText });
-      const respond = () => ({
-        ok: true,
-        status: 200,
-        headers: { get: (k) => (k.toLowerCase() === 'content-type' ? (isGrpc ? 'application/grpc-web+json' : 'application/json') : '') },
-        arrayBuffer: async () => frame.buffer,
-        text: async () => JSON.stringify({ response: outText }),
-      });
-      if (holdTranslateMode === 'queue') {
-        const d = createDeferred();
-        rpcQueue.push({ src: rawText, model: reqBody.model, resolve: () => d.resolve(respond()) });
-        return await d.promise;
-      }
-      return respond();
-    }
-    return { ok: true, status: 200, text: async () => '{}' };
-  };
   sandbox.__kupadeskDesktopBridge = {
     invoke: async (action, payload) => {
       if (action === 'state') {
         return {
           ok: true,
           data: {
-            conversationId: null,
-            isStaging: true,
-            global: { presets: [], defaults: {}, cloud: {} },
-            conversation: { enabled: false, channel: 'system-instruction', selectedCloudIds: [], selectedPresetIds: [] },
-            cloud: { activated: false, prompts: [] },
             cnToolkit: {
               state: {
                 autoTranslateThinking: autoTranslateSetting,
-                thoughtTranslateEngine: thoughtEngineSetting,
-                thoughtTranslateModel: thoughtModelSetting,
-                thoughtTranslateModelId: thoughtModelIdSetting,
-                thoughtTranslateTrigger: thoughtTriggerSetting,
               },
             },
-            preview: { status: 'disabled', hasContent: false, byteLength: 0 },
-            etag: `etag-${autoTranslateSetting}-${thoughtEngineSetting}-${thoughtModelIdSetting}-${thoughtTriggerSetting}`,
+            etag: `etag-${autoTranslateSetting}`,
           },
         };
       }
       if (action === 'cn.settings') {
-        if (payload?.thoughtTranslateEngine) thoughtEngineSetting = payload.thoughtTranslateEngine;
-        if (payload?.thoughtTranslateModelId) thoughtModelIdSetting = payload.thoughtTranslateModelId;
-        if (payload?.thoughtTranslateTrigger) thoughtTriggerSetting = payload.thoughtTranslateTrigger;
-        return { ok: true, data: {} };
-      }
-      if (action === 'thought.translateModel') {
-        if (!enableMainModelIpc) {
-          return { ok: false, error: '未知操作: thought.translateModel', code: 'unknown_action' };
+        if (typeof payload?.autoTranslateThinking === 'boolean') {
+          autoTranslateSetting = payload.autoTranslateThinking;
         }
-        mainModelTranslateCalls++;
-        const list = (payload?.texts || []).map((t) => `主进程模型译:${t}`);
-        return {
-          ok: true,
-          data: { translations: list, engine: 'model', model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', modelLabel: 'Gemini 2.5 Flash (极速)' },
-        };
+        return { ok: true, data: {} };
       }
       if (action === 'thought.translate') {
         googleTranslateCalls++;
-        const list = (payload?.texts || []).map((t) => `免费网页译:${t}`);
-        return { ok: true, data: { translations: list, cachedCount: 0, fetchedCount: list.length } };
+        if (forceFailBridgeOnce) {
+          forceFailBridgeOnce = false;
+          return { ok: false, error: 'simulated HTTP 503', code: 'http_503' };
+        }
+        const texts = Array.isArray(payload?.texts) ? payload.texts : [];
+        requestedTextsHistory.push(...texts);
+        const translations = texts.map((t) => (forceEchoMode ? t : `免费中文译:${t}`));
+        const respond = () => ({
+          ok: true,
+          data: { translations, engine: 'google', cachedCount: 0, fetchedCount: texts.length },
+        });
+        if (holdTranslateMode === 'queue') {
+          const d = createDeferred();
+          rpcQueue.push({
+            texts,
+            src: texts.join('\n'),
+            resolve: () => d.resolve(respond()),
+          });
+          return await d.promise;
+        }
+        return respond();
       }
       return { ok: true, data: {} };
     },
   };
 
-  const lsRpcCode = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-ls-rpc.js'), 'utf8');
   const widgetCode = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-widget.js'), 'utf8');
   const thoughtCode = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-thought-translate.js'), 'utf8');
-  // 在加载前打开队列拦截，真实模拟页面初始渲染即「自动展开」的场景
   holdTranslateMode = 'queue';
   const vmCtx = vm.createContext(sandbox);
-  vm.runInContext(lsRpcCode, vmCtx, { filename: 'renderer-ls-rpc.js' });
   vm.runInContext(widgetCode, vmCtx, { filename: 'renderer-widget.js' });
   vm.runInContext(thoughtCode, vmCtx, { filename: 'renderer-thought-translate.js' });
 
-  // 注意：此处刻意不预先调用 sandbox.fetch，也不点击思考块，真实模拟 Ctrl + R 后未点任何按钮的自动展开场景！
   await new Promise((r) => setTimeout(r, 90));
 
-  // 验证 3.1：任何展开态思考块（含未手动点开的自动展开）必须立刻开译；折叠块与纯中文块 0 次请求
-  assert.equal(sameOriginModelCalls, 2, '自动展开的 2 段英文思考块（即使服务端残留 manual-expand）也应无需点击立刻发起 2 路并发翻译');
-  assert.equal(googleTranslateCalls, 0, '内置模型模式下绝不得静默降级请求免费 Google 翻译');
+  // 验证 3.1：零 fetch/WebSocket 劫持；自动展开英文思考块立即走 thought.translate；折叠块与纯中文块 0 次请求
+  assert.equal(sandbox.fetch, origFetch, '绝不得覆写或包装 window.fetch');
+  assert.equal(sandbox.WebSocket.prototype.send, origWsSend, '绝不得覆写或包装 WebSocket.prototype.send');
+  assert.equal(fetchCalledCount, 0, '渲染端思考翻译不得直接请求任何内部 RPC');
+  assert.equal(googleTranslateCalls, 1, '自动展开的 2 段英文思考块应合并发起 1 次 thought.translate 批量请求');
   assert.equal(pCollapsed.scrollDiv, null);
   assert.equal(pCollapsed.wrap.children.some((c) => c.getAttribute('data-kd-thought-ctrl') === '1'), false, '未展开思考块不得挂载翻译胶囊或发请求');
   assert.equal(pChinese.scrollDiv.children.length, 1);
@@ -844,63 +723,48 @@ try {
   const origInner = pEnglish.scrollDiv.children[0];
   let ctrlEl = pEnglish.wrap.children.find((c) => c.getAttribute('data-kd-thought-ctrl') === '1');
   assert.ok(ctrlEl, '自动展开的英文思考块应在右上角挂载胶囊');
-  const modelMenuBtn = ctrlEl.querySelectorAll('[data-kd-th-act="model-menu"]')[0];
-  assert.ok(modelMenuBtn && modelMenuBtn.textContent.includes('2.5 Flash'), '右上角应展示紧凑模型选择按钮 2.5 Flash ▾');
+  assert.equal(ctrlEl.querySelectorAll('[data-kd-th-act="model-menu"]').length, 0, '胶囊内不应残留已移除的模型切换菜单按钮');
 
-  // 验证 3.2：首段抢跑 + 4路并发逐段流水回填（第 1 段先返回 -> 第 1 段立刻翻面中文、第 2 段原地淡色占位、0 弹跳）
-  assert.equal(requestedModelsHistory[0], 'MODEL_GOOGLE_GEMINI_2_5_FLASH', '默认应使用极速 Gemini 2.5 Flash');
-  assert.equal(pEnglish.scrollDiv.children.length, 1, '首段到达前不得提前向 scrollDiv 插入节点');
+  // 验证 3.2：在途展示「翻译中…」且不提前挂载空译文；返回后原位渲染中文 + 代码保真 + 保持 scrollTop
+  assert.equal(pEnglish.scrollDiv.children.length, 1, '翻译返回前不得提前向 scrollDiv 插入空节点');
   assert.ok(ctrlEl.textContent.includes('翻译中…'));
 
-  // 仅放行第 1 个并发包（首段），第 2 段仍在翻译中！
-  const firstRpc = rpcQueue.find((r) => r.src.includes('approaching') || r.src.includes('approach'));
-  assert.ok(firstRpc);
-  firstRpc.resolve();
-  await new Promise((r) => setTimeout(r, 30));
-
-  assert.equal(pEnglish.scrollDiv.children.length, 2, '首段到达瞬间应立即原位挂载译文容器');
-  const transWrap = pEnglish.scrollDiv.children[1];
-  const bodyElNode = transWrap.children.find((c) => c.classList.contains('kd-thought-body'));
-  assert.equal(origInner.classList.contains('kd-thought-orig-hidden'), true, '首段译出后原文容器即刻隐藏，实现原位覆盖');
-  assert.equal(bodyElNode.children.length, 3, '2 段英文 + 1 pre 应原地稳定渲染全部 3 个节点（第 2 段占位）');
-  assert.equal(bodyElNode.children[0].classList.contains('kd-th-pending'), false, '第 1 段应立刻显示亮色中文');
-  assert.ok(bodyElNode.children[0].textContent.includes('模型中文译(MODEL_GOOGLE_GEMINI_2_5_FLASH):'));
-  assert.equal(bodyElNode.children[1].classList.contains('kd-th-pending'), true, '未返回的第 2 段应在原地以淡色 .kd-th-pending 占位');
-  assert.equal(pEnglish.scrollDiv.scrollTop, 64, '流水渲染必须保持 scrollTop');
-  assert.equal(transWrap.style.minHeight, '180px');
-
-  const pNode0 = bodyElNode.children[0];
-  const pNode2 = bodyElNode.children[2];
-
-  // 放行第 2 个并发包
   holdTranslateMode = false;
-  for (const item of rpcQueue) if (item !== firstRpc) item.resolve();
-  rpcQueue.length = 0;
+  assert.equal(rpcQueue.length, 1);
+  rpcQueue.shift().resolve();
   await new Promise((r) => setTimeout(r, 35));
 
-  assert.equal(bodyElNode.children[0], pNode0, '次段到达时第 1 段 DOM 节点引用必须保持 === 不变');
-  assert.equal(bodyElNode.children[2], pNode2, '次段到达时 pre 节点引用必须保持 === 不变');
-  assert.equal(bodyElNode.children[1].classList.contains('kd-th-pending'), false, '次段译文到达后原地去掉 pending 类转为亮色中文');
+  assert.equal(pEnglish.scrollDiv.children.length, 2, '译文到达瞬间应立即原位挂载译文容器');
+  const transWrap = pEnglish.scrollDiv.children[1];
+  const bodyElNode = transWrap.children.find((c) => c.classList.contains('kd-thought-body'));
+  assert.equal(origInner.classList.contains('kd-thought-orig-hidden'), true, '译出后原文容器即刻隐藏，实现原位覆盖');
+  assert.equal(bodyElNode.children.length, 3, '2 段英文 + 1 pre 应原地稳定渲染全部 3 个节点');
+  assert.equal(bodyElNode.children[0].classList.contains('kd-th-pending'), false);
+  assert.ok(bodyElNode.children[0].textContent.includes('免费中文译:'));
+  assert.equal(bodyElNode.children[1].classList.contains('kd-th-pending'), false);
+  assert.equal(pEnglish.scrollDiv.scrollTop, 64, '渲染必须保持 scrollTop');
+  assert.equal(transWrap.style.minHeight, '180px');
   assert.ok(transWrap.innerHTML.includes('<code class="kd-th-code">Frida</code>'));
   assert.ok(transWrap.innerHTML.includes('<pre class="kd-th-pre">const x = 1;</pre>'));
   assert.equal(ctrlEl.textContent.includes('翻译中…'), false);
 
-  // 验证 3.3：增量追加段落 + 415 自动回退 gRPC-Web 帧解码
+  const pNode0 = bodyElNode.children[0];
   const pNode1 = bodyElNode.children[1];
+  const pNode2 = bodyElNode.children[2];
+
+  // 验证 3.3：增量追加第 3 段时，前 3 个 DOM 节点引用保持 === 不变，新增第 3 段在途呈 pending 占位
   holdTranslateMode = 'queue';
-  force415Once = true;
   const enP3 = new MockElement('p');
   enP3.textContent = 'Here is a third paragraph streamed incrementally.';
   origInner.appendChild(enP3);
   observerInstance.cb([{ type: 'childList', target: origInner }]);
   await new Promise((r) => setTimeout(r, 150));
 
-  assert.equal(sameOriginModelCalls, 3, '单段增量 415 时自动回退 gRPC-Web 完成发起');
-  assert.equal(lastRpcContentType, 'application/grpc-web+json');
+  assert.equal(googleTranslateCalls, 2, '增量新增第 3 段应仅请求新增段落');
   assert.equal(origInner.classList.contains('kd-thought-orig-hidden'), true);
-  assert.equal(bodyElNode.children[0], pNode0);
-  assert.equal(bodyElNode.children[1], pNode1);
-  assert.equal(bodyElNode.children[2], pNode2);
+  assert.equal(bodyElNode.children[0], pNode0, '已有第 1 段 DOM 节点引用必须保持 === 不变');
+  assert.equal(bodyElNode.children[1], pNode1, '已有第 2 段 DOM 节点引用必须保持 === 不变');
+  assert.equal(bodyElNode.children[2], pNode2, '已有 pre 节点引用必须保持 === 不变');
   assert.equal(bodyElNode.children[3].classList.contains('kd-th-pending'), true, '增量在途第 3 段应以淡色 pending 原地占位');
 
   holdTranslateMode = false;
@@ -909,110 +773,34 @@ try {
   assert.equal(bodyElNode.children[3].classList.contains('kd-th-pending'), false);
   assert.ok(bodyElNode.children[3].textContent.includes('Here is a third paragraph streamed incrementally.'));
 
-  // 验证 3.4：自动展开的流式思考定型段落实时译（不点按钮：Thinking... 下只译已定型第 1 段，跳过尾段；思考结束后自动补翻尾段）
+  // 验证 3.4：自动展开的流式思考定型段落实时译（Thinking... 下只译已定型第 1 段，跳过尾段；思考结束后自动补翻尾段）
   const sP1 = new MockElement('p');
   sP1.textContent = 'First settled paragraph in streaming thought process with enough English words.';
   const sP2 = new MockElement('p');
   sP2.textContent = 'Second currently typing tail paragraph that is still incomplete right now.';
-  const callsBeforeStream = sameOriginModelCalls;
+  const callsBeforeStream = googleTranslateCalls;
   const pStream = createThoughtBlock({ expanded: true, triggerText: 'Thinking...', blocks: [sP1, sP2] });
   observerInstance.cb([{ type: 'childList', target: pStream.wrap }]);
   await new Promise((r) => setTimeout(r, 150));
 
-  assert.equal(sameOriginModelCalls - callsBeforeStream, 1, '自动展开流式思考 320ms 后应无需点击自动翻译已定型第 1 段');
+  assert.equal(googleTranslateCalls - callsBeforeStream, 1, '自动展开流式思考后应先翻译已定型第 1 段');
   assert.ok(requestedTextsHistory[requestedTextsHistory.length - 1].includes('First settled paragraph'));
   assert.equal(
     requestedTextsHistory[requestedTextsHistory.length - 1].includes('Second currently typing'),
     false,
-    '流式进行中绝不能提前翻译还在吐字的最后一段，避免反复浪费 Token'
+    '流式进行中绝不能提前翻译还在吐字的最后一段'
   );
 
   // 思考结束（Thinking... -> Thought for 8s）触发补翻尾段
   pStream.btn.textContent = 'Thought for 8s';
   observerInstance.cb([{ type: 'childList', target: pStream.wrap }]);
   await new Promise((r) => setTimeout(r, 120));
-  assert.equal(sameOriginModelCalls - callsBeforeStream, 2, '思考结束后应自动补翻剩余的尾段');
+  assert.equal(googleTranslateCalls - callsBeforeStream, 2, '思考结束后应自动补翻剩余的尾段');
   assert.ok(requestedTextsHistory[requestedTextsHistory.length - 1].includes('Second currently typing'));
 
   pStream.btn.setAttribute('aria-expanded', 'false');
   pStream.wrap.removeChild(pStream.scrollDiv);
   observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pStream.btn }]);
-  await new Promise((r) => setTimeout(r, 40));
-
-  // 验证 3.5：点击胶囊模型按钮打开浮动菜单并切换为 Claude Sonnet 5.5 (Low) -> 缓存隔离立即重译
-  const curModelBtn = ctrlEl.querySelectorAll('[data-kd-th-act="model-menu"]')[0];
-  ctrlEl.dispatchEvent({ type: 'click', target: curModelBtn });
-  const menuEl = bodyEl.querySelectorAll('[data-kd-thought-menu="1"]')[0];
-  assert.ok(menuEl, '点击右上角模型按钮应弹出模型选择菜单');
-  const m403Btn = menuEl.querySelectorAll('[data-kd-menu-model="MODEL_PLACEHOLDER_M403"]')[0];
-  assert.ok(m403Btn, '菜单中应列出账号可用的 Claude Sonnet 5.5 (Low)');
-  const callsBeforeSwitch = sameOriginModelCalls;
-  menuEl.dispatchEvent({ type: 'click', target: m403Btn });
-  await new Promise((r) => setTimeout(r, 60));
-
-  assert.equal(bodyEl.querySelectorAll('[data-kd-thought-menu="1"]').length, 0, '选完模型后菜单应自动关闭');
-  assert.ok(sameOriginModelCalls > callsBeforeSwitch, '切换自选模型后不得命中 2.5 Flash 缓存，应立即按新模型重译');
-  assert.equal(requestedModelsHistory[requestedModelsHistory.length - 1], 'MODEL_PLACEHOLDER_M403');
-  assert.ok(transWrap.innerHTML.includes('模型中文译(MODEL_PLACEHOLDER_M403):'));
-  assert.ok(ctrlEl.querySelectorAll('[data-kd-th-act="model-menu"]')[0].textContent.includes('Sonnet 5.5'), '胶囊模型按钮文字应更新为 Sonnet 5.5');
-  assert.equal(JSON.parse(localStoreMap.get('kd_thought_prefs_v1')).modelId, 'MODEL_PLACEHOLDER_M403', '自选模型偏好应写入本地轻量缓存');
-
-  // 切回自动极速以便后续验证
-  const afterModelBtn = ctrlEl.querySelectorAll('[data-kd-th-act="model-menu"]')[0];
-  ctrlEl.dispatchEvent({ type: 'click', target: afterModelBtn });
-  const menuEl2 = bodyEl.querySelectorAll('[data-kd-thought-menu="1"]')[0];
-  menuEl2.dispatchEvent({ type: 'click', target: menuEl2.querySelectorAll('[data-kd-menu-model="auto"]')[0] });
-  await new Promise((r) => setTimeout(r, 60));
-
-  // 验证 3.5b：自动展开后 4 路并发乱序返回时必须通过有序滑动窗口严格按从上往下顺序提交渲染
-  const oP0 = Object.assign(new MockElement('p'), { textContent: 'Order check paragraph zero explains initial configuration details.' });
-  const oP1 = Object.assign(new MockElement('p'), { textContent: 'Order check paragraph one analyzes subsequent validation strategy.' });
-  const oP2 = Object.assign(new MockElement('p'), { textContent: 'Order check paragraph two discusses multi-step batching protocol.' });
-  const oP3 = Object.assign(new MockElement('p'), { textContent: 'Order check paragraph three concludes with final verification notes.' });
-  rpcQueue.length = 0;
-  holdTranslateMode = 'queue';
-  const pOrdered = createThoughtBlock({ expanded: true, triggerText: 'Thought for 9s', blocks: [oP0, oP1, oP2, oP3] });
-  observerInstance.cb([{ type: 'childList', target: pOrdered.wrap }]);
-  await new Promise((r) => setTimeout(r, 80));
-
-  const oCtrl = pOrdered.wrap.children.find((c) => c.getAttribute('data-kd-thought-ctrl') === '1');
-  assert.ok(oCtrl, '四段英文块自动展开后应立即挂载右上角胶囊并开译');
-  assert.equal(rpcQueue.length, 3, '4 段思考内容应自动拆分为 [0]、[1]、[2+3] 共 3 个并发包');
-  const q0 = rpcQueue.find((r) => r.src.includes('paragraph zero'));
-  const q1 = rpcQueue.find((r) => r.src.includes('paragraph one'));
-  const q2 = rpcQueue.find((r) => r.src.includes('paragraph two'));
-  assert.ok(q0 && q1 && q2);
-
-  // 场景 A：末尾包 q2 最先返回，但头部 q0 尚未返回 -> 绝不可抢跑显示末尾译文
-  q2.resolve();
-  await new Promise((r) => setTimeout(r, 35));
-  assert.equal(pOrdered.scrollDiv.children.length, 1, 'q0 未到达前不得因 q2 先返回而提前贴出末尾中文（避免下面先出、上面未译）');
-
-  // 场景 B：q0 返回，此时 q1 仍在路上、q2 已就绪 -> 只应提交第 0 段，第 1/2/3 段全部保持 pending 占位
-  q0.resolve();
-  await new Promise((r) => setTimeout(r, 35));
-  assert.equal(pOrdered.scrollDiv.children.length, 2);
-  const oWrap = pOrdered.scrollDiv.children[1];
-  const oBody = oWrap.children.find((c) => c.classList.contains('kd-thought-body'));
-  assert.equal(oBody.children.length, 4);
-  assert.equal(oBody.children[0].classList.contains('kd-th-pending'), false, '第 0 段到达后应最先显示中文');
-  assert.ok(oBody.children[0].textContent.includes('paragraph zero'));
-  assert.equal(oBody.children[1].classList.contains('kd-th-pending'), true, '第 1 段未返回，保持 pending 占位');
-  assert.equal(oBody.children[2].classList.contains('kd-th-pending'), true, '即便 q2 已提前就绪，在第 1 段之前也绝不能越级跳译第 2 段');
-  assert.equal(oBody.children[3].classList.contains('kd-th-pending'), true, '第 3 段同样须等待前序段落完成，保持自上而下顺序');
-
-  // 场景 C：q1 返回 -> 滑动窗口瞬间连续推进提交 [1] 与缓存的 [2+3]，四段全部变亮色中文
-  holdTranslateMode = false;
-  q1.resolve();
-  rpcQueue.length = 0;
-  await new Promise((r) => setTimeout(r, 40));
-  assert.equal(oBody.children.every((c) => !c.classList.contains('kd-th-pending')), true, '中间段返回后第 1、2、3 段应全部按序变为中文');
-  assert.equal(oCtrl.textContent.includes('翻译中…'), false);
-
-  // 清理 pOrdered 避免干扰后续聚焦断言
-  pOrdered.btn.setAttribute('aria-expanded', 'false');
-  pOrdered.wrap.removeChild(pOrdered.scrollDiv);
-  observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pOrdered.btn }]);
   await new Promise((r) => setTimeout(r, 40));
 
   // 验证 3.5c：防漏译全场景（截图同款「思考了 16 秒」中英混合 + 35 段长块不截断 + 叶子 div + characterData 原地续译）
@@ -1048,7 +836,7 @@ try {
 
   const mTransWrap = pMixed.scrollDiv.children[1];
   assert.ok(mTransWrap, '中英混合块译出后必须挂载译文容器');
-  assert.ok(mTransWrap.innerHTML.includes('模型中文译(MODEL_GOOGLE_GEMINI_2_5_FLASH):Initial thoughts:'));
+  assert.ok(mTransWrap.innerHTML.includes('免费中文译:Initial thoughts:'));
   assert.ok(mTransWrap.innerHTML.includes('初始想法：'));
   assert.ok(mTransWrap.innerHTML.includes('<code class="kd-th-code">toolSummary</code>'));
 
@@ -1075,7 +863,7 @@ try {
   const longBody = pLong.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
   assert.ok(longBody && longBody.children.length === 35, '35 段混合 div/p 思考块必须全部提取并渲染 35 个子节点');
   assert.ok(
-    longBody.children[34].textContent.includes('模型中文译(MODEL_GOOGLE_GEMINI_2_5_FLASH):Long paragraph item number 34'),
+    longBody.children[34].textContent.includes('免费中文译:Long paragraph item number 34'),
     '第 35 段（超越原 30 段限制）必须完整译出，禁止截断漏译'
   );
 
@@ -1092,7 +880,7 @@ try {
     blocks: [],
     noTestId: true,
   });
-  const callsBeforeChar = sameOriginModelCalls;
+  const callsBeforeChar = googleTranslateCalls;
   pChar.btn.dispatchEvent({ type: 'click', target: pChar.btn });
   pChar.btn.setAttribute('aria-expanded', 'true');
   const charScroll = new MockElement('div', { class: 'overflow-y-auto' });
@@ -1103,13 +891,13 @@ try {
   pChar.wrap.appendChild(charScroll);
   observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pChar.btn }]);
   await new Promise((r) => setTimeout(r, 120));
-  assert.equal(sameOriginModelCalls - callsBeforeChar, 1, '「正在思考...」期间应只先译定型第 1 段');
+  assert.equal(googleTranslateCalls - callsBeforeChar, 1, '「正在思考...」期间应只先译定型第 1 段');
 
   // 模拟 React 原地更改按钮的文本节点，仅发出 characterData 记录
   pChar.btn.childNodes[0].nodeValue = '思考了 16 秒';
   observerInstance.cb([{ type: 'characterData', target: pChar.btn.childNodes[0] }]);
   await new Promise((r) => setTimeout(r, 150));
-  assert.equal(sameOriginModelCalls - callsBeforeChar, 2, '按钮文本通过 characterData 变为「思考了 16 秒」后应自动补翻尾段');
+  assert.equal(googleTranslateCalls - callsBeforeChar, 2, '按钮文本通过 characterData 变为「思考了 16 秒」后应自动补翻尾段');
   assert.ok(requestedTextsHistory[requestedTextsHistory.length - 1].includes('CharacterData tail paragraph'));
 
   for (const tmpBlock of [
@@ -1139,7 +927,7 @@ try {
   assert.equal(origInner.classList.contains('kd-thought-orig-hidden'), true);
 
   // 验证 3.7：用户点击收起清理胶囊 + 再次点击展开同内容命中缓存（0 新增 Token）
-  const callsBeforeCollapse = sameOriginModelCalls;
+  const callsBeforeCollapse = googleTranslateCalls;
   pEnglish.btn.dispatchEvent({ type: 'click', target: pEnglish.btn });
   pEnglish.btn.setAttribute('aria-expanded', 'false');
   pEnglish.wrap.removeChild(pEnglish.scrollDiv);
@@ -1169,7 +957,7 @@ try {
 
   observerInstance.cb([{ type: 'childList', target: pEnglish.wrap }]);
   await new Promise((r) => setTimeout(r, 150));
-  assert.equal(sameOriginModelCalls, callsBeforeCollapse, '折叠再展开同内容应 100% 命中渲染层缓存，不消耗新增 Token');
+  assert.equal(googleTranslateCalls, callsBeforeCollapse, '折叠再展开同内容应 100% 命中渲染层缓存，0 次新增翻译请求');
   assert.equal(reInner.classList.contains('kd-thought-orig-hidden'), true);
 
   // 验证 3.8：domObserver 自触发循环拦截
@@ -1182,8 +970,8 @@ try {
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(rafCount, rafBeforeNoise, '受管思考区自身变更不应触发 domObserver 调度');
 
-  // 验证 3.9：隐藏滚动容器不误触发 + 主动展开折叠块在主进程开启后优先单段直走 thought.translateModel + 切回免费网页引擎缓存隔离
-  enableMainModelIpc = true;
+  // 验证 3.9：隐藏滚动容器不误触发；显示后自动走 thought.translate 免费翻译通道
+  const callsBeforeHidden = googleTranslateCalls;
   pCollapsed.btn.setAttribute('aria-expanded', 'true');
   const cScroll = new MockElement('div', { class: 'overflow-y-auto' });
   cScroll.style.display = 'none';
@@ -1195,35 +983,17 @@ try {
   pCollapsed.wrap.appendChild(cScroll);
   observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pCollapsed.btn }]);
   await new Promise((r) => setTimeout(r, 90));
-  assert.equal(mainModelTranslateCalls, 0, 'display:none 的隐藏思考块不得触发翻译');
+  assert.equal(googleTranslateCalls, callsBeforeHidden, 'display:none 的隐藏思考块不得触发翻译');
 
   cScroll.style.display = '';
   pCollapsed.btn.dispatchEvent({ type: 'click', target: pCollapsed.btn });
   observerInstance.cb([{ type: 'childList', target: pCollapsed.wrap }]);
   await new Promise((r) => setTimeout(r, 120));
-  assert.equal(mainModelTranslateCalls, 1, '展示后展开单段块应走主进程 thought.translateModel 通道');
-  assert.ok(cScroll.children[1].innerHTML.includes('主进程模型译:This is a brand new expanded thought process'));
+  assert.equal(googleTranslateCalls, callsBeforeHidden + 1, '展示后展开单段块应走 thought.translate 通道');
+  assert.ok(cScroll.children[1].innerHTML.includes('免费中文译:This is a brand new expanded thought process'));
 
-  thoughtEngineSetting = 'google';
-  const fakeTrigger = new MockElement('div', { 'data-testid': 'agent-input-box' });
-  bodyEl.appendChild(fakeTrigger);
-  observerInstance.cb([{ type: 'childList', target: bodyEl }]);
-  await new Promise((r) => setTimeout(r, 180));
-  assert.ok(googleTranslateCalls >= 1, '切回免费 Google 引擎后不应误命中模型缓存');
-  assert.ok(cScroll.children[1].innerHTML.includes('免费网页译:This is a brand new expanded thought process'));
-
-  // 验证 3.10：WebSocket 帧头捕获与关闭总开关清理
-  const wsProbe = new sandbox.WebSocket('ws://127.0.0.1:43210/connect-websocket');
-  wsProbe.send(
-    JSON.stringify({
-      type: 'start',
-      procedure: '/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage',
-      headers: { 'x-codeium-csrf-token': ['app-cfg-csrf-999'] },
-      payload: { cascadeConfig: { plannerConfig: { requestedModel: { model: 'MODEL_PLACEHOLDER_M400' } } } },
-    })
-  );
+  // 验证 3.10：关闭总开关彻底恢复原文并清理胶囊，期间新展开块 0 次请求
   autoTranslateSetting = false;
-  bodyEl.removeChild(fakeTrigger);
   const fakeTrigger2 = new MockElement('div', { 'data-testid': 'agent-input-box' });
   bodyEl.appendChild(fakeTrigger2);
   observerInstance.cb([{ type: 'childList', target: bodyEl }]);
@@ -1233,8 +1003,6 @@ try {
   assert.equal(pEnglish.wrap.children.some((c) => c.getAttribute('data-kd-thought-ctrl') === '1'), false);
   assert.equal(pCollapsed.wrap.children.some((c) => c.getAttribute('data-kd-thought-ctrl') === '1'), false);
   const prevGoogle = googleTranslateCalls;
-  const prevMainModel = mainModelTranslateCalls;
-  const prevSameOrigin = sameOriginModelCalls;
 
   const pNewWhileOff = createThoughtBlock({
     expanded: true,
@@ -1244,10 +1012,8 @@ try {
   observerInstance.cb([{ type: 'childList', target: pNewWhileOff.wrap }]);
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(googleTranslateCalls, prevGoogle);
-  assert.equal(mainModelTranslateCalls, prevMainModel);
-  assert.equal(sameOriginModelCalls, prevSameOrigin);
 
-  // 收起遗留展开块并恢复模型自动译中状态
+  // 收起遗留展开块并恢复自动译中状态
   for (const [blk, sd] of [
     [pEnglish, reExpandedScroll],
     [pCollapsed, cScroll],
@@ -1261,9 +1027,6 @@ try {
     oldBox.remove();
   }
   autoTranslateSetting = true;
-  thoughtEngineSetting = 'model';
-  thoughtModelIdSetting = 'auto';
-  enableMainModelIpc = false;
   holdTranslateMode = false;
   rpcQueue.length = 0;
   const fakeTrigger3 = new MockElement('div', { 'data-testid': 'agent-input-box' });
@@ -1343,7 +1106,7 @@ try {
   await new Promise((r) => setTimeout(r, 35));
   const lockWrap = pLockStream.scrollDiv.children[1];
   const lockBody = lockWrap?.children.find((c) => c.classList.contains('kd-thought-body'));
-  assert.ok(lockBody && lockBody.children[0].textContent.includes('模型中文译('), '在途首段回调必须顺利落地，不能被中途打断作废');
+  assert.ok(lockBody && lockBody.children[0].textContent.includes('免费中文译:'), '在途首段回调必须顺利落地，不能被中途打断作废');
   await new Promise((r) => setTimeout(r, 90));
   assert.equal(rpcQueue.length, 1, '首段完成后应自动接续翻译刚定型的第 2 段');
   assert.ok(rpcQueue[0].src.includes('Second paragraph now settled'));
@@ -1435,18 +1198,12 @@ try {
   assert.equal(nestScrollA.getAttribute('data-ag-localization-skip'), 'true', '思考正文滚动容器必须带汉化跳过标记');
   assert.equal(transWrapOnA?.getAttribute('data-ag-localization-skip'), 'true', '译文容器必须带汉化跳过标记');
 
-  const modelMenuTriggerA = ctrlOnA.querySelectorAll('[data-kd-th-act="model-menu"]')[0];
-  ctrlOnA.dispatchEvent({ type: 'click', target: modelMenuTriggerA });
-  const openedMenuA = bodyEl.querySelectorAll('[data-kd-thought-menu="1"]')[0];
-  assert.equal(openedMenuA?.getAttribute('data-ag-localization-skip'), 'true', '模型浮动菜单必须带汉化跳过标记');
-  if (openedMenuA) openedMenuA.remove();
-
   // 验证 3.14：localization_engine.js 生成脚本文法合法性及 3 子节点(含胶囊)隔离判断
   const locEngineSrc = fs.readFileSync(
     path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'),
     'utf8'
   );
-  const startFn = locEngineSrc.indexOf('function generateJs() {');
+  const startFn = locEngineSrc.indexOf('function generateJs(');
   const markerStart = locEngineSrc.indexOf('const jsSource = `${SIGNATURE_START}', startFn);
   const markerEnd = locEngineSrc.indexOf('\n${SIGNATURE_END}`;', markerStart);
   assert.ok(markerStart > 0 && markerEnd > markerStart);
@@ -1489,7 +1246,7 @@ try {
     const starvTailText = new MockText('Newline conventions must match raw byte patterns', starvP2);
     starvP2.appendChild(starvTailText);
 
-    const callsBeforeStarve = sameOriginModelCalls;
+    const callsBeforeStarve = googleTranslateCalls;
     const pStarve = createThoughtBlock({
       expanded: true,
       triggerText: '已思考 5 秒',
@@ -1506,14 +1263,14 @@ try {
     }
 
     assert.equal(
-      sameOriginModelCalls > callsBeforeStarve,
+      googleTranslateCalls > callsBeforeStarve,
       true,
       '持续每 5ms 高频流式吐字时，节流窗口绝不可被饿死，前 2 段已定型段落必须在流式期间成功发起翻译'
     );
     const starveBody = pStarve.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
     assert.ok(starveBody, '持续流式思考块应已挂载并渲染中文译文主体');
-    assert.ok(starveBody.children[0].textContent.includes('模型中文译('), '流式思考期间第 1 段必须已变为亮色中文');
-    assert.ok(starveBody.children[1].textContent.includes('模型中文译('), '流式思考期间第 2 段必须已变为亮色中文');
+    assert.ok(starveBody.children[0].textContent.includes('免费中文译:'), '流式思考期间第 1 段必须已变为亮色中文');
+    assert.ok(starveBody.children[1].textContent.includes('免费中文译:'), '流式思考期间第 2 段必须已变为亮色中文');
     assert.equal(
       pStarve.wrap.children.some((c) => c.getAttribute('data-kd-thought-ctrl') === '1'),
       true,
@@ -1566,9 +1323,7 @@ try {
     vm.runInNewContext(renderedLocJs.slice(genDynStart, fnCloseIdx), dynBox);
     assert.equal(dynBox.getDynamicProductUiTranslation('Resolved "Demo"'), '已解决 "Demo"');
     assert.equal(dynBox.getDynamicProductUiTranslation('Allowed in DemoProj'), '已在 DemoProj 中允许');
-    assert.ok(locEngineSrc.includes("'New Window': '新建窗口'"));
-    assert.ok(locEngineSrc.includes("title: '确认退出'"));
-    assert.ok(locEngineSrc.includes("title: '连接设备'"));
+    assert.equal(locEngineSrc.includes('patchArchive'), false, 'localization_engine.js 不应残留 app.asar 改包函数');
   }
 
   // 验证 3.16：真实流式停笔场景（已思考 18 秒 标题未切回完成态，末段停笔 >650ms 后必须自动补译末段 + data-slot-out 防误判）
@@ -1592,13 +1347,13 @@ try {
     await new Promise((r) => setTimeout(r, 120));
     const tailBody = pTailSettle.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
     assert.ok(tailBody, '应渲染思考译文容器');
-    assert.ok(tailBody.children[0].textContent.includes('模型中文译('), '前 2 段应率先翻译');
-    assert.ok(tailBody.children[1].textContent.includes('模型中文译('), '第 2 段应率先翻译');
+    assert.ok(tailBody.children[0].textContent.includes('免费中文译:'), '前 2 段应率先翻译');
+    assert.ok(tailBody.children[1].textContent.includes('免费中文译:'), '第 2 段应率先翻译');
 
     // 等待末段停笔超过 650ms（即使标题仍停留在「已思考 18 秒」流式态，也必须自动补译末段！）
     await new Promise((r) => setTimeout(r, 760));
     assert.ok(
-      tailBody.children[2].textContent.includes('模型中文译('),
+      tailBody.children[2].textContent.includes('免费中文译:'),
       '已思考 18 秒流式态下，最后一段停笔超过收敛阈值后必须自动补译，绝不能永久停留在英文'
     );
     assert.equal(tailBody.children[2].classList.contains('kd-th-pending'), false, '末段补译后不应仍为 pending 态');
@@ -1629,7 +1384,7 @@ try {
     observerInstance.cb([{ type: 'childList', target: pAnimDone.wrap }]);
     await new Promise((r) => setTimeout(r, 120));
     const animBody = pAnimDone.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
-    assert.ok(animBody && animBody.children[1].textContent.includes('模型中文译('), '完成态过渡动画期间末段应立即翻译不被 data-slot-out 误判为流式态');
+    assert.ok(animBody && animBody.children[1].textContent.includes('免费中文译:'), '完成态过渡动画期间末段应立即翻译不被 data-slot-out 误判为流式态');
 
     // v2.3.14 P0-4 回归：自动展开思考块先挂完全空的 overflow-y-auto 容器、随后再异步插入首段正文时必须自动触发翻译
     const pEmptyFirst = createThoughtBlock({
@@ -1654,7 +1409,7 @@ try {
     const lateTransWrap = pEmptyFirst.scrollDiv.children.find((c) => c.getAttribute?.('data-kd-thought-trans') === '1');
     const lateBody = lateTransWrap?.children.find((c) => c.classList.contains('kd-thought-body'));
     assert.ok(
-      lateBody && lateBody.children[0] && lateBody.children[0].textContent.includes('模型中文译('),
+      lateBody && lateBody.children[0] && lateBody.children[0].textContent.includes('免费中文译:'),
       'P0-4: 先挂空滚动容器、后插首段正文的思考块必须自动触发翻译'
     );
 
@@ -1677,12 +1432,319 @@ try {
       await new Promise((r) => setTimeout(r, 150));
       assert.equal(fullExpandedQueryCount, 0, '已展开思考块内部流式更新绝不可触发全页 button[aria-expanded="true"] 枚举');
       assert.ok(
-        lateBody && lateBody.children[1] && lateBody.children[1].textContent.includes('模型中文译('),
+        lateBody && lateBody.children[1] && lateBody.children[1].textContent.includes('免费中文译:'),
         '单块增量刷新必须正常译出新增的第 2 段正文'
       );
     } finally {
       docStub.querySelectorAll = origDocQsa;
     }
+
+    // 清理 3.16 遗留展开面板
+    for (const [blk, sd] of [
+      [pAnimDone, pAnimDone.scrollDiv],
+      [pEmptyFirst, pEmptyFirst.scrollDiv],
+    ]) {
+      blk.btn.setAttribute('aria-expanded', 'false');
+      if (sd && sd.parentNode === blk.wrap) blk.wrap.removeChild(sd);
+      observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: blk.btn }]);
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+
+  // 验证 3.17（P0-8）：全页 style 噪声零 querySelectorAll + 折叠思考块不误升全页扫描 + 批内 Set 去重 + __kupaRuntime.isOwnNode 短路
+  {
+    let qsaCountOnNoise = 0;
+    const workbench = new MockElement('div', { class: 'monaco-workbench' });
+    const listWrap = new MockElement('div', { class: 'part' });
+    const rowBox = new MockElement('div');
+    const rowChildren = [];
+    for (let i = 0; i < 15; i++) {
+      const ch = new MockElement('div');
+      rowBox.appendChild(ch);
+      rowChildren.push(ch);
+    }
+    listWrap.appendChild(rowBox);
+    workbench.appendChild(listWrap);
+    bodyEl.appendChild(workbench);
+
+    // 在折叠思考块旁制造兄弟 childList 变更，验证折叠态绝不触发全页扫描
+    const collapsedSiblingHost = new MockElement('div');
+    const collapsedBtn = new MockElement('button', {
+      type: 'button',
+      'data-testid': 'thinking-collapsible-trigger',
+      'aria-expanded': 'false',
+    });
+    collapsedBtn.textContent = 'Thought for 4s';
+    const siblingCard = new MockElement('div');
+    collapsedSiblingHost.appendChild(collapsedBtn);
+    collapsedSiblingHost.appendChild(siblingCard);
+    bodyEl.appendChild(collapsedSiblingHost);
+
+    let fullScanQueries = 0;
+    let rowBoxQsaCalls = 0;
+    let addedChildQsaCalls = 0;
+    const origDocQsa = docStub.querySelectorAll;
+    const origRowBoxQsa = rowBox.querySelectorAll.bind(rowBox);
+    rowBox.querySelectorAll = (sel) => {
+      rowBoxQsaCalls++;
+      return origRowBoxQsa(sel);
+    };
+    const origWorkbenchQsa = workbench.querySelectorAll.bind(workbench);
+    workbench.querySelectorAll = (sel) => {
+      qsaCountOnNoise++;
+      return origWorkbenchQsa(sel);
+    };
+    docStub.querySelectorAll = (sel) => {
+      if (sel === 'button[aria-expanded="true"]') fullScanQueries++;
+      return origDocQsa(sel);
+    };
+
+    try {
+      // 1) 50 条工作台 style 变更不得触发任何 querySelectorAll 或全页扫描
+      const styleRecords = Array.from({ length: 50 }, (_, i) => ({
+        type: 'attributes',
+        attributeName: 'style',
+        target: rowChildren[i % rowChildren.length],
+      }));
+      observerInstance.cb(styleRecords);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(qsaCountOnNoise, 0, '工作台 style 噪声绝不可穿透触发工作台子树 querySelectorAll');
+      assert.equal(rowBoxQsaCalls, 0, '无活跃思考块时 style 噪声应 O(1) 早退，不得扫父容器');
+      assert.equal(fullScanQueries, 0, '工作台 style 噪声绝不可触发全页扫描');
+
+      // 2) 折叠思考块旁的 childList 变更不得误判为已展开思考块触发全页扫描
+      const toolDelta = new MockElement('span');
+      siblingCard.appendChild(toolDelta);
+      observerInstance.cb([{ type: 'childList', target: siblingCard, addedNodes: [toolDelta], removedNodes: [] }]);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(fullScanQueries, 0, '折叠态 thinking-collapsible-trigger 不得触发全页 button[aria-expanded="true"] 扫描');
+
+      // 3) 同父级下 15 条并发 childList 变更必须批内去重（rowBox 至多扫描 1 次，且已挂在 target 下的 added 子节点不重复 querySelectorAll）
+      rowBoxQsaCalls = 0;
+      const batchChildRecords = rowChildren.map((ch) => {
+        const leaf = new MockElement('span');
+        const origLeafQsa = leaf.querySelectorAll.bind(leaf);
+        leaf.querySelectorAll = (sel) => {
+          addedChildQsaCalls++;
+          return origLeafQsa(sel);
+        };
+        ch.appendChild(leaf);
+        return { type: 'childList', target: ch, addedNodes: [leaf], removedNodes: [] };
+      });
+      observerInstance.cb(batchChildRecords);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.ok(rowBoxQsaCalls <= 1, `批内共享父容器 rowBox 最多扫描 1 次（实测 ${rowBoxQsaCalls}）`);
+      assert.equal(addedChildQsaCalls, 0, '非根容器下已挂载的 added 子节点不得在 depth=0 扫描后重复 querySelectorAll');
+      assert.equal(qsaCountOnNoise, 0, 'isPageRootOrTurnList 必须在 .part / .monaco-workbench 截断，不得上爬扫描工作台');
+
+      // 4) 当 __kupaRuntime.isOwnNode 存在时直接采用其结果，不再对非插件节点二次调用 target.closest
+      let runtimeOwnCalls = 0;
+      let fallbackClosestCalls = 0;
+      const probeNode = new MockElement('div');
+      const origProbeClosest = probeNode.closest.bind(probeNode);
+      probeNode.closest = (sel) => {
+        if (sel.includes('data-kupa-own')) fallbackClosestCalls++;
+        return origProbeClosest(sel);
+      };
+      bodyEl.appendChild(probeNode);
+      const prevRuntime = sandbox.__kupaRuntime;
+      sandbox.__kupaRuntime = {
+        isOwnNode: () => {
+          runtimeOwnCalls++;
+          return false;
+        },
+      };
+      try {
+        observerInstance.cb([{ type: 'childList', target: probeNode, addedNodes: [], removedNodes: [] }]);
+      } finally {
+        sandbox.__kupaRuntime = prevRuntime;
+        probeNode.remove();
+      }
+      assert.ok(runtimeOwnCalls >= 1, '应优先调用 __kupaRuntime.isOwnNode');
+      assert.equal(fallbackClosestCalls, 0, '当 __kupaRuntime.isOwnNode 返回 false 时不得再回落执行第二次全祖先 closest()');
+    } finally {
+      docStub.querySelectorAll = origDocQsa;
+      workbench.remove();
+      collapsedSiblingHost.remove();
+    }
+  }
+
+  // 验证 3.18（P1）：流式回显有界重试上限，杜绝 120–150ms 死循环 RPC 风暴
+  {
+    const echoP0 = Object.assign(new MockElement('p'), {
+      textContent: 'Inspecting AuthTokenProvider and SessionManager initialization cleanly.',
+    });
+    const echoP1 = Object.assign(new MockElement('p'), {
+      textContent: 'Still streaming tail text while settled paragraph echoes back.',
+    });
+    const callsBeforeEcho = googleTranslateCalls;
+    forceEchoMode = true;
+    const pEcho = createThoughtBlock({
+      expanded: true,
+      triggerText: 'Thinking...',
+      blocks: [echoP0, echoP1],
+    });
+    observerInstance.cb([{ type: 'childList', target: pEcho.wrap }]);
+    await new Promise((r) => setTimeout(r, 260));
+    forceEchoMode = false;
+    const totalEchoCalls = googleTranslateCalls - callsBeforeEcho;
+    assert.ok(
+      totalEchoCalls >= 1 && totalEchoCalls <= 2,
+      `流式回显重试必须有界停止（上限 2 次），严禁无限循环（实测 ${totalEchoCalls} 次）`
+    );
+
+    pEcho.btn.setAttribute('aria-expanded', 'false');
+    pEcho.wrap.removeChild(pEcho.scrollDiv);
+    observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pEcho.btn }]);
+    await new Promise((r) => setTimeout(r, 40));
+  }
+
+  // 验证 3.19（P1）：局部 characterData 监听按块解绑（unobserveThoughtTarget）、纯中文不挂监听、关开关释放全部监听
+  {
+    const observedList = [];
+    const unobservedList = [];
+    let resetCalls = 0;
+    const origHost = sandbox.__kupaDesktopHost;
+    sandbox.__kupaDesktopHost = {
+      ...origHost,
+      observeThoughtTarget: (t) => {
+        observedList.push(t);
+        return origHost.observeThoughtTarget?.(t);
+      },
+      unobserveThoughtTarget: (t) => {
+        unobservedList.push(t);
+        return origHost.unobserveThoughtTarget?.(t);
+      },
+      resetThoughtTargets: () => {
+        resetCalls++;
+        return origHost.resetThoughtTargets?.();
+      },
+    };
+    try {
+      // 1) 纯中文思考块不挂载局部 characterData 监听
+      const pZhOnly = createThoughtBlock({
+        expanded: true,
+        triggerText: '正在思考...',
+        blocks: [Object.assign(new MockElement('p'), { textContent: '当前纯中文思考流式内容不需要触发英文翻译监听。' })],
+      });
+      observerInstance.cb([{ type: 'childList', target: pZhOnly.wrap }]);
+      await new Promise((r) => setTimeout(r, 90));
+      assert.equal(observedList.includes(pZhOnly.wrap), false, '纯中文思考块不得挂载局部 characterData 监听');
+      pZhOnly.wrap.remove();
+
+      // 2) 同时展开块 A 与块 B -> 仅收起块 B 时必须立即对其调 unobserveThoughtTarget（即便块 A 仍展开！）
+      const pObsA = createThoughtBlock({
+        expanded: true,
+        triggerText: 'Thought for 3s',
+        blocks: [Object.assign(new MockElement('p'), { textContent: 'Observer lifecycle test panel alpha remains open.' })],
+      });
+      const pObsB = createThoughtBlock({
+        expanded: true,
+        triggerText: 'Thought for 4s',
+        blocks: [Object.assign(new MockElement('p'), { textContent: 'Observer lifecycle test panel beta will collapse.' })],
+      });
+      observerInstance.cb([
+        { type: 'childList', target: pObsA.wrap },
+        { type: 'childList', target: pObsB.wrap },
+      ]);
+      await new Promise((r) => setTimeout(r, 120));
+      assert.ok(observedList.includes(pObsA.wrap) && observedList.includes(pObsB.wrap), '两个活跃英文块均应挂局部观测');
+
+      pObsB.btn.setAttribute('aria-expanded', 'false');
+      pObsB.wrap.removeChild(pObsB.scrollDiv);
+      observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pObsB.btn }]);
+      await new Promise((r) => setTimeout(r, 90));
+      assert.ok(
+        unobservedList.includes(pObsB.wrap),
+        '当块 A 仍展开时收起块 B 必须立即调用 unobserveThoughtTarget(panelB) 释放局部观测，不得等全清空'
+      );
+
+      // 3) 关闭自动翻译总开关时，仍连接的块 A 也必须释放局部监听
+      autoTranslateSetting = false;
+      await sandbox.__kupaDesktopHost.reloadState({ force: true });
+      await new Promise((r) => setTimeout(r, 40));
+      assert.ok(
+        unobservedList.includes(pObsA.wrap) || resetCalls > 0,
+        '关闭思考译中总开关时必须立即解绑所有剩余活跃思考块的局部监听'
+      );
+
+      pObsA.wrap.remove();
+      pObsB.wrap.remove();
+      autoTranslateSetting = true;
+      await sandbox.__kupaDesktopHost.reloadState({ force: true });
+      await new Promise((r) => setTimeout(r, 40));
+    } finally {
+      sandbox.__kupaDesktopHost = origHost;
+    }
+  }
+
+  // 验证 3.20（P1）：renderThoughtOverlay 读写分离（scrollTop===0 零写后回读、clientHeight 短路 getBoundingClientRect、__kdSegKey 不写 DOM 属性）
+  {
+    const pReflow = createThoughtBlock({
+      expanded: true,
+      triggerText: 'Thought for 5s',
+      blocks: [
+        Object.assign(new MockElement('p'), {
+          textContent: 'Reflow audit test verifies zero redundant layout reads after DOM writes.',
+        }),
+      ],
+    });
+    let rectCalls = 0;
+    let scrollTopWrites = 0;
+    let scrollTopReads = 0;
+    let _stVal = 0;
+    pReflow.scrollDiv.clientHeight = 140;
+    pReflow.scrollDiv.getBoundingClientRect = () => {
+      rectCalls++;
+      return { width: 400, height: 140, top: 0, left: 0, right: 400, bottom: 140 };
+    };
+    Object.defineProperty(pReflow.scrollDiv, 'scrollTop', {
+      get: () => {
+        scrollTopReads++;
+        return _stVal;
+      },
+      set: (v) => {
+        scrollTopWrites++;
+        _stVal = v;
+      },
+      configurable: true,
+    });
+    observerInstance.cb([{ type: 'childList', target: pReflow.wrap }]);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(rectCalls, 0, 'clientHeight > 0 时应直接短路，不调用 getBoundingClientRect()');
+    assert.equal(scrollTopWrites, 0, '未滚动思考块（scrollTop === 0）不得写回 scrollTop 触发同步回流');
+    const rfBody = pReflow.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
+    assert.ok(rfBody && rfBody.children[0] && typeof rfBody.children[0].__kdSegKey === 'string', '应使用内存属性 __kdSegKey 缓存段签名');
+    assert.equal(rfBody.children[0].dataset?.kdSegKey, undefined, '不得把大段源码/译文全文写入 DOM 属性 dataset.kdSegKey');
+    pReflow.btn.setAttribute('aria-expanded', 'false');
+    pReflow.wrap.removeChild(pReflow.scrollDiv);
+    observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pReflow.btn }]);
+    await new Promise((r) => setTimeout(r, 40));
+  }
+
+  // 验证 3.21：免费翻译通道异常时控制胶囊进入错误重试态，点击重试后成功译出
+  {
+    forceFailBridgeOnce = true;
+    const pFail = createThoughtBlock({
+      expanded: true,
+      triggerText: 'Thought for 6s',
+      blocks: [
+        Object.assign(new MockElement('p'), {
+          textContent: 'Bridge error recovery paragraph verifies retry button restores translation cleanly.',
+        }),
+      ],
+    });
+    observerInstance.cb([{ type: 'childList', target: pFail.wrap }]);
+    await new Promise((r) => setTimeout(r, 120));
+    const failCtrl = pFail.wrap.children.find((c) => c.getAttribute('data-kd-thought-ctrl') === '1');
+    assert.ok(failCtrl && failCtrl.textContent.includes('重试'), '通道出错后控制胶囊应停留在错误重试态');
+    const retryBtn = failCtrl.querySelectorAll('[data-kd-th-act="retry"]')[0];
+    assert.ok(retryBtn, '错误态胶囊应渲染可点击的 retry 按钮');
+    failCtrl.dispatchEvent({ type: 'click', target: retryBtn });
+    await new Promise((r) => setTimeout(r, 120));
+    const retryBody = pFail.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
+    assert.ok(retryBody && retryBody.children[0]?.textContent.includes('免费中文译:'), '点击重试后应成功译出中文');
+    pFail.wrap.remove();
   }
 
   for (const t of timers) clearTimeout(t);

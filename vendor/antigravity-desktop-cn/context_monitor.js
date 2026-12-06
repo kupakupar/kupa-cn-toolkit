@@ -36,22 +36,11 @@ function createContextMonitorService(getLsEndpointFn) {
     const DROP = Symbol('drop');
     const SUMMARY_ENTRY = sharedProjector ? sharedProjector.SUMMARY_ENTRY : Symbol('summaryEntry');
 
-    const TOKEN_GROUP_SCHEMA = {
-        name: SCALAR,
-        numTokens: SCALAR,
-        children: {
-            '*': {
-                name: SCALAR,
-                numTokens: SCALAR,
-            },
-        },
-    };
+    // buildContextBreakdown 仅消费顶层分组的 type 与 numTokens；移除未使用的 2 层嵌套 children/name/source，
+    // 防止 200+ 轮长对话投影体积线性膨胀击穿 STREAM_MAX_BYTES (4MB) 上限
     const TOP_LEVEL_TOKEN_GROUP_SCHEMA = {
-        name: SCALAR,
         type: SCALAR,
-        source: SCALAR,
         numTokens: SCALAR,
-        children: { '*': TOKEN_GROUP_SCHEMA },
     };
 
     const SUMMARY_SCHEMA = {
@@ -77,14 +66,10 @@ function createContextMonitorService(getLsEndpointFn) {
                 cacheWriteTokens: SCALAR,
             },
             chatStartMetadata: {
-                createdAt: SCALAR,
-                startStepIndex: SCALAR,
-                checkpointIndex: SCALAR,
                 contextWindowMetadata: {
                     estimatedTokensUsed: SCALAR,
                     maxContextTokens: SCALAR,
                     tokenBreakdown: {
-                        totalTokens: SCALAR,
                         groups: { '*': TOP_LEVEL_TOKEN_GROUP_SCHEMA },
                     },
                 },
@@ -114,8 +99,108 @@ function createContextMonitorService(getLsEndpointFn) {
 
     const STREAM_MAX_BYTES = 4 * 1024 * 1024;
     const STREAM_MAX_DEPTH = 64;
-    const JSON_ESCAPE_CHARS = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
-    const JSON_NUMBER_RE = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
+    const INVALID_PRIM = Symbol('invalidPrim');
+    const STAGE_VALUE = 1;
+    const STAGE_VALUE_OR_END = 2;
+    const STAGE_KEY = 3;
+    const STAGE_KEY_OR_END = 4;
+    const STAGE_COLON = 5;
+    const STAGE_COMMA_OR_END = 6;
+
+    function isPrimCharCode(c) {
+        return (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 45 || c === 43 || c === 46;
+    }
+
+    function isPrimStartCode(c) {
+        return (c >= 48 && c <= 57) || c === 45 || c === 116 || c === 102 || c === 110;
+    }
+
+    function hexDigitValue(c) {
+        if (c >= 48 && c <= 57) return c - 48;
+        if (c >= 97 && c <= 102) return c - 87;
+        if (c >= 65 && c <= 70) return c - 55;
+        return -1;
+    }
+
+    function isValidJsonNumberRange(s, start, end) {
+        let i = start;
+        if (i >= end) return false;
+        if (s.charCodeAt(i) === 45) {
+            i++;
+            if (i >= end) return false;
+        }
+        const first = s.charCodeAt(i);
+        if (first === 48) {
+            i++;
+        } else if (first >= 49 && first <= 57) {
+            i++;
+            while (i < end) {
+                const c = s.charCodeAt(i);
+                if (c < 48 || c > 57) break;
+                i++;
+            }
+        } else {
+            return false;
+        }
+        if (i < end && s.charCodeAt(i) === 46) {
+            i++;
+            if (i >= end) return false;
+            const d = s.charCodeAt(i);
+            if (d < 48 || d > 57) return false;
+            i++;
+            while (i < end) {
+                const c = s.charCodeAt(i);
+                if (c < 48 || c > 57) break;
+                i++;
+            }
+        }
+        if (i < end) {
+            const e = s.charCodeAt(i);
+            if (e === 101 || e === 69) {
+                i++;
+                if (i < end) {
+                    const sign = s.charCodeAt(i);
+                    if (sign === 43 || sign === 45) i++;
+                }
+                if (i >= end) return false;
+                const d = s.charCodeAt(i);
+                if (d < 48 || d > 57) return false;
+                i++;
+                while (i < end) {
+                    const c = s.charCodeAt(i);
+                    if (c < 48 || c > 57) break;
+                    i++;
+                }
+            }
+        }
+        return i === end;
+    }
+
+    function parseOrValidatePrimitiveRange(s, start, end, keep) {
+        const len = end - start;
+        if (len <= 0 || len > 1024) return INVALID_PRIM;
+        const c0 = s.charCodeAt(start);
+        if (c0 === 116) {
+            if (len === 4 && s.charCodeAt(start + 1) === 114 && s.charCodeAt(start + 2) === 117 && s.charCodeAt(start + 3) === 101) {
+                return keep ? true : DROP;
+            }
+            return INVALID_PRIM;
+        }
+        if (c0 === 102) {
+            if (len === 5 && s.charCodeAt(start + 1) === 97 && s.charCodeAt(start + 2) === 108 && s.charCodeAt(start + 3) === 115 && s.charCodeAt(start + 4) === 101) {
+                return keep ? false : DROP;
+            }
+            return INVALID_PRIM;
+        }
+        if (c0 === 110) {
+            if (len === 4 && s.charCodeAt(start + 1) === 117 && s.charCodeAt(start + 2) === 108 && s.charCodeAt(start + 3) === 108) {
+                return keep ? null : DROP;
+            }
+            return INVALID_PRIM;
+        }
+        if (!isValidJsonNumberRange(s, start, end)) return INVALID_PRIM;
+        return keep ? Number(s.slice(start, end)) : DROP;
+    }
 
     /** 创建按白名单裁剪字段的流式 JSON 解析器，防止长对话 RPC 响应占满内存 */
     function createRpcJsonFilter(rootSchema = RPC_PROJECTION_SCHEMA, maxBytes = STREAM_MAX_BYTES) {
@@ -127,8 +212,15 @@ function createContextMonitorService(getLsEndpointFn) {
                 valCap: 4096,
             });
         }
-        const frames = [];
-        let activeToken = null;
+        const framePool = [];
+        let depth = 0;
+        let tkKind = 0;
+        let tkIsKey = false;
+        let tkKeep = false;
+        let tkBuf = '';
+        let tkTruncated = false;
+        let tkEsc = 0;
+        let tkHexVal = 0;
         let rootValue;
         let completed = false;
         let retainedBytes = 0;
@@ -142,36 +234,37 @@ function createContextMonitorService(getLsEndpointFn) {
             if (retainedBytes > maxBytes) raise('RPC 响应投影体积超出内存上限');
         };
 
-        const topFrame = () => frames[frames.length - 1];
-
         const resolveSlotSchema = () => {
-            const top = topFrame();
-            if (!top) return rootSchema;
-            if (top.schema === SUMMARIES_MAP_SCHEMA) {
-                return !top.isArray && UUID_RE.test(top.field || '') ? top.schema[SUMMARY_ENTRY] : undefined;
+            if (depth === 0) return rootSchema;
+            const top = framePool[depth - 1];
+            const schema = top.schema;
+            if (!schema) return undefined;
+            if (top.isSummaryMap) {
+                return top.field && UUID_RE.test(top.field) ? schema[SUMMARY_ENTRY] : undefined;
             }
             const lookupKey = top.isArray ? '*' : top.field;
-            return top.schema && typeof top.schema === 'object' && Object.prototype.hasOwnProperty.call(top.schema, lookupKey)
-                ? top.schema[lookupKey]
+            return typeof schema === 'object' && Object.prototype.hasOwnProperty.call(schema, lookupKey)
+                ? schema[lookupKey]
                 : undefined;
         };
 
         const canReadValue = () => {
-            const top = topFrame();
-            return top ? (top.stage === 'value' || top.stage === 'valueOrEnd') : !completed;
+            if (depth === 0) return !completed;
+            const stage = framePool[depth - 1].stage;
+            return stage === STAGE_VALUE || stage === STAGE_VALUE_OR_END;
         };
 
         const commitValue = (val) => {
-            const top = topFrame();
-            if (!top) {
+            if (depth === 0) {
                 if (completed) raise();
                 rootValue = val;
                 completed = true;
                 return;
             }
-            if (top.stage !== 'value' && top.stage !== 'valueOrEnd') raise();
+            const top = framePool[depth - 1];
+            if (top.stage !== STAGE_VALUE && top.stage !== STAGE_VALUE_OR_END) raise();
             if (val !== DROP && top.target) {
-                addCost(32 + (top.schema === SUMMARIES_MAP_SCHEMA ? top.field.length * 2 : 0));
+                addCost(32 + (top.isSummaryMap && top.field ? top.field.length * 2 : 0));
                 if (top.isArray) {
                     top.target.push(val);
                 } else {
@@ -183,167 +276,226 @@ function createContextMonitorService(getLsEndpointFn) {
                     });
                 }
             }
-            top.stage = 'commaOrEnd';
+            top.stage = STAGE_COMMA_OR_END;
             top.field = null;
         };
 
-        const appendStringChunk = (text) => {
-            const tk = activeToken;
-            if (!tk.isKey && tk.schema !== SCALAR && tk.schema !== DURATION) return;
-            if (tk.truncated) return;
-            tk.buf += text;
-            const cap = tk.isKey ? 1024 : 4096;
-            if (tk.buf.length > cap) {
-                tk.buf = tk.isKey ? '' : tk.buf.slice(0, cap);
-                tk.truncated = true;
+        const appendStringSlice = (chunk, start, end) => {
+            if (!tkKeep || tkTruncated) return;
+            const cap = tkIsKey ? 1024 : 4096;
+            const segLen = end - start;
+            const remain = cap - tkBuf.length;
+            if (segLen > remain) {
+                tkBuf = tkIsKey ? '' : tkBuf + chunk.slice(start, start + remain);
+                tkTruncated = true;
+            } else if (tkBuf.length === 0) {
+                tkBuf = chunk.slice(start, end);
+            } else {
+                tkBuf += chunk.slice(start, end);
             }
         };
 
+        const appendStringChar = (ch) => {
+            if (!tkKeep || tkTruncated) return;
+            const cap = tkIsKey ? 1024 : 4096;
+            if (tkBuf.length >= cap) {
+                if (tkIsKey) tkBuf = '';
+                tkTruncated = true;
+                return;
+            }
+            tkBuf += ch;
+        };
+
         const closeString = () => {
-            const tk = activeToken;
-            activeToken = null;
-            if (tk.isKey) {
-                const top = topFrame();
-                top.field = tk.truncated
-                    ? null
-                    : (top.schema === SUMMARIES_MAP_SCHEMA && UUID_RE.test(tk.buf) ? tk.buf.toLowerCase() : tk.buf);
-                top.stage = 'colon';
+            tkKind = 0;
+            if (tkIsKey) {
+                const top = framePool[depth - 1];
+                if (tkKeep && !tkTruncated) {
+                    top.field = top.isSummaryMap && UUID_RE.test(tkBuf) ? tkBuf.toLowerCase() : tkBuf;
+                } else {
+                    top.field = null;
+                }
+                tkBuf = '';
+                top.stage = STAGE_COLON;
                 return;
             }
             let out = DROP;
-            if (tk.schema === SCALAR || tk.schema === DURATION) {
-                out = tk.buf;
+            if (tkKeep) {
+                out = tkBuf;
                 addCost(out.length * 2);
             }
+            tkBuf = '';
             commitValue(out);
         };
 
         const closePrimitive = () => {
-            const tk = activeToken;
-            activeToken = null;
-            if (!JSON_NUMBER_RE.test(tk.buf)) raise();
-            const parsed = JSON.parse(tk.buf);
-            commitValue(tk.schema === SCALAR || tk.schema === DURATION ? parsed : DROP);
+            const buf = tkBuf;
+            const keep = tkKeep;
+            tkKind = 0;
+            tkBuf = '';
+            const parsed = parseOrValidatePrimitiveRange(buf, 0, buf.length, keep);
+            if (parsed === INVALID_PRIM) raise();
+            commitValue(parsed);
         };
 
-        const onDelimiter = (ch) => {
-            const top = topFrame();
-            if (ch === '{' || ch === '[') {
-                if (!canReadValue() || frames.length >= STREAM_MAX_DEPTH) raise();
-                const isArray = ch === '[';
+        const onDelimiterCode = (c) => {
+            const top = depth > 0 ? framePool[depth - 1] : null;
+            if (c === 123 || c === 91) {
+                if (!canReadValue() || depth >= STREAM_MAX_DEPTH) raise();
+                const isArray = c === 91;
                 const raw = resolveSlotSchema();
                 const schema = !isArray && raw === DURATION ? DURATION_OBJECT_SCHEMA : raw;
+                const isSummaryMap = !isArray && schema === SUMMARIES_MAP_SCHEMA;
                 const keep = typeof schema === 'object' && schema !== null && (!isArray || schema !== SUMMARIES_MAP_SCHEMA);
                 const target = keep ? (isArray ? [] : {}) : null;
                 if (target) addCost(64);
-                frames.push({
-                    schema,
-                    isArray,
-                    target,
-                    field: null,
-                    stage: isArray ? 'valueOrEnd' : 'keyOrEnd',
-                });
+                let frame = framePool[depth];
+                if (!frame) {
+                    frame = { schema: undefined, isArray: false, isSummaryMap: false, target: null, field: null, stage: 0 };
+                    framePool[depth] = frame;
+                }
+                frame.schema = schema;
+                frame.isArray = isArray;
+                frame.isSummaryMap = isSummaryMap;
+                frame.target = target;
+                frame.field = null;
+                frame.stage = isArray ? STAGE_VALUE_OR_END : STAGE_KEY_OR_END;
+                depth++;
                 return;
             }
-            if (ch === '}' || ch === ']') {
-                const emptyStage = top && (top.isArray ? 'valueOrEnd' : 'keyOrEnd');
-                if (!top || top.isArray !== (ch === ']') || (top.stage !== 'commaOrEnd' && top.stage !== emptyStage)) {
+            if (c === 125 || c === 93) {
+                const emptyStage = top && (top.isArray ? STAGE_VALUE_OR_END : STAGE_KEY_OR_END);
+                if (!top || top.isArray !== (c === 93) || (top.stage !== STAGE_COMMA_OR_END && top.stage !== emptyStage)) {
                     raise();
                 }
-                frames.pop();
-                commitValue(top.target || DROP);
+                const outTarget = top.target;
+                top.schema = undefined;
+                top.target = null;
+                top.field = null;
+                depth--;
+                commitValue(outTarget || DROP);
                 return;
             }
-            if (ch === ':') {
-                if (!top || top.isArray || top.stage !== 'colon') raise();
-                top.stage = 'value';
+            if (c === 58) {
+                if (!top || top.isArray || top.stage !== STAGE_COLON) raise();
+                top.stage = STAGE_VALUE;
                 return;
             }
-            if (ch === ',') {
-                if (!top || top.stage !== 'commaOrEnd') raise();
-                top.stage = top.isArray ? 'value' : 'key';
+            if (c === 44) {
+                if (!top || top.stage !== STAGE_COMMA_OR_END) raise();
+                top.stage = top.isArray ? STAGE_VALUE : STAGE_KEY;
                 return;
             }
             raise();
         };
 
-        const STR_CTRL_SCAN_RE = /["\\\x00-\x1f]/g;
-
         return {
             write(chunk) {
+                const len = chunk.length;
                 let pos = 0;
-                while (pos < chunk.length) {
-                    const tk = activeToken;
-                    if (tk && tk.kind === 'str') {
-                        if (tk.esc === 1) {
-                            const ch = chunk[pos++];
-                            if (ch === 'u') { tk.esc = 2; tk.hex = ''; continue; }
-                            const mapped = JSON_ESCAPE_CHARS[ch];
-                            if (mapped === undefined) raise();
-                            appendStringChunk(mapped);
-                            tk.esc = 0;
+                while (pos < len) {
+                    if (tkKind === 1) {
+                        if (tkEsc === 1) {
+                            const c = chunk.charCodeAt(pos++);
+                            if (c === 117) { tkEsc = 2; tkHexVal = 0; continue; }
+                            let mapped;
+                            switch (c) {
+                                case 34: mapped = '"'; break;
+                                case 92: mapped = '\\'; break;
+                                case 47: mapped = '/'; break;
+                                case 98: mapped = '\b'; break;
+                                case 102: mapped = '\f'; break;
+                                case 110: mapped = '\n'; break;
+                                case 114: mapped = '\r'; break;
+                                case 116: mapped = '\t'; break;
+                                default: raise();
+                            }
+                            if (tkKeep && !tkTruncated) appendStringChar(mapped);
+                            tkEsc = 0;
                             continue;
                         }
-                        if (tk.esc === 2) {
-                            const ch = chunk[pos++];
-                            if (!/[0-9a-f]/i.test(ch)) raise();
-                            tk.hex += ch;
-                            if (tk.hex.length === 4) {
-                                appendStringChunk(String.fromCharCode(parseInt(tk.hex, 16)));
-                                tk.esc = 0;
+                        if (tkEsc >= 2) {
+                            const hv = hexDigitValue(chunk.charCodeAt(pos++));
+                            if (hv < 0) raise();
+                            if (tkKeep && !tkTruncated) tkHexVal = (tkHexVal << 4) | hv;
+                            if (tkEsc === 5) {
+                                if (tkKeep && !tkTruncated) appendStringChar(String.fromCharCode(tkHexVal));
+                                tkEsc = 0;
+                            } else {
+                                tkEsc++;
                             }
                             continue;
                         }
-                        STR_CTRL_SCAN_RE.lastIndex = pos;
-                        const hit = STR_CTRL_SCAN_RE.exec(chunk);
-                        const segEnd = hit ? hit.index : chunk.length;
-                        if ((tk.isKey || tk.schema === SCALAR || tk.schema === DURATION) && !tk.truncated && segEnd > pos) {
-                            appendStringChunk(chunk.slice(pos, segEnd));
+                        const segStart = pos;
+                        while (pos < len) {
+                            const c = chunk.charCodeAt(pos);
+                            if (c === 34 || c === 92 || c < 32) break;
+                            pos++;
                         }
-                        pos = segEnd;
-                        if (!hit) continue;
-                        const ctrl = chunk[pos++];
-                        if (ctrl === '"') closeString();
-                        else if (ctrl === '\\') tk.esc = 1;
+                        if (tkKeep && !tkTruncated && pos > segStart) {
+                            appendStringSlice(chunk, segStart, pos);
+                        }
+                        if (pos >= len) continue;
+                        const ctrl = chunk.charCodeAt(pos++);
+                        if (ctrl === 34) closeString();
+                        else if (ctrl === 92) tkEsc = 1;
                         else raise();
                         continue;
                     }
-                    if (tk && tk.kind === 'prim') {
+                    if (tkKind === 2) {
                         const start = pos;
-                        while (pos < chunk.length && /[a-zA-Z0-9+\-.]/.test(chunk[pos])) pos++;
-                        tk.buf += chunk.slice(start, pos);
-                        if (tk.buf.length > 1024) raise();
-                        if (pos < chunk.length) closePrimitive();
+                        while (pos < len && isPrimCharCode(chunk.charCodeAt(pos))) pos++;
+                        if (pos > start) {
+                            tkBuf += chunk.slice(start, pos);
+                            if (tkBuf.length > 1024) raise();
+                        }
+                        if (pos < len) closePrimitive();
                         continue;
                     }
-                    const ch = chunk[pos++];
-                    if (ch === ' ' || ch === '\r' || ch === '\n' || ch === '\t') continue;
-                    if (ch === '"') {
-                        const top = topFrame();
-                        const isKey = Boolean(top && !top.isArray && (top.stage === 'key' || top.stage === 'keyOrEnd'));
+                    const c = chunk.charCodeAt(pos++);
+                    if (c === 32 || c === 10 || c === 13 || c === 9) continue;
+                    if (c === 34) {
+                        const top = depth > 0 ? framePool[depth - 1] : null;
+                        const isKey = Boolean(top && !top.isArray && (top.stage === STAGE_KEY || top.stage === STAGE_KEY_OR_END));
                         if (!isKey && !canReadValue()) raise();
-                        activeToken = {
-                            kind: 'str',
-                            isKey,
-                            schema: isKey ? null : resolveSlotSchema(),
-                            buf: '',
-                            truncated: false,
-                            esc: 0,
-                            hex: '',
-                        };
+                        tkKind = 1;
+                        tkIsKey = isKey;
+                        if (isKey) {
+                            tkKeep = Boolean(top.schema);
+                        } else {
+                            const slotSchema = resolveSlotSchema();
+                            tkKeep = slotSchema === SCALAR || slotSchema === DURATION;
+                        }
+                        tkBuf = '';
+                        tkTruncated = false;
+                        tkEsc = 0;
+                        tkHexVal = 0;
                         continue;
                     }
-                    if (ch === '{' || ch === '}' || ch === '[' || ch === ']' || ch === ':' || ch === ',') {
-                        onDelimiter(ch);
+                    if (c === 123 || c === 125 || c === 91 || c === 93 || c === 58 || c === 44) {
+                        onDelimiterCode(c);
                         continue;
                     }
-                    if (!canReadValue() || !/[tfn\d-]/.test(ch)) raise();
-                    activeToken = { kind: 'prim', schema: resolveSlotSchema(), buf: ch };
+                    if (!canReadValue() || !isPrimStartCode(c)) raise();
+                    const start = pos - 1;
+                    while (pos < len && isPrimCharCode(chunk.charCodeAt(pos))) pos++;
+                    const slotSchema = resolveSlotSchema();
+                    const keep = slotSchema === SCALAR || slotSchema === DURATION;
+                    if (pos < len) {
+                        const parsed = parseOrValidatePrimitiveRange(chunk, start, pos, keep);
+                        if (parsed === INVALID_PRIM) raise();
+                        commitValue(parsed);
+                    } else {
+                        if (pos - start > 1024) raise();
+                        tkKind = 2;
+                        tkKeep = keep;
+                        tkBuf = chunk.slice(start, pos);
+                    }
                 }
             },
             finish() {
-                if (activeToken && activeToken.kind === 'prim') closePrimitive();
-                if (activeToken || frames.length || !completed || !rootValue || typeof rootValue !== 'object') {
+                if (tkKind === 2) closePrimitive();
+                if (tkKind !== 0 || depth !== 0 || !completed || !rootValue || typeof rootValue !== 'object') {
                     raise();
                 }
                 return rootValue;
@@ -794,7 +946,14 @@ function createContextMonitorService(getLsEndpointFn) {
         return summariesCache.pending;
     }
 
-    async function fetchLatestChatModel(endpoint, cascadeId, startOffset, initialChat, initialCacheSlots, initialSpeedSlots, modelCatalog) {
+    const GENERATOR_PAGE_MIN_FULL = 50;
+
+    function hasContextTokens(chatModel) {
+        const ctxMeta = chatModel && chatModel.chatStartMetadata && chatModel.chatStartMetadata.contextWindowMetadata;
+        return Boolean(ctxMeta && typeof ctxMeta === 'object' && parseNonNegInt(ctxMeta.estimatedTokensUsed) !== null);
+    }
+
+    async function fetchLatestChatModel(endpoint, cascadeId, startOffset, initialChat, initialCacheSlots, initialSpeedSlots, isIncremental = false) {
         let offset = startOffset;
         let latestChat = initialChat || null;
         const cacheSlots = Array.isArray(initialCacheSlots) ? initialCacheSlots.slice(0, startOffset) : [];
@@ -815,7 +974,7 @@ function createContextMonitorService(getLsEndpointFn) {
             for (let i = 0; i < items.length; i++) {
                 const chat = items[i] && items[i].chatModel;
                 if (chat) {
-                    if (buildContextMetrics(chat, modelCatalog) || !latestChat) {
+                    if (hasContextTokens(chat) || !latestChat) {
                         latestChat = chat;
                     }
                     cacheSlots[offset + i] = readCacheSlot(chat.usage);
@@ -826,6 +985,10 @@ function createContextMonitorService(getLsEndpointFn) {
                 }
             }
             offset += items.length;
+            // 增量续读或非满页尾页（<50）直接结束循环，消除恒定多发的尾部空页 RPC
+            if (items.length < GENERATOR_PAGE_MIN_FULL && (isIncremental || pageIdx > 0)) {
+                break;
+            }
         }
         cacheSlots.length = offset;
         speedSlots.length = offset;
@@ -951,22 +1114,18 @@ function createContextMonitorService(getLsEndpointFn) {
         const cached = sessionCache.get(id);
         const now = Date.now();
         if (cached && cached.endpointKey === endpoint.key && !force && cached.mark === mark) {
-            const ttl = settled ? 10000 : 1200;
+            const ttl = settled ? 60000 : 1200;
             if (now - cached.verifiedAt < ttl) {
                 return cached.payload;
             }
         }
 
-        // force=true 仅绕过 verifiedAt 静默缓存，仍保留增量游标（若轨迹回退则由下方 scan.emptyAtStart 自动全量兜底）
+        // force=true 及 WAITING_FOR_USER/IDLE -> RUNNING 状态恢复均保留增量游标；
+        // 仅当 stepCount/lastInputIdx 明显回退，或下方 scan.emptyAtStart 探测到轨迹截断时才回退全量兜底
         const canIncremental = Boolean(
             cached &&
             cached.endpointKey === endpoint.key &&
             cached.offset > 0 &&
-            (
-                (stepCount !== null && cached.stepCount !== null && stepCount > cached.stepCount) ||
-                !cached.settled ||
-                cached.mark === mark
-            ) &&
             (stepCount === null || cached.stepCount === null || stepCount >= cached.stepCount) &&
             (lastInputIdx === null || cached.lastInputIdx === null || lastInputIdx >= cached.lastInputIdx)
         );
@@ -979,12 +1138,13 @@ function createContextMonitorService(getLsEndpointFn) {
                 canIncremental ? Math.max(0, cached.offset - 1) : 0,
                 canIncremental ? cached.lastChat : null,
                 canIncremental ? cached.cacheSlots : null,
-                canIncremental ? cached.speedSlots : null
+                canIncremental ? cached.speedSlots : null,
+                canIncremental
             ),
         ]);
         let scan = initialScan;
         if (scan.emptyAtStart) {
-            scan = await fetchLatestChatModel(endpoint, id, 0, null, null, null, modelCatalog);
+            scan = await fetchLatestChatModel(endpoint, id, 0, null, null, null, false);
         }
 
         const context = buildContextMetrics(scan.latestChat, modelCatalog);
@@ -1310,6 +1470,11 @@ function rendererBootstrap() {
             return candidates;
         }
 
+        const SUBPANE_BOUNDARY_SEL =
+            '[data-testid="side-question-tab-content"],[data-media-drop-scope="subpane"],aside,[role="tabpanel"],[data-pane-id]';
+        const SUB_CONV_SEL =
+            '[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"]';
+
         function resolveConversationId(comp) {
             if (!comp || !comp.box || !comp.box.isConnected) return null;
             const readValidId = (el) => {
@@ -1318,30 +1483,30 @@ function rendererBootstrap() {
                 return UUID_RE.test(val || '') ? val.toLowerCase() : null;
             };
 
-            let branch = null;
-            for (let el = comp.box, hops = 0; el && el !== document.body && hops < 28; branch = el, el = el.parentElement, hops++) {
-                if (el.matches('[data-testid="conversation-view"]')) {
+            // 阶段 1：纯沿 parentElement 做 O(depth) 属性匹配，零 isVisible 回流、零兄弟子树扫描
+            let boundaryEl = null;
+            for (let el = comp.box, hops = 0; el && el !== document.body && hops < 28; el = el.parentElement, hops++) {
+                if (el.matches?.('[data-testid="conversation-view"]')) {
                     return readValidId(el);
                 }
                 const direct = readValidId(el);
                 if (direct) return direct;
+                if (el.matches?.(SUBPANE_BOUNDARY_SEL)) {
+                    boundaryEl = el;
+                    break;
+                }
+            }
 
-                // 子代理或侧边问答标签页中，对话区通常是输入框父级容器的兄弟分支
-                if (branch) {
-                    for (const sibling of el.children) {
-                        if (sibling === branch || sibling.contains(comp.box)) continue;
-                        if (!isVisible(sibling)) continue;
-                        const subView = sibling.matches('[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"]')
-                            ? sibling
-                            : sibling.querySelector('[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"]');
-                        if (subView && isVisible(subView)) {
-                            return readValidId(subView);
-                        }
-                    }
+            // 阶段 2：仅在子代理/侧边问答子面板边界未命中直系 ID 时，在该子面板内做一次定向查询
+            if (boundaryEl) {
+                const subViews = boundaryEl.querySelectorAll(SUB_CONV_SEL);
+                for (let i = 0; i < subViews.length; i++) {
+                    const subView = subViews[i];
+                    if (subView.contains(comp.box)) continue;
+                    if (!isVisible(subView)) continue;
+                    return readValidId(subView);
                 }
-                if (el.matches('[data-testid="side-question-tab-content"],[data-media-drop-scope="subpane"],aside,[role="tabpanel"],[data-pane-id]')) {
-                    return null;
-                }
+                return null;
             }
 
             const pathMatch = location.pathname.match(/\/c\/([0-9a-f-]{36})/i);
@@ -2425,6 +2590,8 @@ function rendererBootstrap() {
                 latestPayload: null,
                 lastFetchAt: 0,
                 lastToolbarWidth: -1,
+                lastBadgeSig: '',
+                lastCardSig: '',
                 isFetching: false,
                 fetchEpoch: 0,
                 resizeObserver: null,
@@ -2504,7 +2671,6 @@ function rendererBootstrap() {
                     activeInst = inst;
                     activeAnchor = anchorName;
                     hoverOpen = true;
-                    renderPortalCard(inst);
                     updateCardVisibility();
                 }, switchingOpen ? 90 : 200);
             });
@@ -2523,7 +2689,6 @@ function rendererBootstrap() {
                     activeInst = inst;
                     activeAnchor = anchorName;
                     pinnedOpen = true;
-                    renderPortalCard(inst);
                 }
                 updateCardVisibility();
             });
@@ -3112,10 +3277,24 @@ function rendererBootstrap() {
             }
         }
 
+        function computeCardSig(inst, dark) {
+            const payload = inst && inst.latestPayload;
+            let payloadStr = 'null';
+            if (payload) {
+                try {
+                    payloadStr = JSON.stringify(payload);
+                } catch {
+                    payloadStr = String(Date.now());
+                }
+            }
+            return `${dark ? 1 : 0}|${activeAnchor}|${breakdownOpen ? 1 : 0}|${payloadStr}`;
+        }
+
         function renderPortalCard(inst) {
             ensureCardPortal();
             if (!cardPortal || !cardRoot || !inst) return;
             const dark = detectDarkTheme(inst.box);
+            inst.lastCardSig = computeCardSig(inst, dark);
             const payload = inst.latestPayload;
             const { ctx, hasRatio, ratio, clampedRatio, level, badgeText } = computeStatusState(payload);
             const anchor = getActiveAnchorTrigger();
@@ -3185,42 +3364,62 @@ function rendererBootstrap() {
             const payload = inst.latestPayload;
             const { hasRatio, ratio, clampedRatio, level } = computeStatusState(payload);
             const isRunning = Boolean(payload && payload.running);
-
-            host.setAttribute('data-theme', dark ? 'dark' : 'light');
-            host.setAttribute('data-level', level);
-
-            const miniArc = root.getElementById('mini-arc');
-            if (miniArc) {
-                miniArc.setAttribute('stroke-dasharray', `${RING_C.toFixed(2)}`);
-                miniArc.setAttribute('stroke-dashoffset', `${(RING_C * (1 - clampedRatio)).toFixed(2)}`);
-            }
-
             const pctShort = hasRatio ? `${Math.round(ratio * 100)}%` : '--';
             const pctDetail = hasRatio ? `${(ratio * 100).toFixed(1)}%` : '--';
-            root.getElementById('mini-pct').textContent = pctShort;
-            root.getElementById('ctx-trigger').setAttribute(
-                'aria-label',
-                hasRatio ? `上下文窗口占用 ${pctDetail}` : '上下文窗口待采样'
-            );
-
+            const dashOffset = (RING_C * (1 - clampedRatio)).toFixed(2);
             const speedView = formatSpeedView(payload && payload.speed, isRunning);
             const hideSpeed = Boolean(!isRunning && !speedView.hasTps);
-            speedHost.setAttribute('data-theme', dark ? 'dark' : 'light');
-            speedHost.setAttribute('data-running', String(isRunning));
-            speedHost.setAttribute('data-has-speed', String(speedView.hasTps));
-            speedHost.setAttribute('data-empty', String(hideSpeed));
-            const speedNumEl = speedRoot.getElementById('speed-num');
-            const speedUnitEl = speedRoot.getElementById('speed-unit');
-            const speedBtnEl = speedRoot.getElementById('speed-trigger');
-            speedNumEl.textContent = speedView.compactNum;
-            speedUnitEl.hidden = !speedView.showUnit;
-            speedBtnEl.removeAttribute('title');
-            speedBtnEl.setAttribute('aria-label', speedView.pillTitle);
 
-            fitInstanceLayout(inst);
+            // 展示签名 Diff：轮询返回无变化 payload 时跳过重复属性写入与 fitInstanceLayout 回流
+            const badgeSig = `${dark ? 1 : 0}|${level}|${dashOffset}|${pctShort}|${pctDetail}|${isRunning ? 1 : 0}|${hideSpeed ? 1 : 0}|${speedView.compactNum}|${speedView.showUnit ? 1 : 0}|${speedView.hasTps ? 1 : 0}|${speedView.pillTitle}`;
+            if (inst.lastBadgeSig !== badgeSig || inst.lastToolbarWidth < 0) {
+                inst.lastBadgeSig = badgeSig;
+                const themeVal = dark ? 'dark' : 'light';
+                setAttrIfChanged(host, 'data-theme', themeVal);
+                setAttrIfChanged(host, 'data-level', level);
+
+                const miniArc = root.getElementById('mini-arc');
+                if (miniArc) {
+                    setAttrIfChanged(miniArc, 'stroke-dashoffset', dashOffset);
+                }
+
+                const miniPctEl = root.getElementById('mini-pct');
+                if (miniPctEl && miniPctEl.textContent !== pctShort) {
+                    miniPctEl.textContent = pctShort;
+                }
+                setAttrIfChanged(
+                    root.getElementById('ctx-trigger'),
+                    'aria-label',
+                    hasRatio ? `上下文窗口占用 ${pctDetail}` : '上下文窗口待采样'
+                );
+
+                setAttrIfChanged(speedHost, 'data-theme', themeVal);
+                setAttrIfChanged(speedHost, 'data-running', String(isRunning));
+                setAttrIfChanged(speedHost, 'data-has-speed', String(speedView.hasTps));
+                setAttrIfChanged(speedHost, 'data-empty', String(hideSpeed));
+                const speedNumEl = speedRoot.getElementById('speed-num');
+                const speedUnitEl = speedRoot.getElementById('speed-unit');
+                const speedBtnEl = speedRoot.getElementById('speed-trigger');
+                if (speedNumEl.textContent !== speedView.compactNum) {
+                    speedNumEl.textContent = speedView.compactNum;
+                }
+                if (speedUnitEl.hidden !== !speedView.showUnit) {
+                    speedUnitEl.hidden = !speedView.showUnit;
+                }
+                if (speedBtnEl.hasAttribute('title')) {
+                    speedBtnEl.removeAttribute('title');
+                }
+                setAttrIfChanged(speedBtnEl, 'aria-label', speedView.pillTitle);
+
+                fitInstanceLayout(inst);
+            }
+
             if (inst === activeInst && (pinnedOpen || hoverOpen)) {
-                renderPortalCard(inst);
-                positionCard();
+                const nextCardSig = computeCardSig(inst, dark);
+                if (inst.lastCardSig !== nextCardSig) {
+                    renderPortalCard(inst);
+                    positionCard();
+                }
             }
         }
 
@@ -3292,6 +3491,8 @@ function rendererBootstrap() {
                     inst.latestPayload = nextId ? (convPayloadCache.get(nextId) || null) : null;
                     inst.lastFetchAt = 0;
                     inst.lastToolbarWidth = -1;
+                    inst.lastBadgeSig = '';
+                    inst.lastCardSig = '';
                     inst.isFetching = false;
                     renderInstance(inst);
                     void refreshInstance(inst, true);
@@ -3317,10 +3518,12 @@ function rendererBootstrap() {
 
         function isOwnUiTarget(target) {
             if (!target) return false;
-            if (window.__kupaRuntime?.isOwnNode && window.__kupaRuntime.isOwnNode(target)) return true;
             const el = target.nodeType === 1 ? target : target.parentElement;
             if (!el) return false;
             if (el.id === NATIVE_HIDE_STYLE_ID) return true;
+            if (window.__kupaRuntime && typeof window.__kupaRuntime.isOwnNode === 'function') {
+                return Boolean(window.__kupaRuntime.isOwnNode(el));
+            }
             if (el.closest && el.closest('[data-kupa-own="1"], [data-kupa-prompt-ghost="1"], [data-kupa-quota-badge], #kupa-quota-popover-host')) return true;
             if (cardPortal && (el === cardPortal || cardPortal.contains(el))) return true;
             for (const inst of instances.values()) {
@@ -3350,6 +3553,15 @@ function rendererBootstrap() {
             );
         }
 
+        function allIgnoredNodes(nodeList) {
+            if (!nodeList || nodeList.length === 0) return true;
+            for (let i = 0; i < nodeList.length; i++) {
+                const n = nodeList[i];
+                if (!isOwnUiTarget(n) && !isFloatingPopoverNode(n)) return false;
+            }
+            return true;
+        }
+
         const ATTR_RELEVANT_CONTAINER_SEL =
             '[data-testid="agent-input-box"], [data-testid="conversation-view"], [data-testid="subagent-tab-conversation"], [role="tabpanel"], .agy-composer-footer';
 
@@ -3357,28 +3569,41 @@ function rendererBootstrap() {
             if (destroyed) return;
             let relevant = false;
             let urgent = false;
-            for (const r of records) {
+            for (let idx = 0; idx < records.length; idx++) {
+                const r = records[idx];
                 const el = r?.target?.nodeType === 1 ? r.target : r?.target?.parentElement;
-                if (!el || isOwnUiTarget(el) || isNoisyChatTarget(el)) continue;
-                if (
-                    r.type === 'attributes' &&
-                    (r.attributeName === 'class' || r.attributeName === 'style') &&
-                    el !== document.documentElement &&
-                    el !== document.body &&
-                    !el.matches?.(ATTR_RELEVANT_CONTAINER_SEL)
-                ) {
-                    continue;
-                }
-                if (r.type === 'childList') {
-                    const added = r.addedNodes || [];
-                    const removed = r.removedNodes || [];
-                    const changed = [...Array.from(added), ...Array.from(removed)];
-                    if (changed.length > 0 && changed.every((n) => isOwnUiTarget(n) || isFloatingPopoverNode(n))) {
+                if (!el) continue;
+
+                // O(1) class/style 白名单过滤前置，在调用 closest() 前直接过滤 99% 无关属性噪声
+                if (r.type === 'attributes') {
+                    const attr = r.attributeName;
+                    if ((attr === 'class' || attr === 'style') && !el.matches?.(ATTR_RELEVANT_CONTAINER_SEL)) {
                         continue;
                     }
-                    if (!urgent) {
-                        for (const n of added) {
+                    if (isOwnUiTarget(el) || isNoisyChatTarget(el)) continue;
+                    if (attr === 'data-cascade-id') {
+                        urgent = true;
+                        relevant = true;
+                        break;
+                    }
+                    relevant = true;
+                    continue;
+                }
+
+                if (r.type === 'childList') {
+                    if (isOwnUiTarget(el) || isNoisyChatTarget(el)) continue;
+                    const added = r.addedNodes;
+                    const removed = r.removedNodes;
+                    const hasAdded = Boolean(added && added.length > 0);
+                    const hasRemoved = Boolean(removed && removed.length > 0);
+                    if (!relevant && (hasAdded || hasRemoved) && allIgnoredNodes(added) && allIgnoredNodes(removed)) {
+                        continue;
+                    }
+                    if (!urgent && hasAdded) {
+                        for (let i = 0; i < added.length; i++) {
+                            const n = added[i];
                             if (!n || n.nodeType !== 1 || isOwnUiTarget(n) || isFloatingPopoverNode(n)) continue;
+                            if (n.matches?.('[data-testid="agent-response"], [data-step-list="true"]')) continue;
                             if (
                                 n.matches?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"], [data-testid="conversation-view"]') ||
                                 n.querySelector?.('[data-testid="agent-input-box"], [data-testid="permissions-selector-trigger"]')
@@ -3388,11 +3613,9 @@ function rendererBootstrap() {
                             }
                         }
                     }
-                } else if (r.type === 'attributes' && r.attributeName === 'data-cascade-id') {
-                    urgent = true;
+                    relevant = true;
+                    if (urgent) break;
                 }
-                relevant = true;
-                if (urgent) break;
             }
             if (!relevant) return;
             // 切对话新挂载输入栏或切换 cascadeId 时在浏览器首帧 Paint 前同步挂入速度/圆环微标，消除 1 帧闪原版与 -- 闪烁
@@ -3467,33 +3690,41 @@ function rendererBootstrap() {
             sync();
         };
 
+        const onVisibilityChange = () => {
+            if (destroyed || document.hidden) return;
+            attachDomObserverWhenReady();
+            sync();
+            for (const inst of instances.values()) {
+                void refreshInstance(inst, false);
+            }
+        };
+
         document.addEventListener('pointerdown', onDocPointerDown);
         document.addEventListener('keydown', onDocKeydown);
         document.addEventListener('focusin', scheduleSync);
+        document.addEventListener('visibilitychange', onVisibilityChange);
         window.addEventListener('resize', onWinResize);
         window.addEventListener(POPOVER_OPEN_EVENT, onOtherPopoverOpen);
 
         let pollTick = 0;
         const pollTimer = setInterval(() => {
-            if (destroyed) return;
+            if (destroyed || document.hidden) return;
             attachDomObserverWhenReady();
             pollTick++;
-            if (!document.hidden) {
-                // 已有 domObserver 与 focusin 实时接管，稳态轮询仅在无实例、实例断连或每 5 秒兜底同步一次，避免每秒回流
-                let needFallbackSync = instances.size === 0 || pollTick % 5 === 0;
-                if (!needFallbackSync) {
-                    for (const [box, inst] of instances.entries()) {
-                        if (!box.isConnected || !inst.host.isConnected) {
-                            needFallbackSync = true;
-                            break;
-                        }
+            // 已有 domObserver 与 focusin 实时接管，稳态轮询仅在无实例、实例断连或每 5 秒兜底同步一次，避免每秒回流
+            let needFallbackSync = instances.size === 0 || pollTick % 5 === 0;
+            if (!needFallbackSync) {
+                for (const [box, inst] of instances.entries()) {
+                    if (!box.isConnected || !inst.host.isConnected) {
+                        needFallbackSync = true;
+                        break;
                     }
                 }
-                if (needFallbackSync) sync();
             }
+            if (needFallbackSync) sync();
             const now = Date.now();
             for (const inst of instances.values()) {
-                const interval = document.hidden ? 10000 : (inst.latestPayload && inst.latestPayload.running ? 1100 : 2200);
+                const interval = inst.latestPayload && inst.latestPayload.running ? 1100 : 2200;
                 if (now - inst.lastFetchAt >= interval) {
                     void refreshInstance(inst, false);
                 }
@@ -3534,6 +3765,7 @@ function rendererBootstrap() {
             document.removeEventListener('pointerdown', onDocPointerDown);
             document.removeEventListener('keydown', onDocKeydown);
             document.removeEventListener('focusin', scheduleSync);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
             window.removeEventListener('resize', onWinResize);
             window.removeEventListener(POPOVER_OPEN_EVENT, onOtherPopoverOpen);
             for (const inst of instances.values()) {

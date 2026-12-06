@@ -221,4 +221,40 @@ function makeFileBtn(uri) {
   console.log('Test 5 (__agFileRevealDestroy 零残留热卸载与重注入) PASSED');
 }
 
+// Test 6: Writable electronNative.showContextMenu proxy is cleanly restored on destroy
+{
+  const env = createMockEnv({ frozenElectron: false });
+  const wrappedFn = env.win.electronNative.showContextMenu;
+  assert.equal(env.win.electronNative.__kupaShowContextMenuWrapped, true, '可写 electronNative 应安装合并包装器');
+  const origFn = env.win.electronNative.__kupaOrigShowContextMenu;
+  assert.equal(typeof origFn, 'function');
+  assert.notEqual(wrappedFn, origFn);
+
+  // 右键命中文件链接后宿主阻止默认行为并调用 showContextMenu，应自动合并「打开存放位置」与「复制完整路径」
+  env.setNextChoice('__ag-file-reveal-copy-path');
+  const btn = makeFileBtn('file:///c%3A/Users/kupakupa/demo/a.js');
+  env.dispatchContextMenu([btn], { hostWouldPrevent: true });
+  await env.win.electronNative.showContextMenu([{ id: 'copy', label: 'Copy', type: 'normal' }]);
+  assert.equal(env.menuCalls.length, 1);
+  assert.equal(env.menuCalls[0][0].id, '__ag-file-reveal-in-explorer');
+  assert.equal(env.menuCalls[0][1].id, '__ag-file-reveal-copy-path');
+  assert.equal(env.copiedTexts[0], 'C:\\Users\\kupakupa\\demo\\a.js');
+
+  // 热卸载必须完整还原原始 showContextMenu 引用并清理全局残留钩子
+  env.sandbox.__agFileRevealDestroy();
+  assert.equal(env.win.electronNative.showContextMenu, origFn, '卸载后必须严格还原原始 showContextMenu 函数引用');
+  assert.equal(env.win.electronNative.__kupaShowContextMenuWrapped, undefined);
+  assert.equal(env.win.electronNative.__kupaOrigShowContextMenu, undefined);
+  assert.equal(env.sandbox.__agFileRevealWrapContextMenu, undefined);
+  assert.equal(env.sandbox.__agFileRevealDestroy, undefined);
+
+  // 再次重注入并卸载依然能干净工作和还原
+  vm.runInNewContext(SCRIPT, env.sandbox);
+  assert.equal(env.win.electronNative.__kupaShowContextMenuWrapped, true);
+  assert.notEqual(env.win.electronNative.showContextMenu, origFn);
+  env.sandbox.__agFileRevealDestroy();
+  assert.equal(env.win.electronNative.showContextMenu, origFn);
+  console.log('Test 6 (可写 electronNative.showContextMenu 代理卸载严格还原无闭包残留) PASSED');
+}
+
 console.log('ALL FILE REVEAL TESTS PASSED');

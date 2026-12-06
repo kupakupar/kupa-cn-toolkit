@@ -8,14 +8,14 @@
  * - `./ls-watchdog.mjs` (parent process & LS TCP watchdog)
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { createCdpInjector } from '../../lib/cdp-injector.mjs';
 import { parseLsEndpoint } from '../../lib/ls-rpc.mjs';
-import { flushPromptPredictStore } from '../../lib/prompt-predictor.mjs';
+import { createPromptPredictorEngine } from '../../lib/prompt-predictor.mjs';
 import { createQuotaUsageService } from '../../lib/quota-usage.mjs';
 import { createSelfUpdater } from '../../lib/self-updater.mjs';
 import { createLoopbackBridgeServer } from './bridge-server.mjs';
@@ -46,7 +46,6 @@ function optionalRequire(spec) {
   }
 }
 
-const desktopInstaller = optionalRequire('../../desktop/install-desktop.cjs');
 const cnCore = optionalRequire('../../lib/cn-core.cjs');
 const cdpLauncher = optionalRequire('../../lib/cdp-launcher.cjs');
 const ctxMonitorMod = optionalRequire('../../vendor/antigravity-desktop-cn/context_monitor.js');
@@ -94,31 +93,40 @@ try {
 let shutdownCompleted = false;
 let cdpInjector = null;
 let controller = null;
+let autoHealTimer = null;
 
 const titleCoordinator = createTitleCoordinator({
   getLsConfigFn: () => getLsConfigFromEnv(),
-  getCnStateFn: ({ force = false } = {}) =>
-    controller?.getCachedCnStatus({ force })?.state || cnCore?.readState?.() || null,
+  getCnStateFn: () => cnCore?.readState?.() || null,
   isShutdownFn: () => shutdownCompleted,
+});
+
+const promptPredictor = createPromptPredictorEngine({
+  getConfig: () => controller?.getCachedCnState?.() || cnCore?.readState?.() || {},
 });
 
 controller = createSidecarController({
   pluginRoot: PLUGIN_ROOT,
   cnCore,
   cdpLauncher,
-  desktopInstaller,
   contextMonitorService,
   quotaUsageService,
   selfUpdater,
   titleCoordinator,
+  promptPredictor,
   getCdpInjector: () => cdpInjector,
 });
 
 cdpInjector = createCdpInjector({
   pluginRoot: PLUGIN_ROOT,
-  getState: () => cnCore?.readState?.() || {},
+  getState: () => controller?.getCachedCnState?.() || cnCore?.readState?.() || {},
   onConnected: () => {
-    setTimeout(() => controller.autoHealShortcutsOnCdpConnect(), 1500).unref?.();
+    if (shutdownCompleted || autoHealTimer) return;
+    autoHealTimer = setTimeout(() => {
+      autoHealTimer = null;
+      if (!shutdownCompleted) void controller.autoHealShortcutsOnCdpConnect();
+    }, 1500);
+    autoHealTimer.unref?.();
   },
   onBridgeCall: async (action, payload, ctx) => {
     if (!ctx || ctx.trustedHub !== true) {
@@ -156,6 +164,7 @@ let stopWatchdog = null;
 function shutdown() {
   if (shutdownCompleted) return;
   shutdownCompleted = true;
+  if (autoHealTimer) { clearTimeout(autoHealTimer); autoHealTimer = null; }
   if (autoTitleInitTimer) { clearTimeout(autoTitleInitTimer); autoTitleInitTimer = null; }
   if (autoTitleTimer) { clearInterval(autoTitleTimer); autoTitleTimer = null; }
   if (releaseCheckInitTimer) { clearTimeout(releaseCheckInitTimer); releaseCheckInitTimer = null; }
@@ -164,7 +173,7 @@ function shutdown() {
   if (cdpInjector) {
     try { cdpInjector.stop(); } catch {}
   }
-  try { flushPromptPredictStore(); } catch {}
+  try { promptPredictor.stop(); } catch {}
   bridgeServer.stop();
 }
 
@@ -198,12 +207,23 @@ function registerApiAction(pathName, actionName, method = 'POST') {
   );
 }
 
-function getStaticAssetVersion(filePath) {
+const staticAssetCache = new Map();
+let cachedIndexHtml = { key: '', html: '' };
+
+function readCachedStaticAsset(filePath) {
   try {
+    const st = statSync(filePath);
+    const prev = staticAssetCache.get(filePath);
+    if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) {
+      return prev;
+    }
     const content = readFileSync(filePath, 'utf-8');
-    return createHash('sha256').update(content).digest('hex').slice(0, 8);
+    const hash = createHash('sha256').update(content).digest('hex').slice(0, 8);
+    const entry = { mtimeMs: st.mtimeMs, size: st.size, content, hash };
+    staticAssetCache.set(filePath, entry);
+    return entry;
   } catch {
-    return '0';
+    return { mtimeMs: -1, size: 0, content: '', hash: '0' };
   }
 }
 
@@ -211,27 +231,37 @@ const NO_CACHE_HEADERS = {
   'Cache-Control': 'no-store, max-age=0',
   Pragma: 'no-cache',
 };
+const IMMUTABLE_ASSET_HEADERS = {
+  'Cache-Control': 'public, max-age=31536000, immutable',
+};
 
 app.page('/', () => {
-  const cssVer = getStaticAssetVersion(join(__dirname, 'styles.css'));
-  const jsVer = getStaticAssetVersion(join(__dirname, 'app.js'));
-  const html = readFileSync(join(__dirname, 'index.html'), 'utf-8')
-    .replace('href="/styles.css"', `href="/styles.css?v=${cssVer}"`)
-    .replace('src="/app.js"', `src="/app.js?v=${jsVer}"`);
-  return new Response(html, {
+  const cssAsset = readCachedStaticAsset(join(__dirname, 'styles.css'));
+  const jsAsset = readCachedStaticAsset(join(__dirname, 'app.js'));
+  const htmlAsset = readCachedStaticAsset(join(__dirname, 'index.html'));
+  const key = `${htmlAsset.hash}:${cssAsset.hash}:${jsAsset.hash}`;
+  if (cachedIndexHtml.key !== key) {
+    cachedIndexHtml = {
+      key,
+      html: htmlAsset.content
+        .replace('href="/styles.css"', `href="/styles.css?v=${cssAsset.hash}"`)
+        .replace('src="/app.js"', `src="/app.js?v=${jsAsset.hash}"`),
+    };
+  }
+  return new Response(cachedIndexHtml.html, {
     contentType: 'text/html; charset=utf-8',
     headers: NO_CACHE_HEADERS,
   });
 });
 
-app.api('/styles.css', () => new Response(readFileSync(join(__dirname, 'styles.css'), 'utf-8'), {
+app.api('/styles.css', (data) => new Response(readCachedStaticAsset(join(__dirname, 'styles.css')).content, {
   contentType: 'text/css; charset=utf-8',
-  headers: NO_CACHE_HEADERS,
+  headers: data?.v ? IMMUTABLE_ASSET_HEADERS : NO_CACHE_HEADERS,
 }), 'GET');
 
-app.api('/app.js', () => new Response(readFileSync(join(__dirname, 'app.js'), 'utf-8'), {
+app.api('/app.js', (data) => new Response(readCachedStaticAsset(join(__dirname, 'app.js')).content, {
   contentType: 'application/javascript; charset=utf-8',
-  headers: NO_CACHE_HEADERS,
+  headers: data?.v ? IMMUTABLE_ASSET_HEADERS : NO_CACHE_HEADERS,
 }), 'GET');
 
 const API_ROUTES = [
@@ -241,13 +271,13 @@ const API_ROUTES = [
   ['/api/cdp/restore-shortcuts', 'cdp.restoreShortcuts', 'POST'],
   ['/api/cdp/restart', 'cdp.restart', 'POST'],
   ['/api/cdp/reinject', 'cdp.reinject', 'POST'],
-  ['/api/desktop/status', 'desktop.status', 'GET'],
   ['/api/cn/status', 'cn.status', 'GET'],
-  ['/api/cn/models', 'cn.models', 'GET'],
   ['/api/cn/settings', 'cn.settings', 'POST'],
-  ['/api/cn/action', 'cn.action', 'POST'],
   ['/api/cn/scan-history-titles', 'cn.scanHistoryTitles', 'POST'],
   ['/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST'],
+  ['/api/prompt/predict', 'prompt.predict', 'POST'],
+  ['/api/prompt/predict-status', 'prompt.predictStatus', 'GET'],
+  ['/api/prompt/predict-models', 'prompt.predictModels', 'GET'],
   ['/api/quota/status', 'quota.status', 'GET'],
   ['/api/usage/stats', 'usage.stats', 'GET'],
   ['/api/brain/scan', 'brain.scan', 'GET'],
@@ -261,22 +291,10 @@ for (const [route, actionName, method] of API_ROUTES) {
   registerApiAction(route, actionName, method);
 }
 
-app.api('/api/desktop/action', async (data) => {
-  const op = String(data?.action || '').trim();
-  const mapped = op === 'install' ? 'desktop.install' : op === 'uninstall' ? 'desktop.uninstall' : '';
-  if (!mapped) {
-    return jsonError(400, '不支持的桌面挂载操作', 'invalid_desktop_action');
-  }
-  try {
-    return await controller.handlePanelAction(mapped, data);
-  } catch (err) {
-    return jsonError(err?.httpStatus || 400, err?.message || '操作失败', err?.code || 'bad_request');
-  }
-}, 'POST');
-
 if (cdpInjector) {
   cdpInjector.start();
 }
+promptPredictor.syncState();
 
 autoTitleInitTimer = setTimeout(() => {
   autoTitleInitTimer = null;

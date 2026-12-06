@@ -51,6 +51,7 @@ try {
   const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(runtimeConfig.getPluginVersion(), pkg.version);
   assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 8);
+  assert.equal(runtimeConfig.extractCdpFeatures({}).promptPredict, false, 'promptPredict 默认必须关闭');
   const featsAllOff = runtimeConfig.extractCdpFeatures({
     enableCn: false,
     enableContextMonitor: false,
@@ -58,8 +59,8 @@ try {
     enableProcessFold: false,
     enableFileReveal: false,
     enableTopbarWidget: false,
-    enablePromptPredict: false,
     enablePromptPresets: false,
+    enablePromptPredict: false,
   });
   for (const val of Object.values(featsAllOff)) assert.equal(val, false);
 
@@ -69,6 +70,7 @@ try {
   assert.ok(teardownExpr.includes('__agQuotaBadgeDestroy'));
   assert.ok(teardownExpr.includes('__agProcessFoldDestroy'));
   assert.ok(teardownExpr.includes('__agPromptPresetsDestroy'));
+  assert.ok(teardownExpr.includes('__agPromptPredictDestroy'));
 
   // 3. cn-core strict unified boolean validation (no silent Boolean("false") -> true)
   const dataDir = path.join(tmpDir, 'cn-data');
@@ -90,6 +92,101 @@ try {
   fs.writeFileSync(customRule, ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V236_TEXT.replace(/\n/g, '\r\n'), 'utf8');
   ruleTemplates.syncCleanReplyRuleFile(true, customRule);
   assert.equal(fs.readFileSync(customRule, 'utf8'), ruleTemplates.CLEAN_REPLY_RULE_DEFAULT_TEXT);
+
+  // 5. P0-1 regression: detectInstallationDir static fast-path short-circuit & process cache + async parity
+  {
+    const fakeInstallDir = path.join(tmpDir, 'fake-antigravity-app');
+    const fakeAsar = path.join(fakeInstallDir, 'resources', 'app.asar');
+    fs.mkdirSync(path.dirname(fakeAsar), { recursive: true });
+    fs.writeFileSync(fakeAsar, 'dummy-asar', 'utf8');
+
+    const prevInstallEnv = process.env.ANTIGRAVITY_INSTALL_DIR;
+    const prevHomeEnv = process.env.ANTIGRAVITY_HOME;
+    try {
+      process.env.ANTIGRAVITY_INSTALL_DIR = fakeInstallDir;
+      delete process.env.ANTIGRAVITY_HOME;
+      runtimeConfig._resetInstallDirCache();
+
+      const t0 = performance.now();
+      const detected1 = runtimeConfig.detectInstallationDir();
+      const elapsed1 = performance.now() - t0;
+      assert.equal(detected1, path.resolve(fakeInstallDir), '应优先命中静态候选目录并短路跳过注册表扫描');
+      assert.ok(elapsed1 < 80, `静态路径短路耗时应极短 (<80ms)，实际 ${elapsed1.toFixed(1)}ms`);
+
+      const detected2 = runtimeConfig.detectInstallationDir();
+      assert.equal(detected2, detected1, '二次调用应命中进程级缓存');
+
+      const detectedAsync = await runtimeConfig.detectInstallationDirAsync();
+      assert.equal(detectedAsync, detected1, '异步版 detectInstallationDirAsync 应返回相同路径');
+
+      // 切换环境变量必须自动失效缓存
+      const fakeInstallDir2 = path.join(tmpDir, 'fake-antigravity-app-2');
+      fs.mkdirSync(path.join(fakeInstallDir2, 'resources'), { recursive: true });
+      fs.writeFileSync(path.join(fakeInstallDir2, 'resources', 'app.asar'), 'dummy-asar-2', 'utf8');
+      process.env.ANTIGRAVITY_INSTALL_DIR = fakeInstallDir2;
+      assert.equal(runtimeConfig.detectInstallationDir(), path.resolve(fakeInstallDir2), '环境变量变更后必须刷新缓存');
+    } finally {
+      if (prevInstallEnv === undefined) delete process.env.ANTIGRAVITY_INSTALL_DIR;
+      else process.env.ANTIGRAVITY_INSTALL_DIR = prevInstallEnv;
+      if (prevHomeEnv === undefined) delete process.env.ANTIGRAVITY_HOME;
+      else process.env.ANTIGRAVITY_HOME = prevHomeEnv;
+      runtimeConfig._resetInstallDirCache();
+    }
+  }
+
+  // 6. P0-1 regression: cn-core readState mtimeMs:size cache + writeState sync + clone isolation
+  {
+    const cacheDataDir = path.join(tmpDir, 'state-cache-dir');
+    cnCore._resetInspectCache();
+    cnCore.writeState({ enableCn: false, cdpPort: 9333 }, cacheDataDir);
+    const readsAfterWrite = cnCore._getInspectStats().stateReadCount;
+
+    const r1 = cnCore.readState(cacheDataDir);
+    assert.equal(r1.enableCn, false);
+    assert.equal(r1.cdpPort, 9333);
+    assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite, 'writeState 更新缓存后 readState 不应重复读盘');
+
+    // 修改返回值不得污染内部缓存
+    r1.enableCn = true;
+    r1.cdpPort = 1234;
+    const r2 = cnCore.readState(cacheDataDir);
+    assert.equal(r2.enableCn, false, 'readState 返回副本必须与缓存隔离');
+    assert.equal(r2.cdpPort, 9333);
+    assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite, '重复 readState 必须命中 mtimeMs:size 缓存');
+
+    // 外部直接修改磁盘 state.json 必须触发缓存失效重读
+    const stateFile = path.join(cacheDataDir, 'state.json');
+    fs.writeFileSync(stateFile, JSON.stringify({ enableCn: true, cdpPort: 9444, brandTitle: 'hidden' }, null, 2) + '\n', 'utf8');
+    const r3 = cnCore.readState(cacheDataDir);
+    assert.equal(r3.enableCn, true);
+    assert.equal(r3.cdpPort, 9444);
+    assert.equal(r3.brandTitle, 'hidden');
+    assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite + 1, '外部写盘变更后必须重读一次');
+
+    // 再次读取应重新命中缓存
+    const r4 = cnCore.readState(cacheDataDir);
+    assert.equal(r4.cdpPort, 9444);
+    assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite + 1, '重读后应再次命中缓存');
+
+    // 删除 state.json 后必须回落默认状态
+    fs.unlinkSync(stateFile);
+    const r5 = cnCore.readState(cacheDataDir);
+    assert.equal(r5.enableCn, true);
+    assert.equal(r5.cdpPort, 0);
+  }
+
+  // 7. runtime-config getPluginVersion customRoot mtime cache & explicit fallback
+  {
+    const customRoot = path.join(tmpDir, 'custom-plugin-root');
+    fs.mkdirSync(customRoot, { recursive: true });
+    const pkgPath = path.join(customRoot, 'plugin.json');
+    fs.writeFileSync(pkgPath, JSON.stringify({ version: '2.3.16' }), 'utf8');
+    assert.equal(runtimeConfig.getPluginVersion(customRoot), '2.3.16');
+    assert.equal(runtimeConfig.getPluginVersion(customRoot), '2.3.16');
+    fs.writeFileSync(pkgPath, JSON.stringify({ version: '2.3.17-beta.1' }), 'utf8');
+    assert.equal(runtimeConfig.getPluginVersion(customRoot), '2.3.17-beta.1', 'plugin.json 变更后缓存必须自动刷新');
+    assert.equal(runtimeConfig.getPluginVersion(path.join(tmpDir, 'nonexistent-root'), { fallback: '' }), '');
+  }
 
   console.log('ALL SSOT & ATOMIC-FS TESTS PASSED!');
 } finally {

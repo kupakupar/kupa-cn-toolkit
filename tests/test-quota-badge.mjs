@@ -628,4 +628,88 @@ await test('cdp-quota-badge.js 在上下文圆环关闭时平滑降级到权限�
   }
 });
 
+// 6. 性能回归：MO 剪枝大消息子树免 DFS、ResizeObserver 消费 contentRect.width 零 clientWidth 回流、无变更跳过重复 DOM 写
+await test('cdp-quota-badge.js 剪枝消息子树噪声并消除 ResizeObserver 同步回流与重复写', async () => {
+  const { win, doc, cleanup } = createMiniDom();
+  try {
+    const observers = [];
+    win.MutationObserver = class {
+      constructor(cb) {
+        this.cb = cb;
+        observers.push(this);
+      }
+      observe(target) { this.target = target; }
+      disconnect() {}
+    };
+    const roCallbacks = [];
+    win.ResizeObserver = class {
+      constructor(cb) { roCallbacks.push(cb); }
+      observe() {}
+      disconnect() {}
+    };
+
+    const composer = doc.createElement('div');
+    const rightBar = doc.createElement('div');
+    let toolbarClientWidthReads = 0;
+    Object.defineProperty(composer, 'clientWidth', {
+      get() { toolbarClientWidthReads++; return 600; },
+      configurable: true,
+    });
+    const permBtn = doc.createElement('button');
+    permBtn.setAttribute('data-testid', 'permissions-selector-trigger');
+    rightBar.appendChild(permBtn);
+    composer.appendChild(rightBar);
+    doc.body.appendChild(composer);
+
+    let rafQueue = [];
+    win.requestAnimationFrame = (fn) => {
+      rafQueue.push(fn);
+      return rafQueue.length;
+    };
+    win.cancelAnimationFrame = () => {};
+
+    win.__kupadeskDesktopBridge = {
+      invoke: async () => ({
+        ok: true,
+        data: {
+          ok: true,
+          pools: [{ id: 'gemini', name: 'Gemini 模型', families: ['gemini'], remainingPct: 88, status: 'ok', fiveHour: { remainingPct: 88, status: 'ok', resetTime: '' }, weekly: { remainingPct: 70, status: 'ok', resetTime: '' } }],
+        },
+      }),
+    };
+
+    vm.runInNewContext(badgeCode, win);
+    await new Promise((r) => setTimeout(r, 40));
+
+    // 通过 ResizeObserver 提供 contentRect.width（360 -> brief），零 clientWidth 读取
+    toolbarClientWidthReads = 0;
+    rafQueue = [];
+    assert.ok(roCallbacks.length >= 1);
+    roCallbacks[0]([{ contentRect: { width: 360 } }]);
+    const badgeHost = rightBar.querySelector('[data-kupa-quota-badge="1"]');
+    assert.equal(badgeHost.dataset.compact, 'brief');
+    assert.equal(toolbarClientWidthReads, 0, 'ResizeObserver 命中 contentRect.width 时绝不应再同步读 clientWidth');
+
+    // 向消息列表容器追加一个 [data-testid="agent-response"] 大节点：应被噪声剪枝直接跳过，零 querySelector DFS！
+    const msgList = doc.createElement('div');
+    doc.body.appendChild(msgList);
+    const fakeResponse = doc.createElement('div');
+    fakeResponse.setAttribute('data-testid', 'agent-response');
+    let responseSubtreeQueries = 0;
+    fakeResponse.querySelector = () => { responseSubtreeQueries++; return null; };
+    const docObserver = observers[0];
+    let docQueriesBefore = 0;
+    const origDocQsa = doc.querySelectorAll;
+    doc.querySelectorAll = (sel) => { docQueriesBefore++; return origDocQsa(sel); };
+
+    docObserver.cb([{ type: 'childList', target: msgList, addedNodes: [fakeResponse], removedNodes: [] }]);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(responseSubtreeQueries, 0, '追加 agent-response 消息节点时必须剪枝，禁止对其子树运行 querySelector DFS');
+    assert.equal(docQueriesBefore, 0, '纯噪声消息增删不应触发 240ms 全文档 scanAndMount');
+    doc.querySelectorAll = origDocQsa;
+  } finally {
+    cleanup();
+  }
+});
+
 console.log(`\nALL ${passed} QUOTA BADGE TESTS PASSED!`);

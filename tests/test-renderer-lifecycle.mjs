@@ -4,7 +4,6 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { PLUGIN_ROOT } from './_helpers.mjs';
 
-const lsRpcSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-ls-rpc.js'), 'utf8');
 const widgetSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-widget.js'), 'utf8');
 const thoughtSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-thought-translate.js'), 'utf8');
 const appSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
@@ -223,52 +222,15 @@ function matchesSimple(el, selector) {
 }
 
 // =========================================================================
-// 1. renderer-ls-rpc.js: install + destroy() restores fetch & WebSocket.prototype.send
+// 1. desktop/renderer-ls-rpc.js 已彻底移除（不再拦截 fetch / WebSocket）
 // =========================================================================
 {
-  const origFetch = async () => ({ ok: true, status: 200, headers: new Map(), text: async () => '{}' });
-  function FakeWS() {}
-  const origSend = function fakeSend() {};
-  FakeWS.prototype.send = origSend;
-
-  const sandbox = {
-    location: { origin: 'http://127.0.0.1:42000', protocol: 'http:', hostname: '127.0.0.1' },
-    fetch: origFetch,
-    WebSocket: FakeWS,
-    URL,
-    TextEncoder,
-    TextDecoder,
-    Uint8Array,
-    AbortController,
-    setTimeout,
-    clearTimeout,
-    Promise,
-    Map,
-    Set,
-    Date,
-    Object,
-    Array,
-  };
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
-  const ctx = vm.createContext(sandbox);
-  vm.runInContext(lsRpcSrc, ctx, { filename: 'renderer-ls-rpc.js' });
-
-  assert.ok(sandbox.window.__kupaRendererLsRpc, '__kupaRendererLsRpc 必须挂载');
-  assert.notEqual(sandbox.window.fetch, origFetch, '安装后应包装 window.fetch');
-  assert.notEqual(FakeWS.prototype.send, origSend, '安装后应包装 WebSocket.prototype.send');
-
-  sandbox.window.__kupaRendererLsRpc.destroy();
-  assert.equal(sandbox.window.fetch, origFetch, 'destroy() 必须还原原始 window.fetch');
-  assert.equal(FakeWS.prototype.send, origSend, 'destroy() 必须还原原始 WebSocket.prototype.send');
-  assert.equal(sandbox.window.__kupaRendererLsRpc, undefined, 'destroy() 必须清理 __kupaRendererLsRpc');
-  assert.equal(sandbox.window.__kupaRendererLsRpcInstalled, false, 'destroy() 必须复位安装标志');
-
-  // Re-inject cleanly
-  vm.runInContext(lsRpcSrc, ctx, { filename: 'renderer-ls-rpc.reinject.js' });
-  assert.ok(sandbox.window.__kupaRendererLsRpc, '销毁后重注入必须成功');
-  sandbox.window.__kupaRendererLsRpc.destroy();
-  console.log('Part 1 (renderer-ls-rpc.js 卸载还原与重注入) 通过 ✓');
+  assert.equal(
+    fs.existsSync(path.join(PLUGIN_ROOT, 'desktop/renderer-ls-rpc.js')),
+    false,
+    'desktop/renderer-ls-rpc.js 必须已彻底删除'
+  );
+  console.log('Part 1 (renderer-ls-rpc.js 已彻底移除校验) 通过 ✓');
 }
 
 // =========================================================================
@@ -392,7 +354,218 @@ function matchesSimple(el, selector) {
 }
 
 // =========================================================================
-// 3. renderer-thought-translate.js: missing __kupaRendererLsRpc graceful fallback & destroy abort/DOM cleanup
+// 2B. renderer-widget.js: P0-8 domObserver/isOwnNode + unobserveThoughtTarget singleton MO + offline storm guard + hidden pause
+// =========================================================================
+{
+  const html = createEl('html');
+  html.isConnected = true;
+  const head = createEl('head');
+  const body = createEl('body');
+  html.appendChild(head);
+  html.appendChild(body);
+  const topbarHost = createEl('div', { 'data-testid': 'pane-titlebar-toolbar' });
+  let topbarRectCalls = 0;
+  topbarHost.getBoundingClientRect = () => {
+    topbarRectCalls++;
+    return { left: 100, top: 10, right: 220, bottom: 38, width: 120, height: 28 };
+  };
+  body.appendChild(topbarHost);
+
+  const docListeners = new Map();
+  const doc = {
+    readyState: 'complete',
+    hidden: false,
+    documentElement: html,
+    head,
+    body,
+    createElement: (tag) => createEl(tag),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    querySelector: (sel) => html.querySelector(sel),
+    querySelectorAll: (sel) => html.querySelectorAll(sel),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of Array.from(docListeners.get(ev.type) || [])) fn(ev);
+    },
+  };
+
+  let moConstructCount = 0;
+  let activeMo = null;
+  const moObserveLog = [];
+  class SpyMutationObserver {
+    constructor(cb) {
+      moConstructCount++;
+      this.cb = cb;
+      this.targets = [];
+      activeMo = this;
+    }
+    observe(target, opts) {
+      this.targets.push({ target, opts });
+      moObserveLog.push({ target, opts });
+    }
+    disconnect() {
+      this.targets = [];
+    }
+  }
+
+  let runtimeOwnCalls = 0;
+  let stateCalls = 0;
+  let stateShouldFail = true;
+  const scheduledRafs = [];
+  const intervalCbs = [];
+  let fakeNow = 100_000;
+
+  const sandbox = {
+    document: doc,
+    location: { origin: 'http://127.0.0.1:42000', protocol: 'http:', hostname: '127.0.0.1' },
+    __kupaRuntime: {
+      isOwnNode: (n) => {
+        runtimeOwnCalls++;
+        return Boolean(n && n.getAttribute?.('data-kupa-own') === '1');
+      },
+      markOwnHost: (el) => {
+        el.setAttribute('data-kupa-own', '1');
+        return el;
+      },
+      theme: { get: () => 'dark', subscribe: () => () => {} },
+    },
+    __kupadeskDesktopBridge: {
+      invoke: async (action) => {
+        if (action === 'state') {
+          stateCalls++;
+          if (stateShouldFail) return { ok: false, offline: true, error: 'offline' };
+          return { ok: true, data: { etag: 'e1', cnToolkit: { state: { enableCn: true } } } };
+        }
+        return { ok: true, data: {} };
+      },
+    },
+    MutationObserver: SpyMutationObserver,
+    getComputedStyle: () => ({ display: 'flex', visibility: 'visible', opacity: '1', backgroundColor: 'rgb(24,24,27)' }),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout: (cb, ms) => setTimeout(cb, Math.min(ms || 0, 10)),
+    clearTimeout,
+    setInterval: (cb) => {
+      intervalCbs.push(cb);
+      return intervalCbs.length;
+    },
+    clearInterval() {},
+    requestAnimationFrame: (cb) => {
+      scheduledRafs.push(cb);
+      return scheduledRafs.length;
+    },
+    cancelAnimationFrame() {},
+    Promise,
+    Map,
+    Set,
+    WeakMap,
+    Date: { now: () => fakeNow },
+    URL,
+    Object,
+    Array,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  vm.runInContext(widgetSrc, ctx, { filename: 'renderer-widget.perf.js' });
+  await new Promise((r) => setTimeout(r, 15));
+
+  // 1. Root domObserver must NOT listen to 'class'
+  assert.equal(moConstructCount, 1, '只能存在 1 个共享 MutationObserver 实例');
+  const rootObs = activeMo.targets.find((x) => x.target === html);
+  assert.ok(rootObs, '应监听 documentElement');
+  assert.equal(rootObs.opts.attributeFilter.includes('class'), false, '根级 attributeFilter 不应包含 class');
+
+  // 2. Non-header style/class noise skips isOwnNode & closest; host nodes never fall through to fallback closest
+  const plainNode = createEl('div');
+  body.appendChild(plainNode);
+  let fallbackClosestCalls = 0;
+  plainNode.closest = () => {
+    fallbackClosestCalls++;
+    return null;
+  };
+  plainNode.matches = () => false;
+  runtimeOwnCalls = 0;
+  const rafBefore = scheduledRafs.length;
+  activeMo.cb([
+    { type: 'attributes', attributeName: 'style', target: plainNode },
+    { type: 'attributes', attributeName: 'class', target: plainNode },
+    { type: 'attributes', attributeName: 'aria-expanded', target: plainNode },
+  ]);
+  assert.equal(runtimeOwnCalls, 0, '非顶栏 style/class 与 aria-expanded 噪声应在调用 isOwnNode 前被 O(1) 过滤');
+  assert.equal(fallbackClosestCalls, 0, '噪声属性不得触发 closest()');
+  assert.equal(scheduledRafs.length, rafBefore, '噪声属性不得调度 rAF');
+
+  // 3. urgentTopbar header insertion must NOT synchronously call syncTopbarTriggers() inside MO microtask
+  const hdr = createEl('header');
+  body.appendChild(hdr);
+  const rectBefore = topbarRectCalls;
+  activeMo.cb([{ type: 'childList', target: body, addedNodes: [hdr], removedNodes: [] }]);
+  assert.equal(topbarRectCalls, rectBefore, 'MO 微任务内不得同步执行 syncTopbarTriggers() 强制回流');
+  assert.ok(scheduledRafs.length > rafBefore, '应合并到下一帧 rAF 执行');
+
+  // 4. Offline !stateData storm guard: 10 syncUi frames within 1s must NOT fire more than 1 state IPC
+  assert.equal(stateCalls, 1, '冷启动应先发起 1 次 state');
+  for (let i = 0; i < 10; i++) {
+    fakeNow += 16;
+    const div = createEl('div');
+    body.appendChild(div);
+    activeMo.cb([{ type: 'childList', target: body, addedNodes: [div], removedNodes: [] }]);
+    while (scheduledRafs.length) scheduledRafs.shift()();
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  assert.equal(stateCalls, 1, 'stateData 为空且在 2500ms 冷却期内，高频 DOM 变更不得引发并发 state IPC 风暴');
+
+  // 5. After 2500ms cooldown + sidecar online, state loads; then hidden page must pause polling and visibilitychange resumes
+  stateShouldFail = false;
+  fakeNow += 3000;
+  intervalCbs.forEach((cb) => cb());
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(stateCalls, 2, '冷却结束后应恢复拉取并成功加载 state');
+
+  doc.hidden = true;
+  fakeNow += 30_000;
+  intervalCbs.forEach((cb) => cb());
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(stateCalls, 2, 'document.hidden=true 时轮询必须完全暂停，零后台 IPC');
+
+  doc.hidden = false;
+  doc.dispatchEvent({ type: 'visibilitychange' });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(stateCalls, 3, '切回前台 visibilitychange 应立即补拉 state');
+
+  // 6. unobserveThoughtTarget uses the SAME single MutationObserver and prunes detached targets
+  const t1 = createEl('div');
+  const t2 = createEl('div');
+  const tDetached = createEl('div');
+  body.appendChild(t1);
+  body.appendChild(t2);
+  body.appendChild(tDetached);
+  sandbox.window.__kupaDesktopHost.observeThoughtTarget(t1);
+  sandbox.window.__kupaDesktopHost.observeThoughtTarget(t2);
+  sandbox.window.__kupaDesktopHost.observeThoughtTarget(tDetached);
+  tDetached.remove();
+  sandbox.window.__kupaDesktopHost.unobserveThoughtTarget(t1);
+  assert.equal(moConstructCount, 1, 'unobserveThoughtTarget 严禁新建第二个 MutationObserver');
+  const observedSet = new Set(activeMo.targets.map((x) => x.target));
+  assert.equal(observedSet.has(html), true, '重建后必须保留根监听');
+  assert.equal(observedSet.has(t2), true, '重建后必须保留仍连接的存活思考目标');
+  assert.equal(observedSet.has(t1), false, '已解绑目标不得继续监听');
+  assert.equal(observedSet.has(tDetached), false, '已脱离 DOM 的目标必须被同步剪枝');
+
+  sandbox.window.__kupadeskDesktopDestroy();
+  console.log('Part 2B (renderer-widget.js P0-8/P1 MO过滤、单Observer解绑、防IPC风暴与隐藏页暂停) 通过 ✓');
+}
+
+// =========================================================================
+// 3. renderer-thought-translate.js: bridge thought.translate + destroy abort/DOM cleanup
 // =========================================================================
 {
   const html = createEl('html');
@@ -437,14 +610,11 @@ function matchesSimple(el, selector) {
   const sandbox = {
     document: doc,
     location: { origin: 'http://127.0.0.1:42000' },
-    // Intentionally omit __kupaRendererLsRpc to verify safeLsRpc degradation!
     __kupaDesktopHost: {
       getStateData: () => ({
         cnToolkit: {
           state: {
             autoTranslateThinking: true,
-            thoughtTranslateEngine: 'model',
-            thoughtTranslateModelId: 'auto',
           },
         },
       }),
@@ -454,7 +624,7 @@ function matchesSimple(el, selector) {
     },
     __kupadeskDesktopBridge: {
       invoke: (action) => {
-        if (action === 'thought.translateModel') {
+        if (action === 'thought.translate') {
           bridgeTranslateCalled++;
           return new Promise((resolve) => {
             resolveTranslate = resolve;
@@ -490,17 +660,17 @@ function matchesSimple(el, selector) {
   vm.runInContext(thoughtSrc, ctx, { filename: 'renderer-thought-translate.js' });
   assert.ok(sandbox.window.__kupaThoughtTranslate, '__kupaThoughtTranslate 必须挂载');
 
-  // Trigger scan while __kupaRendererLsRpc is missing
+  // Trigger scan via free online thought.translate bridge
   sandbox.window.__kupaThoughtTranslate.scanNow();
   await new Promise((r) => setTimeout(r, 15));
-  assert.equal(bridgeTranslateCalled, 1, '缺失 __kupaRendererLsRpc 时必须降级到 bridge thought.translateModel 而不抛异常');
+  assert.equal(bridgeTranslateCalled, 1, '思考翻译必须直走 bridge thought.translate 而不调用内部模型 RPC');
   assert.ok(container.querySelector('[data-kd-thought-ctrl="1"]'), '翻译进行中应已挂载思考翻译控制条');
 
   // Destroy while translation is still in-flight: must abort & ignore late response!
   sandbox.window.__agThoughtTranslateDestroy();
   assert.equal(container.querySelector('[data-kd-thought-ctrl="1"]'), null, 'destroy() 必须立即移除悬浮控制条');
   if (resolveTranslate) {
-    resolveTranslate({ ok: true, data: { translations: ['迟到译文不应复活'], engine: 'model' } });
+    resolveTranslate({ ok: true, data: { translations: ['迟到译文不应复活'], engine: 'google' } });
     resolveTranslate = null;
   }
   await new Promise((r) => setTimeout(r, 20));
@@ -512,7 +682,7 @@ function matchesSimple(el, selector) {
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(bridgeTranslateCalled, 2, '重注入后应能正常发起翻译');
   if (resolveTranslate) {
-    resolveTranslate({ ok: true, data: { translations: ['已分析模块边界并验证生命周期卸载行为。'], engine: 'model' } });
+    resolveTranslate({ ok: true, data: { translations: ['已分析模块边界并验证生命周期卸载行为。'], engine: 'google' } });
     resolveTranslate = null;
   }
   await new Promise((r) => setTimeout(r, 20));
@@ -585,8 +755,6 @@ function matchesSimple(el, selector) {
         enableBrand: false,
         enableRule: true,
         autoTranslateThinking: true,
-        thoughtTranslateEngine: 'model',
-        thoughtTranslateModelId: 'auto',
       },
       summary: { installed: true, mode: 'cdp', status: 'ready' },
     },
@@ -605,9 +773,6 @@ function matchesSimple(el, selector) {
         });
       }
       return Promise.resolve(baseState(false, 'etag-new'));
-    }
-    if (action === 'cn.models') {
-      return Promise.resolve({ models: [] });
     }
     if (action === 'cn.settings') {
       return Promise.resolve({

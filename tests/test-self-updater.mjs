@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -460,6 +460,44 @@ function buildTestZip(entries) {
     console.log('Test 5 (更新中途失败自动完整回滚) PASSED');
   } finally {
     await new Promise((r) => server.close(r));
+    rmSync(tmpBase, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Test 6: readDiskVersion reuses runtime-config mtime cache & safe fallback
+// ---------------------------------------------------------------------------
+{
+  const tmpBase = mkdtempSync(join(tmpdir(), 'kupa-upd-cache-'));
+  const pluginDir = join(tmpBase, 'plugin');
+  mkdirSync(pluginDir, { recursive: true });
+  const pkgPath = join(pluginDir, 'plugin.json');
+  writeFileSync(pkgPath, JSON.stringify({ version: '2.3.15' }), 'utf8');
+
+  try {
+    const updater = createSelfUpdater({
+      pluginRoot: pluginDir,
+      runningVersion: '2.3.15',
+    });
+
+    assert.equal(updater.getSnapshot().installedVersion, '2.3.15');
+    assert.equal(updater.getSnapshot().pendingRestart, false);
+
+    // 外部更新磁盘上的 plugin.json（显式推进 mtime 避免 Windows NTFS 15.6ms 时钟粒度同毫秒等长撞车）
+    writeFileSync(pkgPath, JSON.stringify({ version: '2.3.16' }), 'utf8');
+    const bumped = new Date(Date.now() + 2000);
+    utimesSync(pkgPath, bumped, bumped);
+    const afterDiskEdit = updater.getSnapshot();
+    assert.equal(afterDiskEdit.installedVersion, '2.3.16');
+    assert.equal(afterDiskEdit.pendingRestart, true);
+
+    // plugin.json 暂时缺失时，应回落 bootedVersion 而非误报 '0.0.0'
+    rmSync(pkgPath, { force: true });
+    const afterMissing = updater.getSnapshot();
+    assert.equal(afterMissing.installedVersion, '2.3.15', 'plugin.json 缺失时应安全回落 bootedVersion');
+    assert.equal(afterMissing.pendingRestart, false);
+    console.log('Test 6 (readDiskVersion 复用 mtime 缓存与缺失安全回落) PASSED');
+  } finally {
     rmSync(tmpBase, { recursive: true, force: true });
   }
 }
