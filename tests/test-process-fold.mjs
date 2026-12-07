@@ -964,6 +964,134 @@ try {
   assert.equal(perfV2317.foldedAfterDebounce, 'true', 'P0-7: 虚拟滚动挂载历史轮次在防抖周期后必须正常自动折叠');
   console.log('Test 4g (P0-6 外部样式去重过滤 + P0-7 虚拟滚动防回流 + P1 user-message-content 剪枝 + P2 plan-hide) PASSED');
 
+  // 场景 8b：工具输出默认折叠（mcp-tool-step / run-command-step），用户手动展开不被覆盖，待审批/报错不误折，已完成轮次纳入执行过程
+  const toolCollapseCheck = await evalJs(`(async () => {
+    const pane = document.getElementById('pane-left');
+    const makeToolStep = (testId, title, { expanded = true, approval = false, error = false } = {}) => {
+      const step = document.createElement('div');
+      step.className = 'flex flex-col';
+      step.setAttribute('data-testid', testId);
+      const header = document.createElement('div');
+      header.setAttribute('role', 'button');
+      header.setAttribute('tabindex', '0');
+      header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      header.textContent = title;
+      const body = document.createElement('div');
+      body.className = 'tool-out';
+      body.style.display = expanded ? 'block' : 'none';
+      body.innerHTML = '<pre>{"ok":true,"windows":["Antigravity"]}</pre>';
+      if (approval) {
+        const approveBtn = document.createElement('button');
+        approveBtn.type = 'button';
+        approveBtn.textContent = 'Allow';
+        approveBtn.style.cssText = 'display:inline-block;width:64px;height:24px;';
+        body.appendChild(approveBtn);
+      }
+      if (error) {
+        const err = document.createElement('div');
+        err.setAttribute('role', 'alert');
+        err.style.cssText = 'display:block;width:120px;height:20px;';
+        err.textContent = 'Command failed';
+        body.appendChild(err);
+      }
+      header.addEventListener('click', () => {
+        const cur = header.getAttribute('aria-expanded') === 'true';
+        header.setAttribute('aria-expanded', cur ? 'false' : 'true');
+        body.style.display = cur ? 'none' : 'block';
+      });
+      step.appendChild(header);
+      step.appendChild(body);
+      return { step, header, body };
+    };
+
+    // 1) 流式运行中的对话轮次：mcp-tool-step 自动折叠，含 Allow 按钮的 run-command-step 与含 alert 的工具步骤保持展开
+    const liveTurn = document.createElement('div');
+    liveTurn.id = 'turn-tool-live';
+    const liveResp = document.createElement('div');
+    liveResp.setAttribute('data-testid', 'agent-response');
+    const liveH6 = document.createElement('h6');
+    liveH6.textContent = '思考中';
+    const liveList = document.createElement('div');
+    liveList.setAttribute('data-step-list', 'true');
+    const mcp = makeToolStep('mcp-tool-step', 'list_windows · phantom-win_phantom-win', { expanded: true });
+    const cmdWait = makeToolStep('run-command-step', 'npm test', { expanded: true, approval: true });
+    const cmdErr = makeToolStep('mcp-tool-step', 'broken_tool', { expanded: true, error: true });
+    const w1 = document.createElement('div'); w1.setAttribute('data-step-index', '1'); w1.appendChild(mcp.step);
+    const w2 = document.createElement('div'); w2.setAttribute('data-step-index', '2'); w2.appendChild(cmdWait.step);
+    const w3 = document.createElement('div'); w3.setAttribute('data-step-index', '3'); w3.appendChild(cmdErr.step);
+    liveList.appendChild(w1); liveList.appendChild(w2); liveList.appendChild(w3);
+    liveResp.appendChild(liveH6); liveResp.appendChild(liveList);
+    liveTurn.appendChild(liveResp);
+    pane.appendChild(liveTurn);
+    await new Promise((r) => setTimeout(r, 140));
+
+    const mcpCollapsedByDefault = mcp.header.getAttribute('aria-expanded');
+    const cmdWaitKeptOpen = cmdWait.header.getAttribute('aria-expanded');
+    const cmdErrKeptOpen = cmdErr.header.getAttribute('aria-expanded');
+
+    // 2) 用户主动点击 mcp-tool-step 展开查看输出 -> 不得被后续扫描再次收起
+    mcp.header.click();
+    window.__agProcessFoldScan();
+    await new Promise((r) => setTimeout(r, 120));
+    const mcpStaysOpenAfterUserClick = mcp.header.getAttribute('aria-expanded');
+
+    // 3) 审批按钮消失后，原本待审批的 run-command-step 自动折叠
+    cmdWait.body.querySelector('button').remove();
+    window.__agProcessFoldScan();
+    await new Promise((r) => setTimeout(r, 120));
+    const cmdCollapsedAfterApproval = cmdWait.header.getAttribute('aria-expanded');
+
+    // 4) 已完成回合包含思考步骤 + 独立 mcp-tool-step（内含 <pre> 输出）+ 最终回复 -> 整体应纳入「执行过程」折叠
+    const doneTurn = document.createElement('div');
+    doneTurn.id = 'turn-tool-done';
+    const doneResp = document.createElement('div');
+    doneResp.setAttribute('data-testid', 'agent-response');
+    doneResp.innerHTML = '<h6>智能体回复</h6><div data-step-list="true"><div data-step-index="1"><button type="button" data-testid="worked-for-collapsible">思考了 2 秒</button></div></div>';
+    const doneList = doneResp.querySelector('[data-step-list="true"]');
+    const doneMcp = makeToolStep('mcp-tool-step', 'list_windows · phantom-win_phantom-win', { expanded: true });
+    const doneStep2 = document.createElement('div');
+    doneStep2.setAttribute('data-step-index', '2');
+    doneStep2.appendChild(doneMcp.step);
+    const doneFinal = document.createElement('div');
+    doneFinal.setAttribute('data-step-index', '3');
+    doneFinal.innerHTML = '<div data-testid="planner-response-text"><p>窗口列表检查完成。</p></div>';
+    doneList.appendChild(doneStep2);
+    doneList.appendChild(doneFinal);
+    const doneFooter = document.createElement('fieldset');
+    doneTurn.appendChild(doneResp);
+    doneTurn.appendChild(doneFooter);
+    pane.appendChild(doneTurn);
+    await new Promise((r) => setTimeout(r, 140));
+
+    const doneFolded = doneList.getAttribute('data-kupa-folded');
+    const doneStep2Role = doneStep2.getAttribute('data-kupa-step-role');
+    const doneMcpExpanded = doneMcp.header.getAttribute('aria-expanded');
+
+    liveTurn.remove();
+    doneTurn.remove();
+    await new Promise((r) => setTimeout(r, 100));
+
+    return {
+      mcpCollapsedByDefault,
+      cmdWaitKeptOpen,
+      cmdErrKeptOpen,
+      mcpStaysOpenAfterUserClick,
+      cmdCollapsedAfterApproval,
+      doneFolded,
+      doneStep2Role,
+      doneMcpExpanded,
+    };
+  })()`);
+  assert.equal(toolCollapseCheck.mcpCollapsedByDefault, 'false', '流式/挂载时自动展开的 mcp-tool-step 必须默认收起');
+  assert.equal(toolCollapseCheck.cmdWaitKeptOpen, 'true', '包含 Allow 审批按钮的 run-command-step 不得自动收起');
+  assert.equal(toolCollapseCheck.cmdErrKeptOpen, 'true', '包含错误告警的工具步骤不得自动收起');
+  assert.equal(toolCollapseCheck.mcpStaysOpenAfterUserClick, 'true', '用户手动点击展开工具输出后不得被再次自动折叠');
+  assert.equal(toolCollapseCheck.cmdCollapsedAfterApproval, 'false', '审批按钮消失后原本自动展开的命令输出应自动收起');
+  assert.equal(toolCollapseCheck.doneFolded, 'true', '包含独立 mcp-tool-step(<pre>) 的已完成回合必须正常折叠');
+  assert.equal(toolCollapseCheck.doneStep2Role, 'process', '含 <pre> 输出的独立 mcp-tool-step 应归类为 process 而非正文交付');
+  assert.equal(toolCollapseCheck.doneMcpExpanded, 'false', '已完成回合内的 mcp-tool-step 也应处于默认收起态');
+  console.log('Test 4h (工具输出默认收起、待审批/错误豁免、用户手点尊重与过程收纳) PASSED');
+
   // 场景 9：热关闭 -> 零残留卸载 -> 再热开启重注入恢复（ON -> OFF -> ON 完整闭环 + P1 settlePollTimer 历史卡片防空转 & document.hidden 守卫）
   await evalJs(`window.__kupaSetFeatures({ processFold: false })`);
   await new Promise((r) => setTimeout(r, 100));

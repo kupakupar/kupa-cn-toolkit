@@ -161,6 +161,8 @@
                     <label class="option-title option-title-label" for="cn-auto-title">对话标题自动转中文</label>
                     <div class="option-desc">
                       <label class="option-desc-label" for="cn-auto-title">自动译中英文标题，不覆盖手改</label>
+                      · <span id="cn-title-engine-tag" class="quiet-meta">跟随思考引擎</span>
+                      · <button type="button" id="cn-title-engine-toggle" class="inline-link-btn" aria-expanded="false">调整</button>
                       <span id="cn-title-quiet-meta" class="quiet-meta hidden">
                         · <span id="cn-title-quiet-text">均已中文</span>
                         · <button type="button" id="cn-rescan-titles-link" class="inline-link-btn">重新检查</button>
@@ -171,6 +173,29 @@
                     <input type="checkbox" id="cn-auto-title" checked>
                     <span class="switch-track" aria-hidden="true"></span>
                   </label>
+                </div>
+
+                <div id="cn-title-engine-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="sub-option-box">
+                      <div class="sub-option-row">
+                        <span class="sub-option-label">标题引擎</span>
+                        <select id="cn-title-engine-select" class="native-select" aria-label="对话标题翻译引擎">
+                          <option value="inherit">跟随思考译中引擎</option>
+                          <option value="google">免费在线翻译</option>
+                          <option value="agy">官方 agy CLI</option>
+                          <option value="custom">自定义 API</option>
+                        </select>
+                      </div>
+                      <div id="cn-title-agy-model-row" class="sub-option-row hidden">
+                        <span class="sub-option-label">标题模型</span>
+                        <select id="cn-title-agy-model-select" class="native-select" aria-label="对话标题 agy 模型">
+                          <option value="auto">自动推荐（真实低消耗模型）</option>
+                        </select>
+                      </div>
+                      <div id="cn-title-engine-note" class="diag-line">默认与思考译中共用引擎与 API 配置</div>
+                    </div>
+                  </div>
                 </div>
 
                 <div id="cn-title-history-wrap" class="collapse-wrap" aria-hidden="true">
@@ -185,16 +210,90 @@
                 </div>
               </div>
 
-              <label class="option-row">
-                <div class="option-info">
-                  <div class="option-title">思考过程展开自动译中</div>
-                  <div class="option-desc">展开即译、收起即停（免费在线翻译，不耗额度）</div>
+              <div class="option-group">
+                <div class="option-row">
+                  <div class="option-info">
+                    <label class="option-title option-title-label" for="cn-auto-translate-thinking">思考过程展开自动译中</label>
+                    <div class="option-desc">
+                      <span id="cn-translate-engine-summary">当前：免费在线翻译</span>
+                      · <button type="button" id="cn-translate-config-toggle" class="inline-link-btn" aria-expanded="false">调整引擎</button>
+                    </div>
+                  </div>
+                  <label class="switch" for="cn-auto-translate-thinking">
+                    <input type="checkbox" id="cn-auto-translate-thinking" checked>
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </label>
                 </div>
-                <span class="switch">
-                  <input type="checkbox" id="cn-auto-translate-thinking" checked>
-                  <span class="switch-track" aria-hidden="true"></span>
-                </span>
-              </label>
+
+                <div id="cn-translate-opts-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="sub-option-box translate-config-box">
+                      <div class="sub-option-row sub-option-stack">
+                        <div class="sub-option-head">
+                          <span class="sub-option-label">翻译引擎</span>
+                          <span id="cn-translate-engine-hint" class="diag-inline">免费在线易限流，可切官方 agy 或自备 API</span>
+                        </div>
+                        <div id="cn-translate-engine-seg" class="segmented segmented-3" data-active="google" role="radiogroup" aria-label="翻译引擎选择">
+                          <span class="seg-thumb" aria-hidden="true"></span>
+                          <button type="button" id="cn-eng-btn-google" class="seg-btn on" role="radio" aria-checked="true" data-eng="google">免费在线</button>
+                          <button type="button" id="cn-eng-btn-agy" class="seg-btn" role="radio" aria-checked="false" data-eng="agy">官方 agy</button>
+                          <button type="button" id="cn-eng-btn-custom" class="seg-btn" role="radio" aria-checked="false" data-eng="custom">自定义 API</button>
+                        </div>
+                      </div>
+
+                      <div id="cn-translate-agy-panel" class="sub-option-row sub-option-row-model hidden">
+                        <div class="sub-option-head">
+                          <span class="sub-option-label">agy 真实模型</span>
+                          <button type="button" id="cn-translate-agy-refresh" class="inline-link-btn">刷新模型</button>
+                        </div>
+                        <div class="translate-inline-row">
+                          <select id="cn-translate-agy-model" class="native-select native-select-full" aria-label="官方 agy 翻译模型">
+                            <option value="auto">自动推荐（真实低消耗模型）</option>
+                          </select>
+                          <button type="button" id="cn-translate-agy-test" class="secondary-btn sm">测试</button>
+                        </div>
+                        <div id="cn-translate-agy-status" class="diag-line">实时校验 agy models，绝不调用不存在的模型</div>
+                      </div>
+
+                      <div id="cn-translate-custom-panel" class="sub-option-row sub-option-row-model hidden">
+                        <div class="sub-option-head">
+                          <span class="sub-option-label">快捷预设</span>
+                          <div class="preset-chip-row">
+                            <button type="button" id="cn-custom-preset-ollama" class="mini-chip">本机 Ollama</button>
+                            <button type="button" id="cn-custom-preset-deepseek" class="mini-chip">DeepSeek</button>
+                            <button type="button" id="cn-custom-preset-gemini" class="mini-chip">Gemini</button>
+                          </div>
+                        </div>
+                        <label class="field-stack">
+                          <span class="field-label">接口地址（OpenAI 兼容 Base URL）</span>
+                          <input type="url" id="cn-custom-base-url" class="text-input" placeholder="https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false">
+                        </label>
+                        <label class="field-stack">
+                          <span class="field-label">
+                            <span>API Key</span>
+                            <span id="cn-custom-key-badge" class="field-badge hidden"></span>
+                            <button type="button" id="cn-custom-key-clear" class="inline-link-btn hidden">清除</button>
+                          </span>
+                          <input type="password" id="cn-custom-api-key" class="text-input" placeholder="本机 Ollama 可留空；留空保存不覆盖已存密钥" autocomplete="off" spellcheck="false">
+                        </label>
+                        <div class="field-stack">
+                          <div class="sub-option-head">
+                            <span class="field-label">真实可用模型</span>
+                            <button type="button" id="cn-custom-fetch-models" class="inline-link-btn">拉取模型</button>
+                          </div>
+                          <select id="cn-custom-model-select" class="native-select native-select-full hidden" aria-label="自定义 API 可用模型列表"></select>
+                          <input type="text" id="cn-custom-model-input" class="text-input" placeholder="先点击「拉取模型」获取真实模型名" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="translate-action-row">
+                          <button type="button" id="cn-custom-save-btn" class="secondary-btn sm">保存配置</button>
+                          <button type="button" id="cn-custom-test-btn" class="primary-btn sm">保存并测试</button>
+                        </div>
+                        <div id="cn-translate-custom-status" class="diag-line">支持本机 Ollama 与任意 OpenAI 兼容 API（密钥仅存本机）</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <label class="option-row">
                 <div class="option-info">
@@ -240,7 +339,7 @@
               <label class="option-row" data-cdp-dep="1">
                 <div class="option-info">
                   <div class="option-title">执行过程自动收纳</div>
-                  <div class="option-desc">完成后折叠思考与过程，凸显结论</div>
+                  <div class="option-desc">默认收起工具输出，完成后折叠思考与过程</div>
                 </div>
                 <span class="switch">
                   <input type="checkbox" id="cdp-enable-process-fold" checked>

@@ -129,16 +129,43 @@
         next.autoTranslateThinking = s.autoTranslateThinking;
         changedLocal = true;
       }
+      if (typeof s.translateEngine === 'string' && s.translateEngine !== next.translateEngine) {
+        next.translateEngine = s.translateEngine;
+        changedLocal = true;
+      }
+      if (typeof s.translateModel === 'string' && s.translateModel !== next.translateModel) {
+        next.translateModel = s.translateModel;
+        changedLocal = true;
+      }
+      if (typeof s.customTranslateBaseUrl === 'string' && s.customTranslateBaseUrl !== next.customTranslateBaseUrl) {
+        next.customTranslateBaseUrl = s.customTranslateBaseUrl;
+        changedLocal = true;
+      }
+      if (typeof s.customTranslateModel === 'string' && s.customTranslateModel !== next.customTranslateModel) {
+        next.customTranslateModel = s.customTranslateModel;
+        changedLocal = true;
+      }
       thoughtPrefOverrides = next;
       if (changedLocal) writeLocalThoughtPrefs(next);
     }
 
     function getThoughtTranslateEngine() {
-      return 'google';
+      const st = getStateData()?.cnToolkit?.state;
+      const raw = String(st?.translateEngine || thoughtPrefOverrides.translateEngine || 'google').trim();
+      return raw === 'agy' || raw === 'custom' ? raw : 'google';
     }
 
-    function getThoughtCacheScope() {
-      return 'google';
+    function getThoughtCacheScope(engineOverride = '') {
+      const eng = engineOverride || getThoughtTranslateEngine();
+      if (eng === 'google') return 'google';
+      const st = getStateData()?.cnToolkit?.state;
+      if (eng === 'agy') {
+        const model = String(st?.translateModel || thoughtPrefOverrides.translateModel || 'auto').trim() || 'auto';
+        return `agy:${model}`;
+      }
+      const base = String(st?.customTranslateBaseUrl || thoughtPrefOverrides.customTranslateBaseUrl || '').trim();
+      const model = String(st?.customTranslateModel || thoughtPrefOverrides.customTranslateModel || '').trim();
+      return `custom:${base}|${model}`;
     }
 
     function getCachedThoughtBlock(text, engine = 'google', scopeOverride = '') {
@@ -169,7 +196,9 @@
         throw Object.assign(new Error('已取消翻译'), { name: 'AbortError', aborted: true });
       }
       const res = await bridgeCall('thought.translate', { texts });
-      return { ...(res || {}), engine: 'google', modelLabel: '免费在线翻译' };
+      const eng = res?.engine || getThoughtTranslateEngine();
+      const fallbackLabel = eng === 'google' ? '免费在线翻译' : eng === 'agy' ? '官方 agy' : '自定义 API';
+      return { ...(res || {}), engine: eng, modelLabel: res?.modelLabel || fallbackLabel };
     }
 
     function isThoughtPrefsReady() {

@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.18",
-  "tag": "v2.3.18",
-  "publishedAt": "2026-12-06T17:32:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.18/kupa-cn-toolkit-v2.3.18.zip",
-  "sha256": "942e19a54523c4aa105e734d0ed5d4e36b890ad98b9e8729233a0f5f0c9f250c",
-  "size": 627570,
+  "version": "2.3.19",
+  "tag": "v2.3.19",
+  "publishedAt": "2026-12-07T07:21:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.19/kupa-cn-toolkit-v2.3.19.zip",
+  "sha256": "666e573f24c8c9b73291a0e354f3ee747e269cbb2faa47a5d36d4c6d2803f0d1",
+  "size": 652011,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.18：深度适配 Antigravity 2.38.0 全界面汉化——修复新对话完成后左侧边栏与概览页 `now` 时间戳漏翻、修复设置页 React 多文本节点 `<p>` 段落与 Unicode `…` 省略号失配盲区、补齐设置页（通用/权限/浏览器 Cookie/环境变量与网络密钥/模型配额与储备重置/快捷键/Hooks/语音/主题/账号）与全界面 417 条静态词条及 50+ 条动态模板，并对汉化注入脚本进行空白与注释压缩瘦身 109.3 KB。"
+  "changelog": "Kupa CN Toolkit v2.3.19：工具输出默认收起与可自定义多引擎翻译——默认自动收起流式/挂载时展开的 MCP 与命令工具输出（豁免待审批、报错、嵌入应用与用户手动展开），并将独立工具步骤纳入已完成回合「执行过程」收纳；恢复思考过程与对话标题的自定义翻译引擎配置，支持免费在线、官方 agy CLI 与自定义 OpenAI 兼容/本机 Ollama API（支持继承或独立配置标题引擎、一键预设、实时拉取真实模型与连通测试）；新增共享 agy-cli.cjs 实时校验 agy models 并在旧模型下线时自动回退真实模型，彻底杜绝调用不存在的模型，同时对 API Key 全链路脱敏并强制远程接口使用 HTTPS。"
 }

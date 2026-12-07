@@ -48,6 +48,7 @@ function optionalRequire(spec) {
 
 const cnCore = optionalRequire('../../lib/cn-core.cjs');
 const cdpLauncher = optionalRequire('../../lib/cdp-launcher.cjs');
+const llmTranslation = optionalRequire('../../lib/llm-translation.cjs');
 const ctxMonitorMod = optionalRequire('../../vendor/antigravity-desktop-cn/context_monitor.js');
 
 function resolveSidecarLsEndpoint() {
@@ -174,6 +175,7 @@ function shutdown() {
     try { cdpInjector.stop(); } catch {}
   }
   try { promptPredictor.stop(); } catch {}
+  try { llmTranslation?.stopAgyTranslator?.(); } catch {}
   bridgeServer.stop();
 }
 
@@ -275,6 +277,8 @@ const API_ROUTES = [
   ['/api/cn/settings', 'cn.settings', 'POST'],
   ['/api/cn/scan-history-titles', 'cn.scanHistoryTitles', 'POST'],
   ['/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST'],
+  ['/api/translate/models', 'translate.models', 'POST'],
+  ['/api/translate/test', 'translate.test', 'POST'],
   ['/api/prompt/predict', 'prompt.predict', 'POST'],
   ['/api/prompt/predict-status', 'prompt.predictStatus', 'GET'],
   ['/api/prompt/predict-models', 'prompt.predictModels', 'GET'],

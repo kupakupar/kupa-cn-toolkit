@@ -14,6 +14,7 @@ import {
   applyTranslatedTitles,
   collectPendingEnglishTitles,
   readTranslatedTitlesMap,
+  resolveEffectiveTitleEngine,
   translateTitlesBatch,
 } from '../../lib/title-translator.mjs';
 
@@ -312,10 +313,12 @@ export function createTitleCoordinator({
         if (!pending.length) return;
 
         const invokeRpc = (method, bodyObj, rpcOpts) => callRpcFn(addr, csrf, method, bodyObj, rpcOpts);
+        const metaOut = {};
         const translated = await translateTitlesBatch(
-          pending.map((it) => ({ title: it.effectiveTitle }))
+          pending.map((it) => ({ title: it.effectiveTitle })),
+          { state: cnState, metaOut }
         );
-        const source = 'google';
+        const source = metaOut.engine || resolveEffectiveTitleEngine(cnState).engine || 'google';
         const pairs = pending
           .map((it, idx) => ({
             convId: it.convId,
@@ -386,16 +389,18 @@ export function createTitleCoordinator({
         }
 
         const invokeRpc = (method, bodyObj, rpcOpts) => callRpcFn(addr, csrf, method, bodyObj, rpcOpts);
+        const metaOut = {};
         let translated = [];
         try {
           translated = await translateTitlesBatch(
-            pending.map((it) => ({ title: it.effectiveTitle }))
+            pending.map((it) => ({ title: it.effectiveTitle })),
+            { state: cnState, metaOut }
           );
         } catch (err) {
           throw makeActionError(502, err?.message || '历史标题批量翻译失败', 'title_translate_failed');
         }
 
-        const source = 'google';
+        const source = metaOut.engine || resolveEffectiveTitleEngine(cnState).engine || 'google';
         const pairs = [];
         let untranslated = 0;
         for (let i = 0; i < pending.length; i++) {
@@ -409,6 +414,9 @@ export function createTitleCoordinator({
           } else {
             untranslated++;
           }
+        }
+        if (pairs.length === 0 && metaOut.lastError) {
+          throw makeActionError(502, `历史标题翻译失败：${metaOut.lastError}`, 'title_translate_failed');
         }
 
         const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
@@ -426,6 +434,7 @@ export function createTitleCoordinator({
           failed: applyRes.failed,
           remaining: cache.pendingEnglishCount,
           engine: source,
+          modelLabel: metaOut.modelLabel || '',
         };
       });
     } finally {

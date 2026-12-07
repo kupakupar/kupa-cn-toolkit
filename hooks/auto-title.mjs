@@ -27,6 +27,13 @@ function resolveCnDataDir(overrideDir) {
 function readHookStateFast(overrideDir) {
   const defaults = {
     autoChineseTitle: true,
+    translateEngine: 'google',
+    translateModel: 'auto',
+    titleTranslateEngine: 'inherit',
+    titleTranslateModel: 'auto',
+    customTranslateBaseUrl: '',
+    customTranslateApiKey: '',
+    customTranslateModel: '',
   };
   const candidates = [path.join(resolveCnDataDir(overrideDir), 'state.json')];
   if (!overrideDir) {
@@ -38,6 +45,18 @@ function readHookStateFast(overrideDir) {
       if (!parsed || typeof parsed !== 'object') return defaults;
       return {
         autoChineseTitle: typeof parsed.autoChineseTitle === 'boolean' ? parsed.autoChineseTitle : true,
+        translateEngine: typeof parsed.translateEngine === 'string' ? parsed.translateEngine.trim() : 'google',
+        translateModel: typeof parsed.translateModel === 'string' ? parsed.translateModel.trim() : 'auto',
+        titleTranslateEngine:
+          typeof parsed.titleTranslateEngine === 'string' ? parsed.titleTranslateEngine.trim() : 'inherit',
+        titleTranslateModel:
+          typeof parsed.titleTranslateModel === 'string' ? parsed.titleTranslateModel.trim() : 'auto',
+        customTranslateBaseUrl:
+          typeof parsed.customTranslateBaseUrl === 'string' ? parsed.customTranslateBaseUrl.trim() : '',
+        customTranslateApiKey:
+          typeof parsed.customTranslateApiKey === 'string' ? parsed.customTranslateApiKey.trim() : '',
+        customTranslateModel:
+          typeof parsed.customTranslateModel === 'string' ? parsed.customTranslateModel.trim() : '',
       };
     } catch (err) {
       if (err && err.code === 'ENOENT') continue;
@@ -100,6 +119,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
     CONVERSATION_SERVICE_PREFIX,
     readTranslatedTitlesMap,
     recordTranslatedTitles,
+    resolveEffectiveTitleEngine,
     translateTitlesBatch,
     writeConversationTitle,
   } = titleTranslatorMod;
@@ -158,13 +178,18 @@ export async function runAutoTitle(payload = {}, options = {}) {
     !needTrans || effectiveTitle.length < 18
       ? extractFirstUserRequest(payload.transcriptPath, payload.lastUserInput)
       : '';
-  const preferredSource = 'google';
-  const translateTimeout = Math.max(250, Math.floor(budget.clamp(1900) / 2));
+  const effectiveCfg = resolveEffectiveTitleEngine(state);
+  const preferredSource = effectiveCfg.engine || 'google';
+  const translateTimeout = Math.max(250, Math.floor(budget.clamp(2400) / 2));
 
   let nextTitle = '';
   let source = 'rule';
 
   if (needTrans) {
+    // 官方 agy CLI 冷启动需 3~5 秒，短生命周期 Hook 直接交由常驻 Sidecar 协调器复用热进程翻译
+    if (preferredSource === 'agy' && !options.agyRunner && budget.expired(5000)) {
+      return { skipped: 'deferred_to_sidecar' };
+    }
     if (budget.expired(400)) {
       return { skipped: 'budget_exhausted' };
     }
@@ -172,8 +197,8 @@ export async function runAutoTitle(payload = {}, options = {}) {
       [{ title: effectiveTitle, context: firstPrompt }],
       {
         state,
-        invokeRpc,
         fetchFn: options.fetchFn,
+        agyRunner: options.agyRunner,
         timeoutMs: translateTimeout,
       }
     );
@@ -183,12 +208,15 @@ export async function runAutoTitle(payload = {}, options = {}) {
     nextTitle = deriveChineseTitle(firstPrompt);
     source = 'rule';
     if (!nextTitle && firstPrompt && !budget.expired(400)) {
+      if (preferredSource === 'agy' && !options.agyRunner && budget.expired(5000)) {
+        return { skipped: 'deferred_to_sidecar' };
+      }
       const [generated] = await translateTitlesBatch(
         [{ title: '', context: firstPrompt }],
         {
           state,
-          invokeRpc,
           fetchFn: options.fetchFn,
+          agyRunner: options.agyRunner,
           maxLen: 16,
           timeoutMs: translateTimeout,
         }

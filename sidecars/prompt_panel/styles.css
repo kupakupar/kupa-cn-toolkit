@@ -943,6 +943,111 @@ button { cursor: pointer; }
 .segmented[data-active="model"] .seg-thumb {
   transform: translate3d(100%, 0, 0);
 }
+.segmented.segmented-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  min-width: 0;
+}
+.segmented.segmented-3 .seg-thumb {
+  width: calc(33.3333% - 1.5px);
+}
+.segmented.segmented-3[data-active="agy"] .seg-thumb {
+  transform: translate3d(100%, 0, 0);
+}
+.segmented.segmented-3[data-active="custom"] .seg-thumb {
+  transform: translate3d(200%, 0, 0);
+}
+.sub-option-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+.translate-config-box {
+  gap: 2px;
+}
+.diag-inline {
+  font-size: 10.5px;
+  color: var(--pi-fg-muted);
+  text-align: right;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.translate-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.native-select-full {
+  max-width: none;
+  width: 100%;
+}
+.preset-chip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.mini-chip {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-surface);
+  color: var(--pi-fg-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-micro), border-color var(--dur-fast) var(--ease-micro), color var(--dur-fast) var(--ease-micro);
+}
+.mini-chip:hover {
+  background: var(--pi-card);
+  border-color: color-mix(in srgb, var(--pi-primary) 45%, var(--pi-line));
+  color: var(--pi-fg);
+}
+.field-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--pi-fg-muted);
+}
+.field-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pi-primary) 12%, transparent);
+  color: var(--pi-primary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.text-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--pi-line);
+  background: var(--pi-surface);
+  color: var(--pi-fg);
+  font-size: var(--text-2xs);
+  box-sizing: border-box;
+}
+.text-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pi-primary) 55%, transparent);
+  outline-offset: 1px;
+}
+.translate-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
 .seg-btn {
   position: relative;
   z-index: 1;

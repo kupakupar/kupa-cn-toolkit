@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.18';
+  const PANEL_CTRL_VERSION = '2.3.19';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -63,6 +63,20 @@
       predictModels: null,
       predictModelsLoadedAt: 0,
       predictModelsLoading: false,
+      translatePanelOpen: false,
+      titleEnginePanelOpen: false,
+      translateAgyModels: null,
+      translateAgyLoadedAt: 0,
+      translateAgyLoading: false,
+      translateAgyError: '',
+      customModels: [],
+      customModelsFetching: false,
+      customTesting: false,
+      agyTesting: false,
+      customFormDirty: false,
+      customHydratedSig: '',
+      customStatusMsg: '',
+      agyStatusMsg: '',
       refreshing: false,
       busyAction: '',
       revealedOnce: false,
@@ -291,6 +305,8 @@
       '/api/cn/settings': 'cn.settings',
       '/api/cn/scan-history-titles': 'cn.scanHistoryTitles',
       '/api/cn/translate-history-titles': 'cn.translateHistoryTitles',
+      '/api/translate/models': 'translate.models',
+      '/api/translate/test': 'translate.test',
       '/api/cdp/configure-shortcuts': 'cdp.configureShortcuts',
       '/api/cdp/restore-shortcuts': 'cdp.restoreShortcuts',
       '/api/cdp/restart': 'cdp.restart',
@@ -981,6 +997,308 @@
       renderPromptPredictControls(st, ui.data?.promptPredict || null);
       if (predictOn) void loadPredictModels();
       $('cn-auto-translate-thinking').checked = st.autoTranslateThinking !== false;
+      renderTranslateControls(st);
+    }
+
+    function formatEngineShortLabel(engine, model, customModel) {
+      if (engine === 'agy') {
+        const m = String(model || 'auto').trim();
+        return m && m !== 'auto' ? `官方 agy（${m}）` : '官方 agy（自动选模）';
+      }
+      if (engine === 'custom') {
+        const cm = String(customModel || '').trim();
+        return cm ? `自定义 API（${cm}）` : '自定义 API（待配置）';
+      }
+      return '免费在线翻译';
+    }
+
+    function renderAgyModelSelect(sel, curVal, list) {
+      if (!sel) return;
+      const optItems = [{ id: 'auto', label: '自动推荐（真实低消耗模型）' }, ...list];
+      if (curVal !== 'auto' && !optItems.some((m) => m.id === curVal)) {
+        const suffix = Array.isArray(ui.translateAgyModels) ? '（已下线，将自动回退）' : '';
+        optItems.push({ id: curVal, label: `${curVal}${suffix}` });
+      }
+      const renderKey = optItems.map((m) => `${m.id}:${m.label}`).join('|');
+      setHtmlIfChanged(
+        sel,
+        renderKey,
+        optItems.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('')
+      );
+      if (sel.value !== curVal) sel.value = curVal;
+    }
+
+    function renderTranslateControls(st) {
+      const eng = st.translateEngine === 'agy' || st.translateEngine === 'custom' ? st.translateEngine : 'google';
+      const agyModel = typeof st.translateModel === 'string' && st.translateModel.trim() ? st.translateModel.trim() : 'auto';
+      const titleEng =
+        st.titleTranslateEngine === 'google' || st.titleTranslateEngine === 'agy' || st.titleTranslateEngine === 'custom'
+          ? st.titleTranslateEngine
+          : 'inherit';
+      const titleAgyModel =
+        typeof st.titleTranslateModel === 'string' && st.titleTranslateModel.trim() ? st.titleTranslateModel.trim() : 'auto';
+      const customUrl = typeof st.customTranslateBaseUrl === 'string' ? st.customTranslateBaseUrl.trim() : '';
+      const customModel = typeof st.customTranslateModel === 'string' ? st.customTranslateModel.trim() : '';
+      const hasCustomKey = Boolean(st.customTranslateHasApiKey);
+      const customKeyMask = typeof st.customTranslateApiKeyMask === 'string' ? st.customTranslateApiKeyMask : '';
+
+      // 思考译中摘要 & 展开区
+      $('cn-translate-engine-summary').textContent = `当前：${formatEngineShortLabel(eng, agyModel, customModel)}`;
+      const cfgToggle = $('cn-translate-config-toggle');
+      cfgToggle.setAttribute('aria-expanded', ui.translatePanelOpen ? 'true' : 'false');
+      cfgToggle.textContent = ui.translatePanelOpen ? '收起设置' : '调整引擎';
+      setCollapse($('cn-translate-opts-wrap'), ui.translatePanelOpen);
+
+      const seg = $('cn-translate-engine-seg');
+      if (seg) seg.dataset.active = eng;
+      for (const [id, key] of [
+        ['cn-eng-btn-google', 'google'],
+        ['cn-eng-btn-agy', 'agy'],
+        ['cn-eng-btn-custom', 'custom'],
+      ]) {
+        const btn = $(id);
+        if (!btn) continue;
+        const on = eng === key;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      }
+      $('cn-translate-engine-hint').textContent =
+        eng === 'google'
+          ? '免费接口易触发 429 限流，推荐切官方 agy 或自备 API'
+          : eng === 'agy'
+            ? '使用官方 agy CLI，严格校验真实可用模型'
+            : '支持本机 Ollama 与任意 OpenAI 兼容接口';
+
+      $('cn-translate-agy-panel').classList.toggle('hidden', eng !== 'agy');
+      $('cn-translate-custom-panel').classList.toggle('hidden', eng !== 'custom');
+
+      const agyList = Array.isArray(ui.translateAgyModels) ? ui.translateAgyModels : [];
+      renderAgyModelSelect($('cn-translate-agy-model'), agyModel, agyList);
+      $('cn-translate-agy-refresh').disabled = ui.translateAgyLoading;
+      $('cn-translate-agy-refresh').textContent = ui.translateAgyLoading ? '刷新中…' : '刷新模型';
+      $('cn-translate-agy-test').disabled = ui.agyTesting;
+      $('cn-translate-agy-test').textContent = ui.agyTesting ? '测试中…' : '测试';
+
+      const agyStatusEl = $('cn-translate-agy-status');
+      if (ui.agyStatusMsg) {
+        agyStatusEl.textContent = ui.agyStatusMsg;
+      } else if (ui.translateAgyError) {
+        agyStatusEl.textContent = ui.translateAgyError;
+      } else if (Array.isArray(ui.translateAgyModels)) {
+        const staleWarn =
+          agyModel !== 'auto' && !agyList.some((m) => m.id === agyModel)
+            ? `（当前所选 ${agyModel} 已不在列表，将自动回退真实模型）`
+            : '';
+        agyStatusEl.textContent = `已校验 ${agyList.length} 个真实可用 agy 模型${staleWarn}`;
+      } else {
+        agyStatusEl.textContent = '实时校验 agy models，绝不调用不存在的模型';
+      }
+
+      // 自定义 API 表单（用户正在编辑时不覆盖草稿）
+      const sig = `${customUrl}|${customModel}`;
+      const urlInput = $('cn-custom-base-url');
+      const modelInput = $('cn-custom-model-input');
+      const activeEl = root.activeElement || document.activeElement;
+      if (!ui.customFormDirty && ui.customHydratedSig !== sig) {
+        if (activeEl !== urlInput) urlInput.value = customUrl;
+        if (activeEl !== modelInput) modelInput.value = customModel;
+        ui.customHydratedSig = sig;
+      }
+      const keyBadge = $('cn-custom-key-badge');
+      const keyClear = $('cn-custom-key-clear');
+      keyBadge.classList.toggle('hidden', !hasCustomKey);
+      keyClear.classList.toggle('hidden', !hasCustomKey);
+      if (hasCustomKey) {
+        keyBadge.textContent = `已保存 ${customKeyMask || '••••'}`;
+      }
+
+      const customSel = $('cn-custom-model-select');
+      const customModels = Array.isArray(ui.customModels) ? ui.customModels : [];
+      customSel.classList.toggle('hidden', customModels.length === 0);
+      if (customModels.length > 0) {
+        const renderKey = customModels.map((m) => `${m.id}:${m.label}`).join('|');
+        setHtmlIfChanged(
+          customSel,
+          renderKey,
+          customModels.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('')
+        );
+        const curDraftModel = String(modelInput.value || '').trim();
+        if (curDraftModel && customModels.some((m) => m.id === curDraftModel) && customSel.value !== curDraftModel) {
+          customSel.value = curDraftModel;
+        }
+      }
+
+      $('cn-custom-fetch-models').disabled = ui.customModelsFetching;
+      $('cn-custom-fetch-models').textContent = ui.customModelsFetching ? '拉取中…' : '拉取模型';
+      $('cn-custom-save-btn').disabled = ui.customTesting;
+      $('cn-custom-test-btn').disabled = ui.customTesting;
+      $('cn-custom-test-btn').textContent = ui.customTesting ? '测试中…' : '保存并测试';
+      $('cn-translate-custom-status').textContent =
+        ui.customStatusMsg ||
+        (customUrl && customModel
+          ? `当前已保存：${customModel}（${customUrl}）`
+          : '先填接口地址并点击「拉取模型」，确认真实可用模型后再保存');
+
+      // 对话标题引擎摘要 & 展开区
+      const titleTagEl = $('cn-title-engine-tag');
+      if (titleEng === 'inherit') {
+        titleTagEl.textContent = `跟随思考（${formatEngineShortLabel(eng, agyModel, customModel)}）`;
+      } else {
+        titleTagEl.textContent = formatEngineShortLabel(titleEng, titleAgyModel, customModel);
+      }
+      const titleToggle = $('cn-title-engine-toggle');
+      titleToggle.setAttribute('aria-expanded', ui.titleEnginePanelOpen ? 'true' : 'false');
+      titleToggle.textContent = ui.titleEnginePanelOpen ? '收起' : '调整';
+      setCollapse($('cn-title-engine-wrap'), ui.titleEnginePanelOpen);
+
+      const titleEngSel = $('cn-title-engine-select');
+      if (titleEngSel && titleEngSel.value !== titleEng) titleEngSel.value = titleEng;
+      $('cn-title-agy-model-row').classList.toggle('hidden', titleEng !== 'agy');
+      renderAgyModelSelect($('cn-title-agy-model-select'), titleAgyModel, agyList);
+      $('cn-title-engine-note').textContent =
+        titleEng === 'inherit'
+          ? `当前跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel)}`
+          : titleEng === 'agy'
+            ? '走官方 agy CLI 实时校验模型；常驻 Sidecar 自动译中标题'
+            : titleEng === 'custom'
+              ? customUrl && customModel
+                ? `复用下方自定义 API：${customModel}`
+                : '尚未配置自定义 API，请在下方「思考过程展开自动译中 → 调整引擎」中配置并拉取模型'
+              : '使用免费在线翻译（高频批量补译时可能触发 429 限流）';
+
+      if ((ui.translatePanelOpen && eng === 'agy') || (ui.titleEnginePanelOpen && titleEng === 'agy')) {
+        void loadTranslateAgyModels();
+      }
+    }
+
+    async function loadTranslateAgyModels({ force = false } = {}) {
+      if (destroyed || ui.translateAgyLoading) return;
+      if (!force && ui.translateAgyModels && Date.now() - ui.translateAgyLoadedAt < 5 * 60_000) return;
+      ui.translateAgyLoading = true;
+      ui.translateAgyError = '';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      try {
+        const res = await apiPost('/api/translate/models', { engine: 'agy', force });
+        if (destroyed) return;
+        ui.translateAgyModels = Array.isArray(res?.models) ? res.models : [];
+        ui.translateAgyLoadedAt = Date.now();
+        ui.translateAgyError = res?.error || (!res?.available ? '未检测到官方 agy CLI' : '');
+      } catch (err) {
+        if (destroyed) return;
+        ui.translateAgyError = `拉取 agy 模型失败：${err.message}`;
+      } finally {
+        ui.translateAgyLoading = false;
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      }
+    }
+
+    async function fetchCustomTranslateModels() {
+      if (destroyed || ui.customModelsFetching) return;
+      const baseUrl = String($('cn-custom-base-url').value || '').trim();
+      const apiKey = String($('cn-custom-api-key').value || '').trim();
+      if (!baseUrl) {
+        toast('请先填写自定义 API 接口地址（或点击上方预设）', 'warn');
+        $('cn-custom-base-url').focus();
+        return;
+      }
+      ui.customModelsFetching = true;
+      ui.customStatusMsg = '正在拉取真实可用模型列表…';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      try {
+        const res = await apiPost('/api/translate/models', { engine: 'custom', baseUrl, apiKey });
+        if (destroyed) return;
+        const models = Array.isArray(res?.models) ? res.models : [];
+        ui.customModels = models;
+        if (models.length > 0) {
+          const modelInput = $('cn-custom-model-input');
+          const cur = String(modelInput.value || '').trim();
+          if (!cur || !models.some((m) => m.id === cur)) {
+            modelInput.value = models[0].id;
+            ui.customFormDirty = true;
+          }
+          ui.customStatusMsg = `✓ 已拉取 ${models.length} 个真实可用模型（${res.source === 'ollama' ? 'Ollama' : 'OpenAI 兼容'}）`;
+          toast(`已拉取 ${models.length} 个可用模型`, 'success');
+        } else {
+          ui.customStatusMsg = `未能拉取模型：${res?.error || '接口返回空列表'}`;
+          toast(ui.customStatusMsg, 'warn');
+        }
+      } catch (err) {
+        if (destroyed) return;
+        ui.customStatusMsg = `拉取模型失败：${err.message}`;
+        toast(ui.customStatusMsg, 'error');
+      } finally {
+        ui.customModelsFetching = false;
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      }
+    }
+
+    async function saveCustomTranslateSettings({ runTest = false } = {}) {
+      if (destroyed || ui.customTesting) return;
+      const baseUrl = String($('cn-custom-base-url').value || '').trim();
+      const apiKey = String($('cn-custom-api-key').value || '').trim();
+      const customModel = String($('cn-custom-model-input').value || '').trim();
+      if (!baseUrl) {
+        toast('请先填写接口地址', 'warn');
+        $('cn-custom-base-url').focus();
+        return;
+      }
+      if (!customModel) {
+        toast('请先点击「拉取模型」并选择真实可用模型', 'warn');
+        return;
+      }
+      ui.customTesting = true;
+      ui.customStatusMsg = runTest ? '正在保存并测试连通…' : '正在保存配置…';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      try {
+        const patch = {
+          translateEngine: 'custom',
+          customTranslateBaseUrl: baseUrl,
+          customTranslateModel: customModel,
+        };
+        if (apiKey) patch.customTranslateApiKey = apiKey;
+        const ok = await saveCnSetting(patch, runTest ? '' : `已保存自定义翻译模型：${customModel}`);
+        if (!ok || destroyed) return;
+        $('cn-custom-api-key').value = '';
+        ui.customFormDirty = false;
+        ui.customHydratedSig = `${baseUrl}|${customModel}`;
+        if (!runTest) {
+          ui.customStatusMsg = `✓ 已保存：${customModel}`;
+          return;
+        }
+        const testRes = await apiPost('/api/translate/test', { engine: 'custom' });
+        if (destroyed) return;
+        ui.customStatusMsg = `✓ 连通正常（${testRes.latencyMs || 0}ms）：${testRes.translated || 'OK'}`;
+        toast(`自定义翻译测试通过：${testRes.translated || 'OK'}`, 'success');
+      } catch (err) {
+        if (destroyed) return;
+        ui.customStatusMsg = `测试失败：${err.message}`;
+        toast(`自定义翻译测试失败：${err.message}`, 'error');
+      } finally {
+        ui.customTesting = false;
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      }
+    }
+
+    async function testAgyTranslateConfig() {
+      if (destroyed || ui.agyTesting) return;
+      const model = String($('cn-translate-agy-model').value || 'auto').trim() || 'auto';
+      ui.agyTesting = true;
+      ui.agyStatusMsg = '正在通过官方 agy CLI 测试翻译（首次启动约 3~5 秒）…';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      try {
+        const res = await apiPost('/api/translate/test', { engine: 'agy', model, force: false });
+        if (destroyed) return;
+        const fb = res?.fallbackFrom ? `（原 ${res.fallbackFrom} 已下线，自动回退）` : '';
+        ui.agyStatusMsg = `✓ ${res.modelLabel || res.modelId}（${res.latencyMs || 0}ms）${fb}：${res.translated || 'OK'}`;
+        toast(`官方 agy 翻译测试通过`, 'success');
+      } catch (err) {
+        if (destroyed) return;
+        ui.agyStatusMsg = `测试失败：${err.message}`;
+        toast(`官方 agy 测试失败：${err.message}`, 'error');
+      } finally {
+        ui.agyTesting = false;
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      }
     }
 
     function renderPromptPredictControls(st, pp) {
@@ -1136,11 +1454,11 @@
     });
 
     async function saveCnSetting(patch, msg, inputEl = null) {
-      if (destroyed) return;
+      if (destroyed) return false;
       const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cn/settings', patch);
-        if (destroyed) return;
+        if (destroyed) return false;
         const committed = commitStateSnapshot(res, mutEpoch);
         if (Object.prototype.hasOwnProperty.call(patch, 'enableCn')) {
           ui.cnNeedsReload = Boolean(res.needsReload);
@@ -1157,12 +1475,14 @@
         } else if (msg) {
           toast(msg, 'success');
         }
+        return true;
       } catch (err) {
-        if (destroyed) return;
+        if (destroyed) return false;
         if (ui.data) renderClientView();
         pulseSwitchError(inputEl);
         toast(`保存失败：${err.message}`, 'error');
         void loadState({ force: true });
+        return false;
       }
     }
 
@@ -1535,6 +1855,107 @@
         e.target
       )
     );
+
+    // 思考译中与对话标题引擎自定义事件
+    $('cn-translate-config-toggle').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      ui.translatePanelOpen = !ui.translatePanelOpen;
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+    });
+    for (const [id, eng, label] of [
+      ['cn-eng-btn-google', 'google', '免费在线翻译'],
+      ['cn-eng-btn-agy', 'agy', '官方 agy CLI'],
+      ['cn-eng-btn-custom', 'custom', '自定义 API'],
+    ]) {
+      $(id).addEventListener('click', () => {
+        ui.agyStatusMsg = '';
+        ui.customStatusMsg = '';
+        if (eng === 'agy') void loadTranslateAgyModels();
+        void saveCnSetting({ translateEngine: eng }, `已切换翻译引擎：${label}`);
+      });
+    }
+    $('cn-translate-agy-refresh').addEventListener('click', () => {
+      ui.agyStatusMsg = '';
+      void loadTranslateAgyModels({ force: true });
+    });
+    $('cn-translate-agy-model').addEventListener('change', (e) => {
+      const val = String(e.target.value || 'auto').trim() || 'auto';
+      ui.agyStatusMsg = '';
+      void saveCnSetting({ translateModel: val }, `已切换 agy 翻译模型：${val === 'auto' ? '自动推荐' : val}`);
+    });
+    $('cn-translate-agy-test').addEventListener('click', () => void testAgyTranslateConfig());
+
+    const applyCustomPreset = (url, hint, autoFetch) => {
+      $('cn-custom-base-url').value = url;
+      $('cn-custom-model-input').value = '';
+      ui.customModels = [];
+      ui.customFormDirty = true;
+      ui.customStatusMsg = hint;
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      if (autoFetch) {
+        void fetchCustomTranslateModels();
+      } else {
+        const hasKey = Boolean(ui.data?.cnToolkit?.state?.customTranslateHasApiKey) || Boolean($('cn-custom-api-key').value.trim());
+        if (hasKey) void fetchCustomTranslateModels();
+        else $('cn-custom-api-key').focus();
+      }
+    };
+    $('cn-custom-preset-ollama').addEventListener('click', () =>
+      applyCustomPreset('http://127.0.0.1:11434/v1', '已填入本机 Ollama 地址，正在拉取本地模型…', true)
+    );
+    $('cn-custom-preset-deepseek').addEventListener('click', () =>
+      applyCustomPreset('https://api.deepseek.com/v1', '已填入 DeepSeek 地址，请填 API Key 后点击「拉取模型」', false)
+    );
+    $('cn-custom-preset-gemini').addEventListener('click', () =>
+      applyCustomPreset('https://generativelanguage.googleapis.com/v1beta/openai', '已填入 Gemini OpenAI 兼容地址，请填 API Key 后点击「拉取模型」', false)
+    );
+    $('cn-custom-base-url').addEventListener('input', () => {
+      ui.customFormDirty = true;
+    });
+    $('cn-custom-model-input').addEventListener('input', () => {
+      ui.customFormDirty = true;
+    });
+    $('cn-custom-api-key').addEventListener('input', () => {
+      ui.customFormDirty = true;
+    });
+    $('cn-custom-model-select').addEventListener('change', (e) => {
+      $('cn-custom-model-input').value = String(e.target.value || '').trim();
+      ui.customFormDirty = true;
+    });
+    $('cn-custom-fetch-models').addEventListener('click', () => void fetchCustomTranslateModels());
+    $('cn-custom-save-btn').addEventListener('click', () => void saveCustomTranslateSettings({ runTest: false }));
+    $('cn-custom-test-btn').addEventListener('click', () => void saveCustomTranslateSettings({ runTest: true }));
+    $('cn-custom-key-clear').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      $('cn-custom-api-key').value = '';
+      ui.customStatusMsg = '';
+      void saveCnSetting({ clearCustomTranslateApiKey: true }, '已清除已保存的自定义 API Key');
+    });
+
+    $('cn-title-engine-toggle').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      ui.titleEnginePanelOpen = !ui.titleEnginePanelOpen;
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+    });
+    $('cn-title-engine-select').addEventListener('change', (e) => {
+      const val = String(e.target.value || 'inherit').trim() || 'inherit';
+      const labels = { inherit: '跟随思考引擎', google: '免费在线翻译', agy: '官方 agy CLI', custom: '自定义 API' };
+      if (val === 'agy') void loadTranslateAgyModels();
+      if (val === 'custom') {
+        const st = ui.data?.cnToolkit?.state || {};
+        if (!st.customTranslateBaseUrl || !st.customTranslateModel) {
+          ui.translatePanelOpen = true;
+        }
+      }
+      void saveCnSetting({ titleTranslateEngine: val }, `已切换对话标题引擎：${labels[val] || val}`);
+    });
+    $('cn-title-agy-model-select').addEventListener('change', (e) => {
+      const val = String(e.target.value || 'auto').trim() || 'auto';
+      void saveCnSetting({ titleTranslateModel: val }, `已切换对话标题 agy 模型：${val === 'auto' ? '自动推荐' : val}`);
+    });
 
     // ---------- 分页 2：工具事件 ----------
     $('export-md-btn').addEventListener('click', async () => {

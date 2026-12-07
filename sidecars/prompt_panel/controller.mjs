@@ -87,6 +87,40 @@ function buildReleaseQuickSig(rel) {
   ].join('|');
 }
 
+function redactClientState(cnCore, state) {
+  if (!state || typeof state !== 'object') return state;
+  if (typeof cnCore?.redactStateForClient === 'function') {
+    return cnCore.redactStateForClient(state);
+  }
+  const rawKey = typeof state.customTranslateApiKey === 'string' ? state.customTranslateApiKey.trim() : '';
+  return {
+    ...state,
+    customTranslateApiKey: '',
+    customTranslateHasApiKey: Boolean(rawKey),
+    customTranslateApiKeyMask: rawKey ? (rawKey.length <= 8 ? '••••••' : `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}`) : '',
+  };
+}
+
+function sanitizeCnToolkitForClient(cnCore, cnToolkit) {
+  if (!cnToolkit || typeof cnToolkit !== 'object') return cnToolkit;
+  if (!cnToolkit.state || typeof cnToolkit.state !== 'object') return cnToolkit;
+  return {
+    ...cnToolkit,
+    state: redactClientState(cnCore, cnToolkit.state),
+  };
+}
+
+const TRANSLATE_SETTING_KEYS = Object.freeze([
+  'translateEngine',
+  'translateModel',
+  'titleTranslateEngine',
+  'titleTranslateModel',
+  'customTranslateBaseUrl',
+  'customTranslateApiKey',
+  'customTranslateModel',
+  'clearCustomTranslateApiKey',
+]);
+
 export function createSidecarController({
   pluginRoot,
   cnCore = null,
@@ -292,7 +326,7 @@ export function createSidecarController({
       cdp,
       shortcuts,
       desktop: desktopSummary,
-      cnToolkit,
+      cnToolkit: sanitizeCnToolkitForClient(cnCore, cnToolkit),
       cnTitleStats,
       release,
       ...(promptPredict ? { promptPredict } : {}),
@@ -354,7 +388,68 @@ export function createSidecarController({
         return await contextMonitorService.getMetrics(data?.conversationId, Boolean(data?.force));
       }
       case 'thought.translate': {
-        return await llmTranslation.translateBatchToZhCN(data?.texts);
+        const fullState = (typeof cnCore?.readState === 'function' ? cnCore.readState() : null) || getCachedCnState() || {};
+        return await llmTranslation.translateBatchToZhCN(data?.texts, { state: fullState });
+      }
+      case 'translate.models': {
+        const engine = String(data?.engine || 'agy').trim();
+        if (engine === 'custom') {
+          const fullState = (typeof cnCore?.readState === 'function' ? cnCore.readState() : null) || getCachedCnState() || {};
+          const baseUrl =
+            typeof data?.baseUrl === 'string' && data.baseUrl.trim()
+              ? data.baseUrl.trim()
+              : fullState.customTranslateBaseUrl || '';
+          const apiKey =
+            data?.clearApiKey === true
+              ? ''
+              : typeof data?.apiKey === 'string' && data.apiKey.trim()
+                ? data.apiKey.trim()
+                : fullState.customTranslateApiKey || '';
+          try {
+            return await llmTranslation.listCustomTranslateModels({ baseUrl, apiKey });
+          } catch (err) {
+            throw actionError(400, err?.message || '拉取自定义 API 模型失败', 'translate_models_failed');
+          }
+        }
+        const force = data?.force === true || data?.force === '1' || data?.force === 'true';
+        return await llmTranslation.listAgyTranslateModels({ force });
+      }
+      case 'translate.test': {
+        const fullState = (typeof cnCore?.readState === 'function' ? cnCore.readState() : null) || getCachedCnState() || {};
+        const engine = typeof data?.engine === 'string' && data.engine.trim() ? data.engine.trim() : undefined;
+        const model = typeof data?.model === 'string' && data.model.trim() ? data.model.trim() : undefined;
+        const customBaseUrl =
+          typeof data?.baseUrl === 'string' && data.baseUrl.trim()
+            ? data.baseUrl.trim()
+            : typeof data?.customBaseUrl === 'string' && data.customBaseUrl.trim()
+              ? data.customBaseUrl.trim()
+              : undefined;
+        const customApiKey =
+          data?.clearApiKey === true
+            ? ''
+            : typeof data?.apiKey === 'string' && data.apiKey.trim()
+              ? data.apiKey.trim()
+              : typeof data?.customApiKey === 'string' && data.customApiKey.trim()
+                ? data.customApiKey.trim()
+                : undefined;
+        const customModel =
+          typeof data?.customModel === 'string' && data.customModel.trim()
+            ? data.customModel.trim()
+            : undefined;
+        try {
+          return await llmTranslation.testTranslateConfig({
+            state: fullState,
+            engine,
+            model,
+            customBaseUrl,
+            customApiKey,
+            customModel,
+            target: data?.target === 'title' ? 'title' : 'thought',
+            forceRefresh: data?.force === true,
+          });
+        } catch (err) {
+          throw actionError(400, err?.message || '翻译连通测试失败', 'translate_test_failed');
+        }
       }
       case 'promptPresets.list': {
         return listPromptPresetsFn();
@@ -459,7 +554,7 @@ export function createSidecarController({
         return { ...(await buildStateResponse('', { force: true })), reinjectResult };
       }
       case 'cn.status': {
-        return getCachedCnStatus({ force: true });
+        return sanitizeCnToolkitForClient(cnCore, getCachedCnStatus({ force: true }));
       }
       case 'cn.settings': {
         if (!cnCore) {
@@ -480,6 +575,14 @@ export function createSidecarController({
               promptPredictor.clearCache?.();
             }
             promptPredictor.syncState({ resetBackoff: true });
+          }
+
+          const translateChanged = TRANSLATE_SETTING_KEYS.some(
+            (k) => Object.prototype.hasOwnProperty.call(data || {}, k) && cnStatus?.state?.[k] !== prevState?.[k]
+          );
+          if (translateChanged || data?.clearCustomTranslateApiKey === true) {
+            llmTranslation.stopAgyTranslator?.();
+            llmTranslation.clearThoughtTranslateCache?.();
           }
 
           const bundleKeyChanged = CDP_BUNDLE_SETTING_KEYS.some(
@@ -505,7 +608,12 @@ export function createSidecarController({
               cdpInjector.invalidateBundleCache();
             }
           }
-          return { ...(await buildStateResponse('')), cnStatus, needsReload, ...(syncWarning ? { syncWarning } : {}) };
+          return {
+            ...(await buildStateResponse('')),
+            cnStatus: sanitizeCnToolkitForClient(cnCore, cnStatus),
+            needsReload,
+            ...(syncWarning ? { syncWarning } : {}),
+          };
         } catch (err) {
           throw actionError(400, err?.message || '更新中文增强设置失败', 'cn_settings_failed');
         }
