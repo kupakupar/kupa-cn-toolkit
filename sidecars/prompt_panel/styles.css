@@ -443,7 +443,7 @@ button { cursor: pointer; }
   height: 26px;
   padding: 0 10px;
 }
-.ghost-btn.xs, .secondary-btn.xs {
+.ghost-btn.xs, .secondary-btn.xs, .primary-btn.xs {
   height: 22px;
   padding: 0 8px;
   font-size: var(--text-2xs);
@@ -1006,6 +1006,66 @@ button { cursor: pointer; }
 .segmented.segmented-4[data-active="custom"] .seg-thumb {
   transform: translate3d(300%, 0, 0);
 }
+.segmented.segmented-full {
+  width: 100%;
+  min-width: 0;
+}
+.segmented[data-active="gdrive"] .seg-thumb,
+.segmented[data-active="secondary"] .seg-thumb {
+  transform: translate3d(100%, 0, 0);
+}
+.sync-config-box {
+  margin-top: 9px;
+}
+.sync-ops-row {
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--pi-fg) 6%, transparent);
+}
+.sync-cold-bar {
+  margin-top: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.sync-cold-bar .inline-action-text {
+  flex: none;
+}
+.sync-cold-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sync-cold-confirm {
+  margin-top: 6px;
+}
+.sync-snapshots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  max-height: 148px;
+  overflow-y: auto;
+}
+.sync-snap-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: var(--r-sm);
+  background: var(--pi-card);
+  border: 1px solid var(--pi-line);
+  font-size: var(--text-2xs);
+}
+.sync-snap-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pi-fg-2);
+}
 .local-mt-progress-track {
   width: 100%;
   height: 5px;
@@ -1019,7 +1079,7 @@ button { cursor: pointer; }
   background: var(--pi-primary);
   transition: width 180ms ease;
 }
-.translate-action-row-start {
+.translate-action-row.translate-action-row-start {
   justify-content: flex-start;
   flex-wrap: wrap;
 }

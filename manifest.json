@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.20",
-  "tag": "v2.3.20",
-  "publishedAt": "2026-12-10T19:50:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.20/kupa-cn-toolkit-v2.3.20.zip",
-  "sha256": "9a23fd4127c251cedc3d81fc3cc305b7c4916873cdd67441720ce1ede375d018",
-  "size": 683265,
+  "version": "2.4.0",
+  "tag": "v2.4.0",
+  "publishedAt": "2026-12-10T20:51:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.0/kupa-cn-toolkit-v2.4.0.zip",
+  "sha256": "a33b3a637eff2c76fa9a90e25075e205130b8a6f834772d7e09b024c30ae40ca",
+  "size": 727985,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.20：内置离线 WASM 翻译小模型、2.39.0 汉化与设置中文搜索联想、精简卡片与 UI 精修——接入 Mozilla Firefox 官方 Bergamot WASM v3.0 + en→zh-Hans v2.2 离线小模型（约 56.8 MB 按需校验 SHA-256 下载、独立 Worker 运行、闲置 5 分钟自动卸载、零限流零风控，支持思考与标题翻译），免费通道命中 HTTP 429 时提供一键「切小模型」引导；补齐 Antigravity 2.39.0 缺失词条并新增设置页搜索框中文联想浮层；彻底移除过时的「简洁排版防刷屏」「Windows 终端防卡死」开关、Hook 及整个「规范与安全」卡片（升级自动通过 SHA-256 指纹清理未手改历史规则文件）；全面精修浮窗 UI（绿点合入状态胶囊、全部副标题单行零折行、28×16 柔色开关、404×608 零滚动对称留白与深色下拉框修复）。"
+  "changelog": "Kupa CN Toolkit v2.4.0：跨机云同步全链路正式上线（Phase 1 + Phase 2）——零私有云、零 npm 依赖、默认关闭（Opt-In）；支持「本地云盘目录（Google Drive 桌面版/OneDrive/iCloud）」与「Google Drive 隐藏 appDataFolder（PKCE 授权不污染根目录）」双后端，同步规则、Skills、MCP 配置、Kupa 偏好与长段提示词预设、自研插件源码、官方市场插件清单与 config.json 白名单设置；内置 scrypt + AES-256-GCM 端到端密钥加密（secrets.enc + 确定性 HMAC 指纹防空推，凭据经 Windows DPAPI / macOS Keychain / Linux 0600 零阻塞缓存保护）、新机首次绑定 Pull-First 防误覆盖、主从自动同步、冲突 *.conflict.<device> 备份、20 代历史快照一键回滚与新机冷启动恢复 CLI（lib/sync-cli.mjs bootstrap）；Phase 2 完整打通面板一键「重启并应用」进程外冷态合并（SHA-256 封条预检、config.json 自动保留 5 份 .sync-bak 备份、自动补装缺失官方市场插件与重启回执展示）以及退出/重启前自动收尾推送（无改动 0 网络快跳、脏改动限时冲刷与防覆盖保护）。"
 }

@@ -21,6 +21,7 @@ import { createSelfUpdater } from '../../lib/self-updater.mjs';
 import { createLoopbackBridgeServer } from './bridge-server.mjs';
 import { createSidecarController } from './controller.mjs';
 import { startParentLsWatchdog } from './ls-watchdog.mjs';
+import { createSyncCoordinator } from './sync-coordinator.mjs';
 import { createTitleCoordinator } from './title-coordinator.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -29,6 +30,7 @@ const require = createRequire(import.meta.url);
 const {
   getPluginVersion,
   getPluginDataDir: getDataDir,
+  getCnDataDir,
   getLsConfigFromEnv,
 } = require('../../lib/runtime-config.cjs');
 const { syncAllStaticRules } = require('../../lib/rule-templates.cjs');
@@ -85,11 +87,7 @@ const selfUpdater = createSelfUpdater({
   syncRulesFn: syncStaticRuleFilesFromState,
 });
 
-try {
-  syncStaticRuleFilesFromState();
-} catch {
-  // Ignore startup rule sync error.
-}
+try { syncStaticRuleFilesFromState(); } catch {}
 
 let shutdownCompleted = false;
 let cdpInjector = null;
@@ -106,6 +104,11 @@ const promptPredictor = createPromptPredictorEngine({
   getConfig: () => controller?.getCachedCnState?.() || cnCore?.readState?.() || {},
 });
 
+const syncCoordinator = createSyncCoordinator({
+  getDataDirFn: () => getCnDataDir(),
+  onKupaStateUpdated: () => { try { controller?.clearCnStatusCache?.(); syncStaticRuleFilesFromState(); } catch {} },
+});
+
 controller = createSidecarController({
   pluginRoot: PLUGIN_ROOT,
   cnCore,
@@ -115,6 +118,7 @@ controller = createSidecarController({
   selfUpdater,
   titleCoordinator,
   promptPredictor,
+  syncCoordinator,
   getCdpInjector: () => cdpInjector,
 });
 
@@ -171,18 +175,26 @@ function shutdown() {
   if (releaseCheckInitTimer) { clearTimeout(releaseCheckInitTimer); releaseCheckInitTimer = null; }
   if (releaseCheckTimer) { clearInterval(releaseCheckTimer); releaseCheckTimer = null; }
   if (stopWatchdog) { stopWatchdog(); stopWatchdog = null; }
-  if (cdpInjector) {
-    try { cdpInjector.stop(); } catch {}
-  }
+  try { cdpInjector?.stop(); } catch {}
   try { promptPredictor.stop(); } catch {}
+  try { syncCoordinator.stop(); } catch {}
   try { llmTranslation?.stopAgyTranslator?.(); } catch {}
   try { llmTranslation?.stopLocalMtWorker?.(); } catch {}
   bridgeServer.stop();
 }
 
+let shutdownPromise = null;
+function gracefulExit(reason) {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = Promise.resolve(syncCoordinator.flushBeforeShutdown({ timeoutMs: 3500, reason }))
+    .catch(() => {})
+    .finally(() => { shutdown(); process.exit(0); });
+  return shutdownPromise;
+}
+
 process.on('exit', () => shutdown());
-process.on('SIGINT', () => { shutdown(); process.exit(0); });
-process.on('SIGTERM', () => { shutdown(); process.exit(0); });
+process.on('SIGINT', () => void gracefulExit('SIGINT'));
+process.on('SIGTERM', () => void gracefulExit('SIGTERM'));
 
 // ---------------------------------------------------------------------------
 // Sidecar Web UI & HTTP API
@@ -292,15 +304,15 @@ const API_ROUTES = [
   ['/api/file/reveal', 'file.reveal', 'POST'],
   ['/api/release/check', 'release.check', 'POST'],
   ['/api/release/apply', 'release.apply', 'POST'],
+  ['/api/sync/action', 'sync.action', 'POST'],
 ];
 for (const [route, actionName, method] of API_ROUTES) {
   registerApiAction(route, actionName, method);
 }
 
-if (cdpInjector) {
-  cdpInjector.start();
-}
+if (cdpInjector) cdpInjector.start();
 promptPredictor.syncState();
+syncCoordinator.startIfEnabled();
 
 autoTitleInitTimer = setTimeout(() => {
   autoTitleInitTimer = null;
@@ -325,10 +337,7 @@ releaseCheckTimer.unref?.();
 stopWatchdog = startParentLsWatchdog({
   getLsConfigFn: () => getLsConfigFromEnv(),
   isShutdownFn: () => shutdownCompleted,
-  onOrphanExit: () => {
-    shutdown();
-    process.exit(0);
-  },
+  onOrphanExit: (reason) => void gracefulExit(reason || 'orphan'),
 });
 
 app.run();

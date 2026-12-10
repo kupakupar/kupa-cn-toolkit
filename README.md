@@ -1,6 +1,6 @@
 # Kupa CN Toolkit（Antigravity 中文增强与效率工具箱）
 
-**Kupa CN Toolkit v2.3.20** 是一款开源、零私有云依赖、**不改动客户端原文件**的 Antigravity 中文增强与效率工具箱，内置 GitHub Releases 更新检测与一键升级，一次启用后软件自动更新不再丢失汉化与入口。
+**Kupa CN Toolkit v2.4.0** 是一款开源、零私有云依赖、**不改动客户端原文件**的 Antigravity 中文增强与效率工具箱，内置 GitHub Releases 更新检测与一键升级，一次启用后软件自动更新不再丢失汉化与入口。
 
 ## 快速上手
 
@@ -36,6 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/kupakupar/kupa-cn-toolkit/main/inst
 - **输入框旁快捷提示词预设（纯本地长段保存）**：在对话输入框模型选择器右侧挂载原生风格「预设」按钮，支持自定义命名、保存最多 32,000 字长段多行提示词与从当前输入框一键导入草稿，随时搜索、置顶、编辑、二次确认防误删，点击一键填入当前输入框微调（不自动发送），原子落盘持久化且随重启/升级保留。
 - **输入框下一句预知（可选，默认关闭）**：走官方 `agy` CLI `stream-json` 常驻流（不调用未公开内部 RPC，工作目录隔离于临时目录），AI 回复结束后在空输入框显示灰字建议，按 `Tab` 或 `→` 一键填入、按 `Esc` 收起，支持动态切换 `agy models` 轻量模型，关闭即停止后台进程。
 - **多引擎思考译中 & 对话标题转中文 & 强制简体中文回复**：思考区与侧边栏对话标题均支持在面板自由切换「免费在线 / 内置离线 WASM 小模型（Mozilla Bergamot v2.2，免 Key 零限流） / 官方 `agy` CLI / 自定义 OpenAI 兼容或本机 Ollama API」，实时校验 `agy models` 与 `/models`（含 Ollama `/api/tags`）真实模型列表，绝不盲猜或调用不存在的旧模型且密钥仅存本机；同时内置可随时开关的全局简体中文回复规则。
+- **跨机云同步（默认关闭 Opt-In，零私有云、零模型 Token 消耗）**：支持「本地云盘目录（Google Drive 桌面版 / OneDrive / iCloud）」与「Google Drive 隐藏 `appDataFolder`（PKCE 回环授权、不污染云盘根目录）」双后端，同步全局规则、Skills、MCP 配置、Kupa 偏好/提示词预设、自研插件源码、官方市场插件清单与 `config.json` 白名单设置；内置 `scrypt + AES-256-GCM` 端到端加密 `secrets.enc`（凭据经 Windows DPAPI / macOS Keychain / Linux `0600` 本机加密）、新机首次绑定 Pull-First 防误覆盖、主从自动同步、冲突 `*.conflict.<device>` 备份、20 代历史快照一键回滚、新机冷启动一键恢复 CLI（`lib/sync-cli.mjs bootstrap`），以及面板内「重启并应用」进程外冷态合并（含自动备份与市场插件补装）和退出/重启前自动收尾推送。
 
 ## 技术原理（免改原包架构）
 
@@ -46,6 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/kupakupar/kupa-cn-toolkit/main/inst
   - `node lib/cdp-launcher.cjs configure-shortcuts`
   - `node lib/cdp-launcher.cjs restart --configure-shortcuts`
   - `node lib/cdp-launcher.cjs restore-shortcuts`
+  - `node lib/sync-cli.mjs status` / `snapshots` / `bootstrap --backend <local|gdrive> ...`
 
 ## 开源协议
 

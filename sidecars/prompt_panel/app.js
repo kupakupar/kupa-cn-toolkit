@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.20';
+  const PANEL_CTRL_VERSION = '2.4.0';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -38,7 +38,7 @@
       toastTimer: null,
       toastBumpTimer: null,
       cnNeedsReload: false,
-      activeConfirm: '', // '' | 'mainRestart' | 'advRestart' | 'releaseRestart' | 'cleanBrain'
+      activeConfirm: '', // '' | 'mainRestart' | 'advRestart' | 'releaseRestart' | 'cleanBrain' | 'syncColdRestart'
       confirmBrainToken: '',
       confirmArmTimer: null,
       confirmArmed: true,
@@ -77,6 +77,12 @@
       localRemoving: false,
       localPollTimer: null,
       localStatusMsg: '',
+      syncBusy: false,
+      syncSnapshotsOpen: false,
+      syncSnapshots: [],
+      syncFormDirty: false,
+      syncHydratedSig: '',
+      syncStatusMsg: '',
       customFormDirty: false,
       customHydratedSig: '',
       customStatusMsg: '',
@@ -321,6 +327,7 @@
       '/api/file/reveal': 'file.reveal',
       '/api/release/check': 'release.check',
       '/api/release/apply': 'release.apply',
+      '/api/sync/action': 'sync.action',
     };
 
     async function apiGet(path) {
@@ -928,6 +935,7 @@
       $('maint-secondary-links').classList.toggle('hidden', !showRestoreSc);
       const restoreScBtn = $('cdp-restore-shortcuts-btn');
       restoreScBtn.disabled = Boolean(ui.busyAction);
+      renderSyncCard(d.sync || null);
 
       const rel = d.release || null;
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
@@ -1244,6 +1252,208 @@
 
       if ((ui.translatePanelOpen && eng === 'agy') || (ui.titleEnginePanelOpen && titleEng === 'agy')) {
         void loadTranslateAgyModels();
+      }
+    }
+
+    function renderSyncCard(sync) {
+      const s = sync || { enabled: false, backend: 'local', role: 'primary', pendingCold: { hasPending: false } };
+      const enabled = Boolean(s.enabled);
+      const backend = s.backend === 'gdrive' ? 'gdrive' : 'local';
+      const role = s.role === 'secondary' ? 'secondary' : 'primary';
+      const pendingCold = s.pendingCold || {};
+
+      $('sync-enabled-toggle').checked = enabled;
+      setCollapse($('sync-body-wrap'), enabled);
+
+      const badge = $('sync-status-badge');
+      badge.className = 'inline-badge';
+      if (!enabled) {
+        badge.textContent = '未开启';
+      } else if (ui.syncBusy || s.syncing) {
+        badge.classList.add('accent');
+        badge.textContent = '同步中';
+      } else if (s.lastError) {
+        badge.classList.add('err');
+        badge.textContent = '异常';
+      } else if (pendingCold.hasPending) {
+        badge.classList.add('warn');
+        badge.textContent = '待冷态应用';
+      } else if (s.pendingDirty) {
+        badge.classList.add('accent');
+        badge.textContent = '待收尾推送';
+      } else if (s.lastRevision > 0) {
+        badge.classList.add('ok');
+        badge.textContent = `已同步 · v${s.lastRevision}`;
+      } else if (s.configured) {
+        badge.classList.add('accent');
+        badge.textContent = '待首次同步';
+      } else {
+        badge.classList.add('warn');
+        badge.textContent = '待配置';
+      }
+
+      const subEl = $('sync-card-sub');
+      if (!enabled) {
+        subEl.textContent = '零私有云 · 本地云盘或 Google Drive 隐藏目录';
+      } else {
+        const bName = backend === 'gdrive' ? 'Google Drive' : '本地云盘';
+        const rName = role === 'secondary' ? '副机' : '主机';
+        const verPart = s.lastRevision > 0 ? `v${s.lastRevision}` : '未初始化';
+        subEl.textContent = `${bName} · ${rName} · ${verPart}`;
+      }
+
+      const bSeg = $('sync-backend-seg');
+      bSeg.dataset.active = backend;
+      $('sync-backend-local-btn').classList.toggle('on', backend === 'local');
+      $('sync-backend-local-btn').setAttribute('aria-checked', backend === 'local' ? 'true' : 'false');
+      $('sync-backend-gdrive-btn').classList.toggle('on', backend === 'gdrive');
+      $('sync-backend-gdrive-btn').setAttribute('aria-checked', backend === 'gdrive' ? 'true' : 'false');
+
+      const rSeg = $('sync-role-seg');
+      rSeg.dataset.active = role;
+      $('sync-role-primary-btn').classList.toggle('on', role === 'primary');
+      $('sync-role-primary-btn').setAttribute('aria-checked', role === 'primary' ? 'true' : 'false');
+      $('sync-role-secondary-btn').classList.toggle('on', role === 'secondary');
+      $('sync-role-secondary-btn').setAttribute('aria-checked', role === 'secondary' ? 'true' : 'false');
+
+      $('sync-local-box').classList.toggle('hidden', backend !== 'local');
+      $('sync-gdrive-box').classList.toggle('hidden', backend !== 'gdrive');
+
+      const hydSig = `${s.localDir || ''}|${s.gdriveClientId || ''}`;
+      if (!ui.syncFormDirty && ui.syncHydratedSig !== hydSig) {
+        $('sync-local-dir-input').value = s.localDir || '';
+        $('sync-gdrive-client-id').value = s.gdriveClientId || '';
+        ui.syncHydratedSig = hydSig;
+      }
+
+      const gdAuth = Boolean(s.gdriveAuthorized);
+      const gdPending = Boolean(s.oauthPending);
+      $('sync-gdrive-auth-btn').disabled = ui.syncBusy;
+      $('sync-gdrive-auth-btn').textContent = gdPending ? '等待浏览器授权…' : gdAuth ? '重新授权' : '登录 Google Drive';
+      $('sync-gdrive-open-url-btn').classList.toggle('hidden', !gdPending || !s.oauthAuthUrl);
+      $('sync-gdrive-logout-btn').classList.toggle('hidden', !gdAuth);
+      $('sync-gdrive-status-line').textContent = gdAuth
+        ? '✓ 已授权 Google Drive 隐藏 appDataFolder（凭据经本机加密存储）'
+        : gdPending
+          ? '已在浏览器打开授权页，完成后状态将自动刷新'
+          : '仅申请非敏感 drive.appdata 权限，不污染云盘根目录';
+
+      const hasPwd = Boolean(s.hasPassphrase);
+      $('sync-e2ee-badge').textContent = hasPwd ? '已加密保护' : '未设置';
+      $('sync-passphrase-clear-btn').classList.toggle('hidden', !hasPwd);
+      $('sync-passphrase-save-btn').disabled = ui.syncBusy;
+
+      const opDisabled = Boolean(ui.syncBusy || s.syncing || !s.configured);
+      $('sync-push-btn').disabled = opDisabled;
+      $('sync-pull-btn').disabled = opDisabled;
+      $('sync-snapshots-toggle-btn').disabled = opDisabled;
+      $('sync-snapshots-toggle-btn').textContent = ui.syncSnapshotsOpen ? '收起快照' : '快照回滚';
+
+      const hasColdFileOrCfg = Boolean(pendingCold.hasColdConfig || pendingCold.lockedFileCount > 0);
+      const missingMpCount = (pendingCold.missingMarketplace || []).length;
+      const showCold = Boolean(enabled && pendingCold.hasPending);
+      setCollapse($('sync-pending-cold-wrap'), showCold);
+      if (showCold) {
+        const parts = [];
+        if (pendingCold.hasColdConfig) parts.push('config.json 白名单');
+        if (pendingCold.lockedFileCount > 0) parts.push(`${pendingCold.lockedFileCount} 个锁定文件`);
+        if (missingMpCount > 0) parts.push(`${missingMpCount} 个市场插件待装`);
+        $('sync-pending-cold-text').textContent = `暂存待应用（v${pendingCold.sourceRevision}）：${parts.join('、') || '配置更新'}`;
+        $('sync-cold-restart-confirm-text').textContent = missingMpCount > 0
+          ? `将平滑关闭 Antigravity，在冷态备份并合并 config.json / 锁定文件并自动补装 ${missingMpCount} 个官方市场插件后重启；若有未保存提示不会强杀。`
+          : '将平滑关闭 Antigravity，在冷态备份并合并 config.json 与锁定文件后自动重启；若有未保存提示不会强杀。';
+      }
+      const coldBtnBusy = Boolean(ui.syncBusy || ui.busyAction || s.syncing);
+      const restartApplyBtn = $('sync-restart-apply-btn');
+      restartApplyBtn.classList.toggle('hidden', !hasColdFileOrCfg);
+      restartApplyBtn.disabled = coldBtnBusy;
+      const applyColdBtn = $('sync-apply-cold-btn');
+      applyColdBtn.textContent = hasColdFileOrCfg ? '直接写入' : '立即补装插件';
+      applyColdBtn.disabled = coldBtnBusy;
+      const coldConfirmOpen = Boolean(showCold && hasColdFileOrCfg && ui.activeTab === 'maint' && isConfirmOpen('syncColdRestart'));
+      setCollapse($('sync-cold-restart-confirm-wrap'), coldConfirmOpen, restartApplyBtn);
+      $('sync-cold-restart-confirm-btn').disabled = Boolean(coldBtnBusy || !ui.confirmArmed);
+
+      setCollapse($('sync-snapshots-wrap'), Boolean(enabled && ui.syncSnapshotsOpen));
+      const snapListEl = $('sync-snapshots-list');
+      if (ui.syncSnapshotsOpen) {
+        const list = Array.isArray(ui.syncSnapshots) ? ui.syncSnapshots : [];
+        const renderKey = list.map((x) => `${x.snapshotId}:${x.revision}`).join('|') || 'empty';
+        if (list.length === 0) {
+          setHtmlIfChanged(snapListEl, renderKey, '<div class="diag-line">云端暂无历史快照</div>');
+        } else {
+          setHtmlIfChanged(
+            snapListEl,
+            renderKey,
+            list
+              .map((snap) => {
+                const when = snap.createdAt ? String(snap.createdAt).replace('T', ' ').slice(0, 16) : '';
+                const label = `v${snap.revision} · ${snap.deviceName || '设备'} · ${when}`;
+                return `<div class="sync-snap-item"><span class="sync-snap-meta" title="${esc(snap.snapshotId)}">${esc(label)}</span><button type="button" class="secondary-btn xs" data-sync-rollback="${esc(snap.snapshotId)}">回滚</button></div>`;
+              })
+              .join('')
+          );
+        }
+      }
+
+      const lr = pendingCold.lastResult || null;
+      let coldReceiptMsg = '';
+      if (lr && lr.appliedAt) {
+        const lrMs = Date.parse(lr.appliedAt) || 0;
+        if (lr.ok === false) {
+          coldReceiptMsg = `上次冷态应用失败：${lr.error || '未知错误'}`;
+        } else if (!s.lastSyncAt || lrMs >= s.lastSyncAt - 5000) {
+          const bits = [];
+          const cfgCount = (lr.changedSettings?.length || 0) + (lr.changedPluginFlags?.length || 0);
+          if (cfgCount > 0) bits.push(`合并 ${cfgCount} 项配置`);
+          if ((lr.appliedFiles?.length || 0) > 0) bits.push(`写入 ${lr.appliedFiles.length} 个锁定文件`);
+          if ((lr.installedPlugins?.length || 0) > 0) bits.push(`补装 ${lr.installedPlugins.length} 个插件`);
+          coldReceiptMsg = `✓ 已冷态应用 v${lr.sourceRevision || s.lastRevision}（${bits.join('、') || '配置已就绪'}）`;
+        }
+      }
+
+      $('sync-diag-line').textContent =
+        ui.syncStatusMsg ||
+        s.lastError ||
+        (s.pendingDirty
+          ? '检测到本地变更，将在 15 秒后防抖推送（关闭客户端时也会自动收尾推送）'
+          : coldReceiptMsg ||
+            (s.lastSyncAt > 0
+              ? `上次同步：${new Date(s.lastSyncAt).toLocaleString()} · 退出自动收尾 · 保留 20 代快照`
+              : '开启后自动同步规则、技能、预设与自研插件，零模型 Token 消耗'));
+    }
+
+    async function runSyncAction(payload, okToast = '') {
+      if (ui.syncBusy) return null;
+      ui.syncBusy = true;
+      ui.syncStatusMsg = '';
+      if (ui.data) renderSyncCard(ui.data.sync || null);
+      const token = beginStateMutation();
+      try {
+        const res = await apiPost('/api/sync/action', payload);
+        if (destroyed) return null;
+        if (token === stateEpoch) {
+          ui.data = res;
+          if (res.etag) ui.etag = res.etag;
+        }
+        const sr = res?.syncResult || {};
+        if (Array.isArray(sr.snapshots)) ui.syncSnapshots = sr.snapshots;
+        if (okToast) toast(okToast, 'success');
+        renderClientView();
+        return res;
+      } catch (err) {
+        if (!destroyed) {
+          const rawMsg = err?.message || '云同步操作失败';
+          ui.syncStatusMsg = /未知操作:\s*sync\.action/.test(rawMsg)
+            ? '后端 Sidecar 尚未重载，请重启一次 Antigravity 生效'
+            : rawMsg;
+          toast(ui.syncStatusMsg, 'error');
+          if (ui.data) renderSyncCard(ui.data.sync || null);
+        }
+        return null;
+      } finally {
+        ui.syncBusy = false;
+        if (!destroyed && ui.data) renderSyncCard(ui.data.sync || null);
       }
     }
 
@@ -2040,6 +2250,149 @@
     $('cn-local-mt-download-btn').addEventListener('click', () => void startLocalMtDownload());
     $('cn-local-mt-test-btn').addEventListener('click', () => void testLocalMtTranslate());
     $('cn-local-mt-remove-btn').addEventListener('click', () => void removeLocalMtFiles());
+
+    // 云同步卡片交互
+    $('sync-enabled-toggle').addEventListener('change', (e) => {
+      const next = e.target.checked;
+      void runSyncAction({ op: 'configure', enabled: next }, next ? '已开启跨机云同步' : '已关闭跨机云同步');
+    });
+    $('sync-backend-local-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'configure', backend: 'local' }, '已切换同步后端：本地云盘目录');
+    });
+    $('sync-backend-gdrive-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'configure', backend: 'gdrive' }, '已切换同步后端：Google Drive');
+    });
+    $('sync-role-primary-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'configure', role: 'primary' }, '已设为同步主机（自动推送）');
+    });
+    $('sync-role-secondary-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'configure', role: 'secondary' }, '已设为同步副机（自动拉取）');
+    });
+    $('sync-local-dir-input').addEventListener('input', () => { ui.syncFormDirty = true; });
+    $('sync-gdrive-client-id').addEventListener('input', () => { ui.syncFormDirty = true; });
+    $('sync-local-save-btn').addEventListener('click', async () => {
+      const localDir = String($('sync-local-dir-input').value || '').trim();
+      if (!localDir) {
+        toast('请先填写云盘同步目录路径', 'warn');
+        return;
+      }
+      ui.syncFormDirty = false;
+      const res = await runSyncAction({ op: 'configure', backend: 'local', localDir });
+      if (res) {
+        await runSyncAction({ op: 'test' }, '本地同步目录连通正常');
+      }
+    });
+    $('sync-gdrive-auth-btn').addEventListener('click', async () => {
+      const clientId = String($('sync-gdrive-client-id').value || '').trim();
+      const clientSecret = String($('sync-gdrive-client-secret').value || '').trim();
+      if (!clientId) {
+        toast('请先填写 GCP Desktop OAuth Client ID', 'warn');
+        return;
+      }
+      ui.syncFormDirty = false;
+      const res = await runSyncAction({ op: 'gdriveLogin', clientId, clientSecret });
+      if (res?.syncResult?.authUrl) {
+        $('sync-gdrive-client-secret').value = '';
+        toast(res.syncResult.browserOpened ? '已打开浏览器，请完成 Google 授权' : '请点击「重新打开授权页」完成登录', 'info');
+      }
+    });
+    $('sync-gdrive-open-url-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'openAuthUrl' }, '已重新打开 Google 授权页');
+    });
+    $('sync-gdrive-logout-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'gdriveLogout' }, '已退出 Google Drive 登录');
+    });
+    $('sync-passphrase-save-btn').addEventListener('click', async () => {
+      const passphrase = String($('sync-passphrase-input').value || '');
+      if (passphrase.length < 6) {
+        toast('同步加密主密码至少需要 6 个字符', 'warn');
+        return;
+      }
+      const res = await runSyncAction({ op: 'configure', passphrase }, '已设置端到端加密主密码（本机加密存储）');
+      if (res) $('sync-passphrase-input').value = '';
+    });
+    $('sync-passphrase-clear-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'configure', clearPassphrase: true }, '已清除端到端加密主密码');
+    });
+    $('sync-push-btn').addEventListener('click', async () => {
+      const isSecondary = ui.data?.sync?.role === 'secondary';
+      const res = await runSyncAction({ op: 'push', forceAsSecondary: isSecondary });
+      if (res?.syncResult?.result) {
+        const r = res.syncResult.result;
+        toast(r.skipped ? `已是最新 (v${r.revision})，无需重复推送` : `推送成功：v${r.revision}（${r.fileCount} 个文件）`, 'success');
+      }
+    });
+    $('sync-pull-btn').addEventListener('click', async () => {
+      const res = await runSyncAction({ op: 'pull', force: true });
+      if (res?.syncResult?.result) {
+        const r = res.syncResult.result;
+        if (r.empty) toast('云端暂无快照，已完成首次绑定（可推送主机基准）', 'info');
+        else if (r.skipped) toast(`本机已是最新 (v${r.revision})`, 'success');
+        else {
+          const extra = r.secretsVaultLocked ? '（含加密密钥，请填主密码后重拉）' : r.stagedPending ? '（冷配置已暂存待应用）' : '';
+          toast(`已拉取 v${r.revision}（热应用 ${r.appliedHot?.length || 0} 项）${extra}`, 'success');
+        }
+      }
+    });
+    $('sync-snapshots-toggle-btn').addEventListener('click', async () => {
+      ui.syncSnapshotsOpen = !ui.syncSnapshotsOpen;
+      if (ui.syncSnapshotsOpen) {
+        await runSyncAction({ op: 'snapshots' });
+      } else if (ui.data) {
+        renderSyncCard(ui.data.sync || null);
+      }
+    });
+    $('sync-snapshots-list').addEventListener('click', (e) => {
+      const btn = e.target?.closest?.('[data-sync-rollback]');
+      if (!btn) return;
+      const snapshotId = btn.getAttribute('data-sync-rollback');
+      if (!snapshotId) return;
+      void runSyncAction({ op: 'rollback', snapshotId }, `已回滚至快照 ${snapshotId}`);
+    });
+    $('sync-restart-apply-btn').addEventListener('click', () => {
+      if (isConfirmOpen('syncColdRestart')) resetConfirms();
+      else resetConfirms('syncColdRestart');
+      renderClientView();
+    });
+    $('sync-cold-restart-cancel-btn').addEventListener('click', () => {
+      resetConfirms();
+      renderClientView();
+      $('sync-restart-apply-btn')?.focus();
+    });
+    $('sync-cold-restart-confirm-btn').addEventListener('click', async () => {
+      if (ui.syncBusy || ui.busyAction || !ui.confirmArmed || ui.activeTab !== 'maint' || !isConfirmOpen('syncColdRestart')) {
+        return;
+      }
+      const res = await runSyncAction({ op: 'restartApplyCold', installMarketplace: true });
+      if (res?.syncResult?.ok) {
+        resetConfirms();
+        renderClientView();
+        toast(res.syncResult?.restartResult?.message || '已调度冷态应用重启，请稍候…', 'success');
+      }
+    });
+    $('sync-apply-cold-btn').addEventListener('click', async () => {
+      const p = ui.data?.sync?.pendingCold || {};
+      const onlyMp = !p.hasColdConfig && !(p.lockedFileCount > 0) && (p.missingMarketplace || []).length > 0;
+      if (onlyMp) {
+        const res = await runSyncAction({ op: 'installMarketplace' });
+        const pi = res?.syncResult?.result?.pluginInstall;
+        if (pi) {
+          const okN = pi.installed?.length || 0;
+          const failN = pi.failed?.length || 0;
+          toast(
+            failN > 0
+              ? `已补装 ${okN} 个官方插件，${failN} 个失败（可在插件市场手动安装）`
+              : `已成功补装 ${okN} 个官方市场插件`,
+            failN > 0 ? 'warn' : 'success'
+          );
+        }
+        return;
+      }
+      const res = await runSyncAction({ op: 'applyCold' }, '已备份 config.json 并应用暂存变更');
+      if (res?.syncResult?.result?.missingMarketplace?.length > 0) {
+        toast(`尚有 ${res.syncResult.result.missingMarketplace.length} 个官方插件可点击「立即补装插件」补齐`, 'info');
+      }
+    });
     $('cn-translate-agy-refresh').addEventListener('click', () => {
       ui.agyStatusMsg = '';
       void loadTranslateAgyModels({ force: true });

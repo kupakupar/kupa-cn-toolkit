@@ -131,6 +131,7 @@ export function createSidecarController({
   selfUpdater = null,
   titleCoordinator = null,
   promptPredictor = null,
+  syncCoordinator = null,
   getCdpInjector = () => null,
   getLsConfigFn = getLsConfigFromEnv,
   scanBrainCacheFn = null,
@@ -296,6 +297,7 @@ export function createSidecarController({
     const release = selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: pluginVersion };
     const promptPredict = promptPredictor && typeof promptPredictor.getStatus === 'function' ? promptPredictor.getStatus() : null;
     const localMt = typeof llmTranslation?.getLocalMtStatus === 'function' ? llmTranslation.getLocalMtStatus() : null;
+    const syncSummary = syncCoordinator && typeof syncCoordinator.getSummary === 'function' ? syncCoordinator.getSummary() : null;
 
     const quickSig = [
       pluginVersion,
@@ -309,6 +311,7 @@ export function createSidecarController({
       localMt
         ? `${localMt.ready ? 1 : 0}:${localMt.downloading ? 1 : 0}:${localMt.progressPct || 0}:${localMt.workerRunning ? 1 : 0}:${localMt.error || ''}`
         : '',
+      syncCoordinator && typeof syncCoordinator.buildQuickSig === 'function' ? syncCoordinator.buildQuickSig(syncSummary) : '',
       JSON.stringify(cdp),
     ].join('\x1f');
 
@@ -335,6 +338,7 @@ export function createSidecarController({
       release,
       ...(promptPredict ? { promptPredict } : {}),
       ...(localMt ? { localMt } : {}),
+      ...(syncSummary ? { sync: syncSummary } : {}),
     };
     const etag = quickSig === lastStateMemo.sig && lastStateMemo.etag ? lastStateMemo.etag : computeEtag(core);
     lastStateMemo = { sig: quickSig, etag };
@@ -566,18 +570,31 @@ export function createSidecarController({
           throw actionError(500, 'CDP 重启模块未就绪', 'cdp_launcher_unavailable');
         }
         const autoConfigure = data?.configureShortcuts !== false && process.platform !== 'darwin';
+        let coldApplyHook = data?.coldApplyHook || null;
+        if (!coldApplyHook && !data?.skipColdApply && syncCoordinator && typeof syncCoordinator.getAutoColdApplyHook === 'function') {
+          coldApplyHook = syncCoordinator.getAutoColdApplyHook({
+            installMarketplace: data?.installMarketplace !== false,
+          });
+        }
+        let syncFlushResult = null;
+        if (!data?.dryRun && !coldApplyHook && syncCoordinator && typeof syncCoordinator.flushBeforeShutdown === 'function') {
+          syncFlushResult = await syncCoordinator
+            .flushBeforeShutdown({ timeoutMs: 4500, reason: 'restart' })
+            .catch(() => null);
+        }
         const restartResult = await restartFn.call(cdpLauncher, {
           installDir: data?.installDir,
           configureShortcuts: autoConfigure,
           delayMs: data?.delayMs,
           dryRun: Boolean(data?.dryRun),
+          coldApplyHook,
         });
         if (restartResult?.shortcutResult?.status && typeof restartResult.shortcutResult.status === 'object') {
           setShortcutsStatusCache(restartResult.shortcutResult.status, Date.now());
         } else if (!data?.dryRun && autoConfigure) {
           clearShortcutsStatusCache();
         }
-        return restartResult;
+        return syncFlushResult ? { ...restartResult, syncFlushResult } : restartResult;
       }
       case 'cdp.reinject': {
         if (!cdpInjector) {
@@ -755,6 +772,50 @@ export function createSidecarController({
         });
         return { ...(await buildStateResponse('')), release };
       }
+      case 'sync.action': {
+        if (!syncCoordinator || typeof syncCoordinator.handleAction !== 'function') {
+          throw actionError(500, '云同步服务未就绪', 'sync_unavailable');
+        }
+        try {
+          if (data?.op === 'restartApplyCold') {
+            const restartFn = cdpLauncher?.restartInCdpModeAsync || cdpLauncher?.restartInCdpMode;
+            if (typeof restartFn !== 'function') {
+              throw actionError(500, 'CDP 重启模块未就绪', 'cdp_launcher_unavailable');
+            }
+            const coldApplyHook = syncCoordinator.prepareColdApplyRestartHook({
+              installMarketplace: data?.installMarketplace !== false,
+            });
+            const autoConfigure = data?.configureShortcuts !== false && process.platform !== 'darwin';
+            const restartResult = await restartFn.call(cdpLauncher, {
+              installDir: data?.installDir,
+              configureShortcuts: autoConfigure,
+              delayMs: data?.delayMs,
+              dryRun: Boolean(data?.dryRun),
+              coldApplyHook,
+            });
+            return {
+              ...(await buildStateResponse('', { force: true })),
+              syncResult: { ok: true, restartResult, sync: syncCoordinator.getSummary() },
+            };
+          }
+          const syncRes = await syncCoordinator.handleAction(data || {});
+          if (
+            data?.op === 'pull' ||
+            data?.op === 'rollback' ||
+            data?.op === 'applyCold' ||
+            data?.op === 'installMarketplace'
+          ) {
+            clearCnStatusCache();
+          }
+          return {
+            ...(await buildStateResponse('', { force: true })),
+            syncResult: syncRes,
+          };
+        } catch (err) {
+          if (err?.httpStatus) throw err;
+          throw actionError(400, err?.message || '云同步操作失败', 'sync_action_failed');
+        }
+      }
       case 'release.apply': {
         if (!selfUpdater) {
           throw actionError(500, '更新服务未就绪', 'release_unavailable');
@@ -780,6 +841,7 @@ export function createSidecarController({
     getCachedCnState,
     getCachedCnStatus,
     getCachedShortcutsStatus,
+    clearCnStatusCache,
     buildStateResponse,
     handlePanelAction,
     autoHealShortcutsOnCdpConnect,

@@ -604,7 +604,124 @@
           </div>
         </section>
 
-        <!-- 维护卡 3：版本与运行环境信息 -->
+        <!-- 维护卡 3：跨机云同步（默认关闭 Opt-In，零私有云） -->
+        <section id="card-cloud-sync" class="card card-compact">
+          <div class="option-row">
+            <div class="option-info">
+              <div class="status-title-line">
+                <label class="option-title option-title-label" for="sync-enabled-toggle">跨机云同步</label>
+                <span id="sync-status-badge" class="inline-badge">未开启</span>
+              </div>
+              <div id="sync-card-sub" class="option-desc">零私有云 · 本地云盘或 Google Drive 隐藏目录</div>
+            </div>
+            <label class="switch" for="sync-enabled-toggle">
+              <input type="checkbox" id="sync-enabled-toggle">
+              <span class="switch-track" aria-hidden="true"></span>
+            </label>
+          </div>
+
+          <div id="sync-body-wrap" class="collapse-wrap" aria-hidden="true">
+            <div class="collapse-inner">
+              <div class="sub-option-box sync-config-box">
+                <div class="sub-option-row sub-option-stack">
+                  <span class="sub-option-label">同步后端</span>
+                  <div id="sync-backend-seg" class="segmented segmented-full" data-active="local" role="radiogroup" aria-label="云同步后端选择">
+                    <span class="seg-thumb" aria-hidden="true"></span>
+                    <button type="button" id="sync-backend-local-btn" class="seg-btn on" role="radio" aria-checked="true">本地云盘目录</button>
+                    <button type="button" id="sync-backend-gdrive-btn" class="seg-btn" role="radio" aria-checked="false">Google Drive</button>
+                  </div>
+                </div>
+
+                <div class="sub-option-row sub-option-stack">
+                  <span class="sub-option-label">设备角色（新机首次绑定自动 Pull-First）</span>
+                  <div id="sync-role-seg" class="segmented segmented-full" data-active="primary" role="radiogroup" aria-label="同步角色选择">
+                    <span class="seg-thumb" aria-hidden="true"></span>
+                    <button type="button" id="sync-role-primary-btn" class="seg-btn on" role="radio" aria-checked="true">主机 · 自动推送</button>
+                    <button type="button" id="sync-role-secondary-btn" class="seg-btn" role="radio" aria-checked="false">副机 · 自动拉取</button>
+                  </div>
+                </div>
+
+                <div id="sync-local-box" class="sub-option-row sub-option-row-model">
+                  <label class="field-stack">
+                    <span class="field-label">云盘同步目录（Google Drive 桌面版 / OneDrive / iCloud）</span>
+                    <div class="translate-inline-row">
+                      <input type="text" id="sync-local-dir-input" class="text-input" placeholder="如 G:\我的云端硬盘\AntigravitySync" autocomplete="off" spellcheck="false">
+                      <button type="button" id="sync-local-save-btn" class="secondary-btn sm">保存</button>
+                    </div>
+                  </label>
+                </div>
+
+                <div id="sync-gdrive-box" class="sub-option-row sub-option-row-model hidden">
+                  <label class="field-stack">
+                    <span class="field-label">GCP Desktop OAuth Client ID（仅申请 drive.appdata 隐藏目录）</span>
+                    <input type="text" id="sync-gdrive-client-id" class="text-input" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+                  </label>
+                  <label class="field-stack">
+                    <span class="field-label">Client Secret（桌面端可选，DPAPI/Keychain 本机加密存）</span>
+                    <input type="password" id="sync-gdrive-client-secret" class="text-input" placeholder="可选；留空不覆盖已存密钥" autocomplete="off" spellcheck="false">
+                  </label>
+                  <div class="translate-action-row translate-action-row-start">
+                    <button type="button" id="sync-gdrive-auth-btn" class="primary-btn sm">登录 Google Drive</button>
+                    <button type="button" id="sync-gdrive-open-url-btn" class="secondary-btn sm hidden">重新打开授权页</button>
+                    <button type="button" id="sync-gdrive-logout-btn" class="ghost-btn sm hidden">退出</button>
+                  </div>
+                  <div id="sync-gdrive-status-line" class="diag-line">仅写入隐藏 appDataFolder，不污染云盘根目录</div>
+                </div>
+
+                <div class="sub-option-row sub-option-row-model">
+                  <div class="sub-option-head">
+                    <span class="field-label">端到端加密主密码（secrets.enc）</span>
+                    <span id="sync-e2ee-badge" class="field-badge">未设置</span>
+                  </div>
+                  <div class="translate-inline-row">
+                    <input type="password" id="sync-passphrase-input" class="text-input" placeholder="可选，≥6 位；加密同步 MCP 与自备 API Key" autocomplete="off" spellcheck="false">
+                    <button type="button" id="sync-passphrase-save-btn" class="secondary-btn sm">设置</button>
+                    <button type="button" id="sync-passphrase-clear-btn" class="ghost-btn sm hidden">清除</button>
+                  </div>
+                </div>
+
+                <div class="translate-action-row translate-action-row-start sync-ops-row">
+                  <button type="button" id="sync-push-btn" class="primary-btn sm">立即推送</button>
+                  <button type="button" id="sync-pull-btn" class="secondary-btn sm">立即拉取</button>
+                  <button type="button" id="sync-snapshots-toggle-btn" class="ghost-btn sm">快照回滚</button>
+                </div>
+
+                <div id="sync-pending-cold-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="inline-action-bar sync-cold-bar">
+                      <span id="sync-pending-cold-text" class="inline-action-text"></span>
+                      <div class="sync-cold-actions">
+                        <button type="button" id="sync-restart-apply-btn" class="primary-btn xs">重启并应用</button>
+                        <button type="button" id="sync-apply-cold-btn" class="secondary-btn xs">直接写入</button>
+                      </div>
+                    </div>
+                    <div id="sync-cold-restart-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                      <div class="collapse-inner">
+                        <div class="confirm-sheet warn-sheet sync-cold-confirm" role="alertdialog" aria-label="确认重启并应用冷态同步变更">
+                          <p id="sync-cold-restart-confirm-text" class="confirm-text">将平滑关闭 Antigravity，在冷态备份并合并 config.json 与锁定文件后自动重启；若有未保存提示不会强杀。</p>
+                          <div class="confirm-actions">
+                            <button type="button" id="sync-cold-restart-cancel-btn" class="ghost-btn sm">取消</button>
+                            <button type="button" id="sync-cold-restart-confirm-btn" class="warn-btn sm">确认重启应用</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="sync-snapshots-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div id="sync-snapshots-list" class="sync-snapshots-list"></div>
+                  </div>
+                </div>
+
+                <div id="sync-diag-line" class="diag-line">开启后自动同步规则、技能、预设与自研插件，零模型 Token 消耗</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 维护卡 4：版本与运行环境信息 -->
         <section id="card-maint-info" class="card card-compact">
           <div class="info-kv-grid">
             <div class="info-kv">
