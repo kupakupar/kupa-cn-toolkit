@@ -21,7 +21,7 @@ const ROOT = __H_ROOT;
   assert.ok(hooksCfg['kupa-cn-toolkit'], 'hooks.json 应使用 kupa-cn-toolkit 键');
   assert.equal('SessionStart' in hooksCfg['kupa-cn-toolkit'], false, '不应残留 SessionStart 注入 hook');
   assert.equal('PreInvocation' in hooksCfg['kupa-cn-toolkit'], false, '不应残留 PreInvocation 注入 hook');
-  assert.ok(hooksCfg['kupa-cn-toolkit'].PreToolUse, '应保留 PreToolUse 命令守卫');
+  assert.equal('PreToolUse' in hooksCfg['kupa-cn-toolkit'], false, '不应残留已下线的 PreToolUse 命令守卫');
   assert.ok(hooksCfg['kupa-cn-toolkit'].Stop, '应保留 Stop 自动中文标题');
 
   const sidecar = JSON.parse(readFileSync(join(ROOT, 'sidecars/prompt_panel/sidecar.json'), 'utf8'));
@@ -44,6 +44,8 @@ const ROOT = __H_ROOT;
     'desktop/renderer-ls-rpc.js',
     'lib/cn-runner.cjs',
     'vendor/antigravity-file-reveal-plugin',
+    'hooks/command-guard.mjs',
+    'lib/command-guard.cjs',
   ]) {
     assert.equal(existsSync(join(ROOT, removedRel)), false, `应已删除旧文件或目录: ${removedRel}`);
   }
@@ -70,7 +72,9 @@ function buildEmbeddedWidgetBundle() {
   assert.ok(logoDataUrl.startsWith('data:image/png;base64,'), 'readLogoDataUrl 需返回官方 Logo PNG Data URI');
   const assets = llmTranslation.readPanelAssets();
   assert.ok(assets.bodyHtml.includes('id="card-desktop-mount"'), 'bodyHtml 需包含桌面运行态维护卡片');
-  assert.ok(assets.bodyHtml.includes('id="card-cn-features"'), 'bodyHtml 需包含译中与效率增强卡片');
+  assert.ok(assets.bodyHtml.includes('id="card-group-translate"'), 'bodyHtml 需包含汉化与翻译分组卡片');
+  assert.ok(assets.bodyHtml.includes('id="card-group-ux"'), 'bodyHtml 需包含界面与效率分组卡片');
+  assert.equal(assets.bodyHtml.includes('id="card-cn-features"'), false, '不应残留已移除的规范与安全卡片');
   assert.equal(assets.bodyHtml.includes('id="nav-tabs"'), false, '单页控制窗不应包含旧版 4 标签导航');
   assert.equal(assets.bodyHtml.includes('id="cn-thought-opts-wrap"'), false, '不应残留思考模型引擎展开区');
   assert.equal(assets.bodyHtml.includes('id="cn-prompt-predict"'), true, '应包含按需开启的下一句提示词预知开关');
@@ -582,8 +586,6 @@ function makeMockState(overrides = {}) {
     desktop: { installed: false, clientVersion: '2.36.0', writable: true },
     cnToolkit: {
       hasCnLanguageRule: true,
-      hasCleanReplyRule: true,
-      hasPwshGuardRule: true,
       clientVersion: '2.37.0',
       bundledCnVersion: '2.37.0',
       writable: true,
@@ -593,9 +595,7 @@ function makeMockState(overrides = {}) {
         enableFileReveal: true,
         enableTopbarWidget: true,
         autoChineseTitle: true,
-        cleanReplyRule: true,
         autoTranslateThinking: true,
-        pwshCommandGuard: true,
       },
     },
     cnTitleStats: { pendingEnglishCount: 0, translating: false, metaReady: true },
@@ -648,7 +648,9 @@ function makeMockState(overrides = {}) {
     assert.equal(host.dataset.theme, 'dark');
     assert.equal(sr.getElementById('status-pill').textContent, '已开启');
     assert.equal(sr.getElementById('desktop-mount-badge').textContent, '已开启');
-    assert.equal(sr.getElementById('cn-clean-reply-rule').checked, true, '简洁排版防刷屏开关默认应勾选');
+    assert.equal(sr.getElementById('card-cn-features'), null, '不应残留已移除的规范与安全卡片');
+    assert.equal(sr.getElementById('cn-clean-reply-rule'), null, '不应残留已移除的简洁排版开关');
+    assert.equal(sr.getElementById('cn-pwsh-guard'), null, '不应残留已移除的终端防卡死开关');
     assert.equal(sr.getElementById('cdp-setup-wrap').classList.contains('open'), false, '正常已开启态应自动收起引导区');
     assert.equal(sr.getElementById('cn-thought-opts-wrap'), null, '不应残留思考模型引擎子选项');
     assert.equal(sr.getElementById('cn-restore-official-btn'), null, '不应残留旧版 app.asar 还原按钮');
@@ -715,13 +717,11 @@ function makeMockState(overrides = {}) {
     const serverState = makeMockState({
       cnToolkit: {
         hasCnLanguageRule: true,
-        hasPwshGuardRule: true,
         bundledCnVersion: '2.37.0',
         writable: true,
         state: {
           autoChineseTitle: true,
           autoTranslateThinking: true,
-          pwshCommandGuard: true,
         },
       },
     });

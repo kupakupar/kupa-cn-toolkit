@@ -836,6 +836,67 @@ try {
   assert.equal(v18.handler, '处理程序 #3');
   console.log('PASS [3c] v2.3.18 侧栏 now + Unicode 省略号 + 设置页多文本节点 <p> 与全量新增词条回归');
 
+  // 3d. v2.3.20 新版 2.39.0 词条与 Settings Search 中文搜索联想回归
+  const v20Check = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      const box = document.createElement('div');
+      box.id = 'v20-check-box';
+      box.innerHTML = [
+        '<span id="v20-fork">Fork conversation</span>',
+        '<span id="v20-pin">Pinned conversations</span>',
+        '<span id="v20-limit">5-hour rolling limit</span>',
+        '<span id="v20-key">Personal Gemini API Key</span>',
+        '<input id="v20-ss-input" type="text" data-testid="settings-search-input" placeholder="Search settings" />',
+      ].join('');
+      document.body.appendChild(box);
+      await new Promise((r) => setTimeout(r, 80));
+
+      const input = document.getElementById('v20-ss-input');
+      let firedInputCount = 0;
+      input.addEventListener('input', () => { firedInputCount++; });
+      input.focus();
+      input.value = '配额';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+
+      const pop = document.getElementById('kupa-settings-cn-suggest-pop');
+      const popOpen = Boolean(pop && pop.classList.contains('open'));
+      const firstText = pop?.querySelector('[data-kupa-ss-idx="0"]')?.textContent || '';
+
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 40));
+      const appliedVal = input.value;
+      const closedAfterEnter = Boolean(!pop || !pop.classList.contains('open'));
+
+      const out = {
+        fork: document.getElementById('v20-fork').textContent,
+        pin: document.getElementById('v20-pin').textContent,
+        limit: document.getElementById('v20-limit').textContent,
+        key: document.getElementById('v20-key').textContent,
+        popOpen,
+        firstText,
+        appliedVal,
+        closedAfterEnter,
+        firedInputCount,
+      };
+      box.remove();
+      return out;
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const v20 = v20Check.result.value;
+  assert.equal(v20.fork, '派生对话');
+  assert.equal(v20.pin, '置顶对话');
+  assert.equal(v20.limit, '5 小时滚动限额');
+  assert.equal(v20.key, '个人 Gemini API 密钥');
+  assert.equal(v20.popOpen, true, '设置搜索框输入中文必须弹出中文联想浮层');
+  assert.ok(v20.firstText.includes('模型配额与用量') && v20.firstText.includes('quota'), `首条联想应匹配配额 -> quota，实际: ${v20.firstText}`);
+  assert.equal(v20.appliedVal, 'quota', '回车应将匹配英文检索词写入设置搜索框');
+  assert.equal(v20.closedAfterEnter, true, '选中联想词后浮层必须关闭');
+  assert.ok(v20.firedInputCount >= 2, '回填英文检索词必须触发原生 input 事件驱动 React 筛选');
+  console.log('PASS [3d] v2.3.20 2.39.0 词条与 Settings Search 中文搜索联想回归');
+
   // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
   await send('Runtime.evaluate', {
     expression: `(() => {

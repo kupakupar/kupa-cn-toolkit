@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.3.19",
-  "tag": "v2.3.19",
-  "publishedAt": "2026-12-07T07:21:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.19/kupa-cn-toolkit-v2.3.19.zip",
-  "sha256": "666e573f24c8c9b73291a0e354f3ee747e269cbb2faa47a5d36d4c6d2803f0d1",
-  "size": 652011,
+  "version": "2.3.20",
+  "tag": "v2.3.20",
+  "publishedAt": "2026-12-10T19:50:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.3.20/kupa-cn-toolkit-v2.3.20.zip",
+  "sha256": "9a23fd4127c251cedc3d81fc3cc305b7c4916873cdd67441720ce1ede375d018",
+  "size": 683265,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.3.19：工具输出默认收起与可自定义多引擎翻译——默认自动收起流式/挂载时展开的 MCP 与命令工具输出（豁免待审批、报错、嵌入应用与用户手动展开），并将独立工具步骤纳入已完成回合「执行过程」收纳；恢复思考过程与对话标题的自定义翻译引擎配置，支持免费在线、官方 agy CLI 与自定义 OpenAI 兼容/本机 Ollama API（支持继承或独立配置标题引擎、一键预设、实时拉取真实模型与连通测试）；新增共享 agy-cli.cjs 实时校验 agy models 并在旧模型下线时自动回退真实模型，彻底杜绝调用不存在的模型，同时对 API Key 全链路脱敏并强制远程接口使用 HTTPS。"
+  "changelog": "Kupa CN Toolkit v2.3.20：内置离线 WASM 翻译小模型、2.39.0 汉化与设置中文搜索联想、精简卡片与 UI 精修——接入 Mozilla Firefox 官方 Bergamot WASM v3.0 + en→zh-Hans v2.2 离线小模型（约 56.8 MB 按需校验 SHA-256 下载、独立 Worker 运行、闲置 5 分钟自动卸载、零限流零风控，支持思考与标题翻译），免费通道命中 HTTP 429 时提供一键「切小模型」引导；补齐 Antigravity 2.39.0 缺失词条并新增设置页搜索框中文联想浮层；彻底移除过时的「简洁排版防刷屏」「Windows 终端防卡死」开关、Hook 及整个「规范与安全」卡片（升级自动通过 SHA-256 指纹清理未手改历史规则文件）；全面精修浮窗 UI（绿点合入状态胶囊、全部副标题单行零折行、28×16 柔色开关、404×608 零滚动对称留白与深色下拉框修复）。"
 }

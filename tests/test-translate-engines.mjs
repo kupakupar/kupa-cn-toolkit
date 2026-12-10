@@ -508,6 +508,118 @@ try {
     console.log('Test 6 (prompt-predictor 实时模型校验与空列表防盲猜) PASSED');
   }
 
+  // 7. 本地离线小模型引擎（lib/local-mt.cjs + 占位符保真 + SHA-256 篡改拒绝 + 思考/标题/Controller 集成）
+  {
+    const localMt = require(path.join(PLUGIN_ROOT, 'lib/local-mt.cjs'));
+    const localMtWorker = require(path.join(PLUGIN_ROOT, 'lib/local-mt-worker.cjs'));
+
+    // 7a. 占位符无损映射，绝不误伤正文普通词
+    const enc = localMtWorker.encodePlaceholders('Check __KDC0__ and __KDC12__ with KDC99 text');
+    assert.equal(enc.encoded, 'Check KDC0 and KDC12 with KDC99 text');
+    const dec = localMtWorker.decodePlaceholders('检查 KDC0 和 KDC12 以及 KDC99 文本', enc.present);
+    assert.equal(dec, '检查 __KDC0__ 和 __KDC12__ 以及 KDC99 文本');
+
+    // 7b. 下载校验：篡改内容触发 SHA-256 拒绝且清理 .part 临时文件
+    const badDlDir = path.join(tmpBase, 'local-mt-bad-dl');
+    fs.mkdirSync(badDlDir, { recursive: true });
+    await assert.rejects(
+      () =>
+        localMt.downloadLocalMtModel({
+          dataDir: badDlDir,
+          fetchFn: async () => ({
+            ok: true,
+            status: 200,
+            arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+          }),
+        }),
+      /SHA-256/
+    );
+    const mtSub = path.join(badDlDir, 'local-mt');
+    const leftoverParts = fs.existsSync(mtSub) ? fs.readdirSync(mtSub).filter((f) => f.endsWith('.part')) : [];
+    assert.equal(leftoverParts.length, 0, '校验失败必须清理 .part 临时文件');
+
+    // 7c. 通过注入 mock workerFactory 验证思考译中 + 对话标题 + testTranslateConfig 完整闭环
+    const makeMockMtWorker = () => {
+      const w = new EventEmitter();
+      w.terminated = false;
+      w.postMessage = (msg) => {
+        if (msg.type === 'shutdown') {
+          w.terminated = true;
+          return;
+        }
+        if (msg.type === 'translate') {
+          setImmediate(() => {
+            w.emit('message', {
+              type: 'result',
+              id: msg.id,
+              translations: msg.texts.map((t) => `离线译:${t}`),
+            });
+          });
+        }
+      };
+      w.terminate = async () => {
+        w.terminated = true;
+      };
+      setImmediate(() => w.emit('message', { type: 'ready' }));
+      return w;
+    };
+
+    llmTranslation.clearThoughtTranslateCache();
+    const rLocal = await llmTranslation.translateBatchToZhCN(['Debug __KDC0__ flow', 'Check worker'], {
+      state: { translateEngine: 'local' },
+      localMtWorkerFactory: makeMockMtWorker,
+    });
+    assert.equal(rLocal.engine, 'local');
+    assert.equal(rLocal.modelLabel, '本地离线小模型');
+    assert.deepEqual(rLocal.translations, ['离线译:Debug __KDC0__ flow', '离线译:Check worker']);
+
+    const titleMeta = {};
+    const localTitles = await titleTranslator.translateTitlesBatch(['Fix Login Bug', 'Optimize Cache'], {
+      state: { titleTranslateEngine: 'local' },
+      localMtWorkerFactory: makeMockMtWorker,
+      metaOut: titleMeta,
+    });
+    assert.equal(titleMeta.engine, 'local');
+    assert.deepEqual(localTitles, ['离线译:Fix Login Bug', '离线译:Optimize Cache']);
+
+    const localTestRes = await llmTranslation.testTranslateConfig({
+      state: { translateEngine: 'local' },
+      localMtWorkerFactory: makeMockMtWorker,
+    });
+    assert.equal(localTestRes.ok, true);
+    assert.equal(localTestRes.engine, 'local');
+    assert.ok(localTestRes.translated.includes('离线译:'));
+    localMt.stopLocalMtWorker();
+
+    // 7d. controller.mjs translate.local 与 state.localMt 契约
+    const ctrlDir = path.join(tmpBase, 'ctrl-local-mt');
+    fs.mkdirSync(ctrlDir, { recursive: true });
+    let removedCalled = 0;
+    const ctrlLocal = createSidecarController({
+      pluginRoot: PLUGIN_ROOT,
+      cnCore: {
+        ...cnCore,
+        readState: () => cnCore.readState(ctrlDir),
+        inspectEnvironment: (o) => cnCore.inspectEnvironment({ ...o, dataDir: ctrlDir, manualDir: 'C:/missing' }),
+        updateSettings: (p, o) => cnCore.updateSettings(p, { ...o, dataDir: ctrlDir, manualDir: 'C:/missing' }),
+      },
+      llmTranslation: {
+        ...llmTranslation,
+        getLocalMtStatus: () => ({ ready: true, downloading: false, progressPct: 100, modelId: localMt.LOCAL_MT_MODEL_ID }),
+        removeLocalMtModel: () => {
+          removedCalled++;
+          return { ready: false, downloading: false, progressPct: 0, modelId: localMt.LOCAL_MT_MODEL_ID };
+        },
+      },
+    });
+    const stLocal = await ctrlLocal.handlePanelAction('state', { force: true });
+    assert.equal(stLocal.localMt.ready, true);
+    const rmRes = await ctrlLocal.handlePanelAction('translate.local', { op: 'remove' });
+    assert.equal(rmRes.ready, false);
+    assert.equal(removedCalled, 1);
+    console.log('Test 7 (本地离线小模型占位符保真、SHA-256 门禁与全链路集成) PASSED');
+  }
+
   console.log('\nALL TRANSLATE ENGINE TESTS PASSED!');
 } finally {
   llmTranslation.stopAgyTranslator();

@@ -74,7 +74,7 @@ try {
 
   // 3. cn-core strict unified boolean validation (no silent Boolean("false") -> true)
   const dataDir = path.join(tmpDir, 'cn-data');
-  for (const key of ['enableCn', 'enableContextMonitor', 'enableFileReveal', 'autoChineseTitle', 'pwshCommandGuard']) {
+  for (const key of ['enableCn', 'enableContextMonitor', 'enableFileReveal', 'autoChineseTitle', 'cnLanguageRule']) {
     assert.throws(
       () => cnCore.updateSettings({ [key]: 'false' }, { dataDir, manualDir: path.join(tmpDir, 'missing') }),
       /必须为布尔值/,
@@ -82,16 +82,17 @@ try {
     );
   }
 
-  // 4. rule-templates LF-normalized migration preserves custom edits and migrates CRLF legacy (v2.2.5 & v2.3.6)
-  const customRule = path.join(tmpDir, 'rules', 'clean-reply-rule.md');
+  // 4. rule-templates LF-normalized migration preserves custom edits and migrates CRLF legacy
+  const customRule = path.join(tmpDir, 'rules', 'cn-language-rule.md');
   fs.mkdirSync(path.dirname(customRule), { recursive: true });
-  fs.writeFileSync(customRule, ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V225_TEXT.replace(/\n/g, '\r\n'), 'utf8');
-  ruleTemplates.syncCleanReplyRuleFile(true, customRule);
-  assert.equal(fs.readFileSync(customRule, 'utf8'), ruleTemplates.CLEAN_REPLY_RULE_DEFAULT_TEXT);
+  fs.writeFileSync(customRule, ruleTemplates.CN_RULE_LEGACY_TEXT.replace(/\n/g, '\r\n'), 'utf8');
+  ruleTemplates.syncCnLanguageRuleFile(true, customRule);
+  assert.equal(fs.readFileSync(customRule, 'utf8'), ruleTemplates.CN_RULE_DEFAULT_TEXT);
 
-  fs.writeFileSync(customRule, ruleTemplates.CLEAN_REPLY_RULE_LEGACY_V236_TEXT.replace(/\n/g, '\r\n'), 'utf8');
-  ruleTemplates.syncCleanReplyRuleFile(true, customRule);
-  assert.equal(fs.readFileSync(customRule, 'utf8'), ruleTemplates.CLEAN_REPLY_RULE_DEFAULT_TEXT);
+  const userEditedCn = '---\ntrigger: always_on\n---\n# 自定义中文规则\n';
+  fs.writeFileSync(customRule, userEditedCn, 'utf8');
+  ruleTemplates.syncCnLanguageRuleFile(true, customRule);
+  assert.equal(fs.readFileSync(customRule, 'utf8'), userEditedCn);
 
   // 5. P0-1 regression: detectInstallationDir static fast-path short-circuit & process cache + async parity
   {

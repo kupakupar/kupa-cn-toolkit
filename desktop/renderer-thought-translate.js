@@ -23,6 +23,11 @@
         void window.__kupaDesktopHost.reloadState(opts);
       }
     };
+    const showHostToast = (msg, variant = 'info') => {
+      try {
+        window.__kupaDesktopHost?.showToast?.(msg, variant);
+      } catch (_e) {}
+    };
 
     async function bridgeCall(action, payload) {
       if (window.__kupaDesktopHost?.bridgeCall) {
@@ -96,6 +101,8 @@
     const thoughtPanelStates = typeof WeakMap === 'function' ? new WeakMap() : null;
     const activeThoughtScrolls = new Set();
     let thoughtScanTimer = null;
+    let switchingToLocalMt = false;
+    let localMtPollTimer = null;
 
     function readLocalThoughtPrefs() {
       try {
@@ -152,12 +159,13 @@
     function getThoughtTranslateEngine() {
       const st = getStateData()?.cnToolkit?.state;
       const raw = String(st?.translateEngine || thoughtPrefOverrides.translateEngine || 'google').trim();
-      return raw === 'agy' || raw === 'custom' ? raw : 'google';
+      return raw === 'local' || raw === 'agy' || raw === 'custom' ? raw : 'google';
     }
 
     function getThoughtCacheScope(engineOverride = '') {
       const eng = engineOverride || getThoughtTranslateEngine();
       if (eng === 'google') return 'google';
+      if (eng === 'local') return 'local';
       const st = getStateData()?.cnToolkit?.state;
       if (eng === 'agy') {
         const model = String(st?.translateModel || thoughtPrefOverrides.translateModel || 'auto').trim() || 'auto';
@@ -197,7 +205,14 @@
       }
       const res = await bridgeCall('thought.translate', { texts });
       const eng = res?.engine || getThoughtTranslateEngine();
-      const fallbackLabel = eng === 'google' ? '免费在线翻译' : eng === 'agy' ? '官方 agy' : '自定义 API';
+      const fallbackLabel =
+        eng === 'google'
+          ? '免费在线翻译'
+          : eng === 'local'
+            ? '本地离线小模型'
+            : eng === 'agy'
+              ? '官方 agy'
+              : '自定义 API';
       return { ...(res || {}), engine: eng, modelLabel: res?.modelLabel || fallbackLabel };
     }
 
@@ -313,6 +328,16 @@
             font-weight: 500;
           }
           .kd-thought-tab.err { color: #e56b6f; }
+          .kd-thought-tab.accent {
+            color: var(--primary, #5894f5);
+            background: color-mix(in srgb, var(--primary, #5894f5) 12%, transparent);
+            border-color: color-mix(in srgb, var(--primary, #5894f5) 28%, transparent);
+            font-weight: 500;
+          }
+          .kd-thought-tab.accent:hover {
+            background: color-mix(in srgb, var(--primary, #5894f5) 20%, transparent);
+            color: var(--primary, #5894f5);
+          }
           .kd-th-pending {
             opacity: 0.56;
             animation: kdThPending 1.8s ease-in-out infinite;
@@ -877,6 +902,8 @@
           } else if (thAct === 'retry') {
             curSt.signature = '';
             void processThoughtPanel(container, scrollDiv, inner, curSt.lastBtn, { force: true, manualTrigger: true });
+          } else if (thAct === 'switch-local') {
+            void switchThoughtToLocalMt(container, scrollDiv, inner, curSt);
           } else if (thAct === 'translate-now') {
             curSt.awaitingManual = false;
             curSt.signature = '';
@@ -899,9 +926,93 @@
       }
     }
 
+    function isRateLimitThoughtErr(msg) {
+      return /(?:HTTP\s*429|\b429\b|限流|rate\s*limit)/i.test(String(msg || ''));
+    }
+
+    function stopLocalMtSwitchPoll() {
+      if (localMtPollTimer) {
+        clearTimeout(localMtPollTimer);
+        localMtPollTimer = null;
+      }
+      switchingToLocalMt = false;
+    }
+
+    async function switchThoughtToLocalMt(container, scrollDiv, inner, st) {
+      if (destroyed || switchingToLocalMt) return;
+      switchingToLocalMt = true;
+      const activateAndRetry = async (toastMsg) => {
+        await bridgeCall('cn.settings', { translateEngine: 'local' });
+        thoughtPrefOverrides = { ...thoughtPrefOverrides, translateEngine: 'local' };
+        writeLocalThoughtPrefs(thoughtPrefOverrides);
+        reloadHostState({ force: true });
+        showHostToast(toastMsg || '已切换至本地离线小模型，正在重新翻译…', 'ok');
+        if (!destroyed && scrollDiv && scrollDiv.isConnected && st) {
+          st.signature = '';
+          st.errorMsg = '';
+          st.status = 'idle';
+          void processThoughtPanel(container, scrollDiv, inner, st.lastBtn, { force: true, manualTrigger: true });
+        }
+      };
+
+      try {
+        const status = await bridgeCall('translate.local', { op: 'status' });
+        if (destroyed) return;
+        if (status?.ready) {
+          await activateAndRetry('已切换至本地离线小模型，正在重新翻译…');
+          stopLocalMtSwitchPoll();
+          return;
+        }
+        await bridgeCall('translate.local', { op: 'download' });
+        if (destroyed) return;
+        showHostToast('正在后台下载离线小模型 (56 MB)，完成后将自动切换并重译', 'info');
+        let attempts = 0;
+        const poll = async () => {
+          localMtPollTimer = null;
+          if (destroyed) {
+            switchingToLocalMt = false;
+            return;
+          }
+          attempts += 1;
+          try {
+            const cur = await bridgeCall('translate.local', { op: 'status' });
+            if (destroyed) {
+              switchingToLocalMt = false;
+              return;
+            }
+            if (cur?.ready) {
+              await activateAndRetry('离线小模型下载完成，已自动切换并重译');
+              stopLocalMtSwitchPoll();
+              return;
+            }
+            if (!cur?.downloading && cur?.error) {
+              showHostToast(`小模型下载失败：${cur.error}`, 'error');
+              stopLocalMtSwitchPoll();
+              return;
+            }
+            if (!cur?.downloading || attempts >= 60) {
+              stopLocalMtSwitchPoll();
+              return;
+            }
+          } catch (_pollErr) {
+            if (attempts >= 60) {
+              stopLocalMtSwitchPoll();
+              return;
+            }
+          }
+          localMtPollTimer = setTimeout(poll, 1500);
+        };
+        localMtPollTimer = setTimeout(poll, 1500);
+      } catch (err) {
+        stopLocalMtSwitchPoll();
+        showHostToast(err?.message || '切换本地离线小模型失败，请在面板中重试', 'error');
+      }
+    }
+
     function formatShortThoughtErr(msg) {
       const raw = String(msg || '').trim();
       if (!raw) return '翻译失败';
+      if (isRateLimitThoughtErr(raw)) return '免费限流(429)';
       if (/超时|timeout|abort/i.test(raw)) return '翻译超时';
       const m = raw.match(/HTTP\s*(\d{3})/i);
       if (m) return `翻译失败(${m[1]})`;
@@ -953,13 +1064,18 @@
       st.lastCtrlKey = ctrlKey;
 
       let html = '';
+      const offerLocalSwitch = engine === 'google' && st.status === 'error' && isRateLimitThoughtErr(st.errorMsg);
+      const localSwitchBtn = offerLocalSwitch
+        ? '<button type="button" class="kd-thought-tab accent" data-kd-th-act="switch-local" title="切换至内置离线小模型（56 MB，免 Key 无上限）">切小模型</button>'
+        : '';
       if (!hasAnyTranslated) {
         if (st.updating) {
           html = '<span class="kd-thought-ctrl-state loading">翻译中…</span>';
         } else if (st.status === 'error') {
           html =
             `<span class="kd-thought-ctrl-state err" title="${esc(st.errorMsg || '翻译失败')}">${esc(formatShortThoughtErr(st.errorMsg))}</span>` +
-            `<button type="button" class="kd-thought-tab" data-kd-th-act="retry" title="${esc(st.errorMsg || '重试')}">重试</button>`;
+            `<button type="button" class="kd-thought-tab" data-kd-th-act="retry" title="${esc(st.errorMsg || '重试')}">重试</button>` +
+            localSwitchBtn;
         } else if (st.awaitingManual) {
           html = '<button type="button" class="kd-thought-tab" data-kd-th-act="translate-now" title="翻译此思考块">翻译</button>';
         }
@@ -968,7 +1084,9 @@
         if (st.updating) {
           prefix += '<span class="kd-thought-ctrl-state loading">翻译中…</span>';
         } else if (st.status === 'error') {
-          prefix += `<button type="button" class="kd-thought-tab err" data-kd-th-act="retry" title="${esc(st.errorMsg || '重试')}">重试</button>`;
+          prefix +=
+            `<button type="button" class="kd-thought-tab err" data-kd-th-act="retry" title="${esc(st.errorMsg || '重试')}">重试</button>` +
+            localSwitchBtn;
         } else if (st.awaitingManual) {
           prefix +=
             '<button type="button" class="kd-thought-tab" data-kd-th-act="translate-now" title="翻译新增思考内容">翻译</button>';
@@ -2042,6 +2160,7 @@
         clearTimeout(thoughtScanTimer);
         thoughtScanTimer = null;
       }
+      stopLocalMtSwitchPoll();
       if (standaloneObserver) {
         try { standaloneObserver.disconnect(); } catch (_e) {}
         standaloneObserver = null;

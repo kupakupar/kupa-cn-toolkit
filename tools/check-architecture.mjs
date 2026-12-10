@@ -186,7 +186,7 @@ export function runArchitectureGuard() {
     const quotaSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/quota-usage.mjs'), 'utf8');
     assert.ok(!quotaSrc.includes('function createStreamJsonProjector'), 'lib/quota-usage.mjs 禁止保留内联流式 JSON 投影器副本');
 
-    for (const hookRel of ['hooks/auto-title.mjs', 'hooks/command-guard.mjs']) {
+    for (const hookRel of ['hooks/auto-title.mjs']) {
       const hSrc = fs.readFileSync(path.join(REPO_ROOT, hookRel), 'utf8');
       assert.ok(!hSrc.includes('async function readStdinSafe'), `${hookRel} 禁止保留重复 readStdinSafe 实现`);
     }
@@ -231,12 +231,16 @@ export function runArchitectureGuard() {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/brain-cleaner.mjs')), '缺少 lib/brain-cleaner.mjs');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/conversation-exporter.mjs')), '缺少 lib/conversation-exporter.mjs');
 
-    // Retired module anti-regression guard (v2.3.9 + v2.3.17 de-risking cleanup)
+    // Retired module anti-regression guard (v2.3.9 + v2.3.17 + v2.3.20 cleanup)
     for (const retired of [
       'lib/cdp-task-notify.js',
       'mcp_config.json',
       'mcp',
       'rules/fast-mcp-rule.md',
+      'rules/pwsh-command-rule.md',
+      'rules/clean-reply-rule.md',
+      'hooks/command-guard.mjs',
+      'lib/command-guard.cjs',
       'desktop/install-desktop.cjs',
       'desktop/main-host.cjs',
       'desktop/renderer-ls-rpc.js',
@@ -310,15 +314,8 @@ export function runArchitectureGuard() {
   check('rules-ssot-parity', () => {
     const cnCore = require(path.join(REPO_ROOT, 'lib/cn-core.cjs'));
     const norm = (s) => String(s || '').replace(/\r\n/g, '\n');
-    const pairs = [
-      ['rules/cn-language-rule.md', cnCore.CN_RULE_DEFAULT_TEXT],
-      ['rules/clean-reply-rule.md', cnCore.CLEAN_REPLY_RULE_DEFAULT_TEXT],
-      ['rules/pwsh-command-rule.md', cnCore.PWSH_GUARD_RULE_DEFAULT_TEXT],
-    ];
-    for (const [rel, expected] of pairs) {
-      const actual = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
-      assert.equal(norm(actual), norm(expected), `规则文件 ${rel} 与默认模板不一致`);
-    }
+    const actualCn = fs.readFileSync(path.join(REPO_ROOT, 'rules/cn-language-rule.md'), 'utf8');
+    assert.equal(norm(actualCn), norm(cnCore.CN_RULE_DEFAULT_TEXT), '规则文件 rules/cn-language-rule.md 与默认模板不一致');
   });
   
   // 7. Static module dependency cycle check (JS/CJS/MJS under lib/, hooks/, mcp/, sidecars/, desktop/)

@@ -197,8 +197,10 @@ export async function runAutoTitle(payload = {}, options = {}) {
       [{ title: effectiveTitle, context: firstPrompt }],
       {
         state,
+        dataDir: options.dataDir,
         fetchFn: options.fetchFn,
         agyRunner: options.agyRunner,
+        localMtWorkerFactory: options.localMtWorkerFactory,
         timeoutMs: translateTimeout,
       }
     );
@@ -215,8 +217,10 @@ export async function runAutoTitle(payload = {}, options = {}) {
         [{ title: '', context: firstPrompt }],
         {
           state,
+          dataDir: options.dataDir,
           fetchFn: options.fetchFn,
           agyRunner: options.agyRunner,
+          localMtWorkerFactory: options.localMtWorkerFactory,
           maxLen: 16,
           timeoutMs: translateTimeout,
         }

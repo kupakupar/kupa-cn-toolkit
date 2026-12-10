@@ -31,7 +31,7 @@
     let currentTheme = 'dark';
 
     function loadFloatGeo() {
-      const def = { width: 404, height: 580, left: null, top: null, dock: 'anchor', pinned: false, pinPrefV2: true, dockPrefV2: true };
+      const def = { width: 404, height: 608, left: null, top: null, dock: 'anchor', pinned: false, pinPrefV2: true, dockPrefV2: true, heightPrefV3: true };
       try {
         const raw = window.localStorage?.getItem(FLOAT_STORAGE_KEY);
         if (!raw) return def;
@@ -39,15 +39,18 @@
         if (!parsed || typeof parsed !== 'object') return def;
         const rawDock = ['anchor', 'right', 'left', 'float'].includes(parsed.dock) ? parsed.dock : 'anchor';
         const dock = parsed.dockPrefV2 === true ? rawDock : rawDock === 'right' ? 'anchor' : rawDock;
+        const rawH = Number(parsed.height);
+        const migratedH = Number.isFinite(rawH) ? (parsed.heightPrefV3 !== true && rawH === 580 ? def.height : rawH) : def.height;
         return {
           width: Number.isFinite(Number(parsed.width)) ? Number(parsed.width) : def.width,
-          height: Number.isFinite(Number(parsed.height)) ? Number(parsed.height) : def.height,
+          height: migratedH,
           left: Number.isFinite(Number(parsed.left)) ? Number(parsed.left) : null,
           top: Number.isFinite(Number(parsed.top)) ? Number(parsed.top) : null,
           dock,
           pinned: parsed.pinPrefV2 === true ? parsed.pinned === true : false,
           pinPrefV2: true,
           dockPrefV2: true,
+          heightPrefV3: true,
         };
       } catch (_e) {
         return def;
@@ -480,7 +483,7 @@
       .kd-fw-btn.on { color: var(--pi-primary); background: color-mix(in srgb, var(--pi-primary) 12%, transparent); }
       #kd-fw-pin-btn:not(.on) svg { transform: rotate(-18deg); }
       #kd-fw-pin-btn.on svg { transform: rotate(0deg); }
-      .kd-fw-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; position: relative; background: var(--pi-bg); }
+      .kd-fw-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative; background: var(--pi-bg); }
       .kd-fw-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
       .kd-fw-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
       .kd-fw-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pi-fg) 20%, transparent); border-radius: 999px; }
@@ -734,7 +737,7 @@
       const w = Math.max(minW, Math.min(floatGeo.width || 404, Math.min(640, maxW)));
       const maxH = Math.max(240, vh - 46);
       const minH = Math.min(320, maxH);
-      const h = Math.max(minH, Math.min(floatGeo.height || 580, maxH));
+      const h = Math.max(minH, Math.min(floatGeo.height || 608, maxH));
 
       const needAnchorRect = floatGeo.dock === 'anchor' || !Number.isFinite(floatGeo.top);
       const anchorRect =

@@ -1,0 +1,8 @@
+Mozilla Bergamot Translator JavaScript Glue (bergamot-translator.js)
+
+Source: https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/translations/bergamot-translator/bergamot-translator.js
+License: Mozilla Public License, v. 2.0 (https://mozilla.org/MPL/2.0/)
+
+The runtime WASM binary and quantized en->zh-Hans Marian NMT model files are downloaded
+on demand by the user directly from Mozilla's official Firefox Remote Settings CDN
+(https://firefox-settings-attachments.cdn.mozilla.net/) with SHA-256 integrity verification.

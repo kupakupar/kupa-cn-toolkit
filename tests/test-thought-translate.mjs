@@ -603,8 +603,11 @@ try {
   pEnglish.scrollDiv.clientHeight = 180;
 
   let autoTranslateSetting = true;
+  let translateEngineSetting = 'google';
+  let localMtReadyMock = true;
   let forceEchoMode = false;
   let forceFailBridgeOnce = false;
+  let forceFailBridgeErr = '';
   let googleTranslateCalls = 0;
   let fetchCalledCount = 0;
   let holdTranslateMode = false; // false | 'queue'
@@ -671,9 +674,10 @@ try {
             cnToolkit: {
               state: {
                 autoTranslateThinking: autoTranslateSetting,
+                translateEngine: translateEngineSetting,
               },
             },
-            etag: `etag-${autoTranslateSetting}`,
+            etag: `etag-${autoTranslateSetting}-${translateEngineSetting}`,
           },
         };
       }
@@ -681,20 +685,29 @@ try {
         if (typeof payload?.autoTranslateThinking === 'boolean') {
           autoTranslateSetting = payload.autoTranslateThinking;
         }
+        if (typeof payload?.translateEngine === 'string') {
+          translateEngineSetting = payload.translateEngine;
+        }
         return { ok: true, data: {} };
+      }
+      if (action === 'translate.local') {
+        return { ok: true, data: { ready: localMtReadyMock, downloading: false, progressPct: localMtReadyMock ? 100 : 0 } };
       }
       if (action === 'thought.translate') {
         googleTranslateCalls++;
         if (forceFailBridgeOnce) {
           forceFailBridgeOnce = false;
-          return { ok: false, error: 'simulated HTTP 503', code: 'http_503' };
+          const errMsg = forceFailBridgeErr || 'simulated HTTP 503';
+          forceFailBridgeErr = '';
+          return { ok: false, error: errMsg, code: errMsg.includes('429') ? 'http_429' : 'http_503' };
         }
         const texts = Array.isArray(payload?.texts) ? payload.texts : [];
         requestedTextsHistory.push(...texts);
-        const translations = texts.map((t) => (forceEchoMode ? t : `免费中文译:${t}`));
+        const prefix = translateEngineSetting === 'local' ? '小模型译:' : '免费中文译:';
+        const translations = texts.map((t) => (forceEchoMode ? t : `${prefix}${t}`));
         const respond = () => ({
           ok: true,
-          data: { translations, engine: 'google', cachedCount: 0, fetchedCount: texts.length },
+          data: { translations, engine: translateEngineSetting, cachedCount: 0, fetchedCount: texts.length },
         });
         if (holdTranslateMode === 'queue') {
           const d = createDeferred();
@@ -1754,6 +1767,35 @@ try {
     const retryBody = pFail.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
     assert.ok(retryBody && retryBody.children[0]?.textContent.includes('免费中文译:'), '点击重试后应成功译出中文');
     pFail.wrap.remove();
+  }
+
+  // 验证 3.22：免费在线触发 HTTP 429 限流时展示「免费限流(429)」与「切小模型」按钮，点击一键切至本地离线小模型并立即重译
+  {
+    translateEngineSetting = 'google';
+    localMtReadyMock = true;
+    forceFailBridgeOnce = true;
+    forceFailBridgeErr = '免费在线翻译触发限流 (HTTP 429)，建议切至本地离线小模型';
+    const p429 = createThoughtBlock({
+      expanded: true,
+      triggerText: 'Thought for 5s',
+      blocks: [
+        Object.assign(new MockElement('p'), {
+          textContent: 'Rate limit fallback paragraph tests one-click switch to built-in local small model.',
+        }),
+      ],
+    });
+    observerInstance.cb([{ type: 'childList', target: p429.wrap }]);
+    await new Promise((r) => setTimeout(r, 120));
+    const rlCtrl = p429.wrap.children.find((c) => c.getAttribute('data-kd-thought-ctrl') === '1');
+    assert.ok(rlCtrl && rlCtrl.textContent.includes('免费限流(429)'), '429 限流态胶囊应清晰提示免费限流(429)');
+    const switchBtn = rlCtrl.querySelectorAll('[data-kd-th-act="switch-local"]')[0];
+    assert.ok(switchBtn && switchBtn.textContent.includes('切小模型'), '免费通道 429 时应提供一键「切小模型」引导按钮');
+    rlCtrl.dispatchEvent({ type: 'click', target: switchBtn });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(translateEngineSetting, 'local', '点击「切小模型」应将 translateEngine 切换为 local');
+    const localBody = p429.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
+    assert.ok(localBody && localBody.children[0]?.textContent.includes('小模型译:'), '切换小模型后应立即自动重译');
+    p429.wrap.remove();
   }
 
   for (const t of timers) clearTimeout(t);

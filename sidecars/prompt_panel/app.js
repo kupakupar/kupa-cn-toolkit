@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.3.19';
+  const PANEL_CTRL_VERSION = '2.3.20';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -73,6 +73,10 @@
       customModelsFetching: false,
       customTesting: false,
       agyTesting: false,
+      localTesting: false,
+      localRemoving: false,
+      localPollTimer: null,
+      localStatusMsg: '',
       customFormDirty: false,
       customHydratedSig: '',
       customStatusMsg: '',
@@ -306,6 +310,7 @@
       '/api/cn/scan-history-titles': 'cn.scanHistoryTitles',
       '/api/cn/translate-history-titles': 'cn.translateHistoryTitles',
       '/api/translate/models': 'translate.models',
+      '/api/translate/local': 'translate.local',
       '/api/translate/test': 'translate.test',
       '/api/cdp/configure-shortcuts': 'cdp.configureShortcuts',
       '/api/cdp/restore-shortcuts': 'cdp.restoreShortcuts',
@@ -966,7 +971,7 @@
       quietMeta.classList.toggle('hidden', showHistoryBanner || !titleStats.metaReady);
       const rescanLink = $('cn-rescan-titles-link');
       rescanLink.disabled = ui.rescanningTitles;
-      rescanLink.textContent = ui.rescanningTitles ? '检查中…' : '重新检查';
+      rescanLink.textContent = ui.rescanningTitles ? '检查中…' : '重检';
 
       const titleInfoEl = $('cn-title-history-info');
       const titleBtnEl = $('cn-translate-history-btn');
@@ -985,11 +990,6 @@
       }
 
       $('cn-lang-rule').checked = ruleOk;
-      $('cn-clean-reply-rule').checked = Boolean(cn.hasCleanReplyRule && st.cleanReplyRule !== false);
-      const isWin = (cn.platform || shortcuts.platform || 'win32') === 'win32';
-      $('cn-pwsh-guard-row').classList.toggle('hidden', !isWin);
-      const guardOk = Boolean(cn.hasPwshGuardRule && st.pwshCommandGuard !== false);
-      $('cn-pwsh-guard').checked = guardOk;
       $('cn-prompt-presets').checked = st.enablePromptPresets !== false;
       const predictOn = st.enablePromptPredict === true;
       $('cn-prompt-predict').checked = predictOn;
@@ -1001,15 +1001,29 @@
     }
 
     function formatEngineShortLabel(engine, model, customModel) {
+      if (engine === 'local') return '本地离线小模型';
       if (engine === 'agy') {
         const m = String(model || 'auto').trim();
         return m && m !== 'auto' ? `官方 agy（${m}）` : '官方 agy（自动选模）';
       }
       if (engine === 'custom') {
         const cm = String(customModel || '').trim();
-        return cm ? `自定义 API（${cm}）` : '自定义 API（待配置）';
+        return cm ? `自备 API（${cm}）` : '自备 API（待配置）';
       }
       return '免费在线翻译';
+    }
+
+    function formatEngineCompactLabel(engine, model, customModel) {
+      if (engine === 'local') return '离线小模型';
+      if (engine === 'agy') {
+        const m = String(model || 'auto').trim();
+        return m && m !== 'auto' ? m : '官方 agy';
+      }
+      if (engine === 'custom') {
+        const cm = String(customModel || '').trim();
+        return cm || '自备 API';
+      }
+      return '免费在线';
     }
 
     function renderAgyModelSelect(sel, curVal, list) {
@@ -1029,10 +1043,16 @@
     }
 
     function renderTranslateControls(st) {
-      const eng = st.translateEngine === 'agy' || st.translateEngine === 'custom' ? st.translateEngine : 'google';
+      const eng =
+        st.translateEngine === 'local' || st.translateEngine === 'agy' || st.translateEngine === 'custom'
+          ? st.translateEngine
+          : 'google';
       const agyModel = typeof st.translateModel === 'string' && st.translateModel.trim() ? st.translateModel.trim() : 'auto';
       const titleEng =
-        st.titleTranslateEngine === 'google' || st.titleTranslateEngine === 'agy' || st.titleTranslateEngine === 'custom'
+        st.titleTranslateEngine === 'google' ||
+        st.titleTranslateEngine === 'local' ||
+        st.titleTranslateEngine === 'agy' ||
+        st.titleTranslateEngine === 'custom'
           ? st.titleTranslateEngine
           : 'inherit';
       const titleAgyModel =
@@ -1041,6 +1061,7 @@
       const customModel = typeof st.customTranslateModel === 'string' ? st.customTranslateModel.trim() : '';
       const hasCustomKey = Boolean(st.customTranslateHasApiKey);
       const customKeyMask = typeof st.customTranslateApiKeyMask === 'string' ? st.customTranslateApiKeyMask : '';
+      const localMt = ui.data?.localMt || null;
 
       // 思考译中摘要 & 展开区
       $('cn-translate-engine-summary').textContent = `当前：${formatEngineShortLabel(eng, agyModel, customModel)}`;
@@ -1053,6 +1074,7 @@
       if (seg) seg.dataset.active = eng;
       for (const [id, key] of [
         ['cn-eng-btn-google', 'google'],
+        ['cn-eng-btn-local', 'local'],
         ['cn-eng-btn-agy', 'agy'],
         ['cn-eng-btn-custom', 'custom'],
       ]) {
@@ -1062,15 +1084,63 @@
         btn.classList.toggle('on', on);
         btn.setAttribute('aria-checked', on ? 'true' : 'false');
       }
+      const lmReady = Boolean(localMt?.ready);
+      const lmDownloading = Boolean(localMt?.downloading);
       $('cn-translate-engine-hint').textContent =
         eng === 'google'
-          ? '免费接口易触发 429 限流，推荐切官方 agy 或自备 API'
-          : eng === 'agy'
-            ? '使用官方 agy CLI，严格校验真实可用模型'
-            : '支持本机 Ollama 与任意 OpenAI 兼容接口';
+          ? lmReady
+            ? '免费接口易撞 429，建议切已就绪的「小模型」零限流'
+            : '免费接口易撞 429，推荐切换「小模型」（56 MB 离线无上限）'
+          : eng === 'local'
+            ? '纯本地 WASM 离线翻译，免 Key、零限流、零风控'
+            : eng === 'agy'
+              ? '使用官方 agy CLI，严格校验真实可用模型'
+              : '支持本机 Ollama 与任意 OpenAI 兼容接口';
 
+      $('cn-translate-local-panel').classList.toggle('hidden', eng !== 'local');
       $('cn-translate-agy-panel').classList.toggle('hidden', eng !== 'agy');
       $('cn-translate-custom-panel').classList.toggle('hidden', eng !== 'custom');
+
+      // 本地离线小模型状态区
+      const lmPct = Math.max(0, Math.min(100, Number(localMt?.progressPct || 0)));
+      const lmBadge = $('cn-local-mt-badge');
+      lmBadge.textContent = lmDownloading ? `下载中 ${lmPct}%` : lmReady ? '已就绪 · 56 MB' : '未下载';
+      const lmProgWrap = $('cn-local-mt-progress-wrap');
+      lmProgWrap.classList.toggle('hidden', !lmDownloading);
+      lmProgWrap.setAttribute('aria-valuenow', String(lmPct));
+      $('cn-local-mt-progress-fill').style.width = `${lmPct}%`;
+      const lmDlBtn = $('cn-local-mt-download-btn');
+      lmDlBtn.classList.toggle('hidden', lmReady && !lmDownloading);
+      lmDlBtn.disabled = lmDownloading;
+      lmDlBtn.textContent = lmDownloading ? `下载中 ${lmPct}%…` : '下载小模型 (56 MB)';
+      const lmTestBtn = $('cn-local-mt-test-btn');
+      lmTestBtn.classList.toggle('hidden', !lmReady || lmDownloading);
+      lmTestBtn.disabled = ui.localTesting || ui.localRemoving;
+      lmTestBtn.textContent = ui.localTesting ? '测试中…' : '测试';
+      const lmRmBtn = $('cn-local-mt-remove-btn');
+      lmRmBtn.classList.toggle('hidden', !lmReady || lmDownloading);
+      lmRmBtn.disabled = ui.localTesting || ui.localRemoving;
+      lmRmBtn.textContent = ui.localRemoving ? '清理中…' : '清理';
+      const lmStatusEl = $('cn-translate-local-status');
+      if (ui.localStatusMsg) {
+        lmStatusEl.textContent = ui.localStatusMsg;
+      } else if (lmDownloading) {
+        const curFile = localMt?.currentFile ? `（${localMt.currentFile}）` : '';
+        lmStatusEl.textContent = `正在从 Mozilla 官方 CDN 下载并校验 SHA-256：${lmPct}% ${curFile}`;
+      } else if (localMt?.error) {
+        lmStatusEl.textContent = `异常：${localMt.error}`;
+      } else if (lmReady) {
+        lmStatusEl.textContent = localMt?.workerRunning
+          ? '已就绪 · 独立 WASM 线程热运行中（空闲 5 分钟自动释放内存）'
+          : '已就绪 · 首次翻译约 0.2 秒热启，零限流免 Key';
+      } else {
+        lmStatusEl.textContent = '按需下载 Mozilla 官方 en→zh-Hans v2.2 量化模型（约 56 MB，升级保留）';
+      }
+      if (lmDownloading && !ui.localPollTimer) {
+        startLocalMtPolling();
+      } else if (!lmDownloading && ui.localPollTimer) {
+        stopLocalMtPolling();
+      }
 
       const agyList = Array.isArray(ui.translateAgyModels) ? ui.translateAgyModels : [];
       renderAgyModelSelect($('cn-translate-agy-model'), agyModel, agyList);
@@ -1142,9 +1212,11 @@
       // 对话标题引擎摘要 & 展开区
       const titleTagEl = $('cn-title-engine-tag');
       if (titleEng === 'inherit') {
-        titleTagEl.textContent = `跟随思考（${formatEngineShortLabel(eng, agyModel, customModel)}）`;
+        titleTagEl.textContent = formatEngineCompactLabel(eng, agyModel, customModel);
+        titleTagEl.title = `跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel)}`;
       } else {
-        titleTagEl.textContent = formatEngineShortLabel(titleEng, titleAgyModel, customModel);
+        titleTagEl.textContent = formatEngineCompactLabel(titleEng, titleAgyModel, customModel);
+        titleTagEl.title = `标题独立引擎：${formatEngineShortLabel(titleEng, titleAgyModel, customModel)}`;
       }
       const titleToggle = $('cn-title-engine-toggle');
       titleToggle.setAttribute('aria-expanded', ui.titleEnginePanelOpen ? 'true' : 'false');
@@ -1158,16 +1230,118 @@
       $('cn-title-engine-note').textContent =
         titleEng === 'inherit'
           ? `当前跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel)}`
-          : titleEng === 'agy'
-            ? '走官方 agy CLI 实时校验模型；常驻 Sidecar 自动译中标题'
-            : titleEng === 'custom'
-              ? customUrl && customModel
-                ? `复用下方自定义 API：${customModel}`
-                : '尚未配置自定义 API，请在下方「思考过程展开自动译中 → 调整引擎」中配置并拉取模型'
-              : '使用免费在线翻译（高频批量补译时可能触发 429 限流）';
+          : titleEng === 'local'
+            ? lmReady
+              ? '使用本地离线小模型（免 Key、无上限、毫秒级译名）'
+              : '尚未下载本地离线小模型，请先在下方「调整引擎 → 小模型」下载（56 MB）'
+            : titleEng === 'agy'
+              ? '走官方 agy CLI 实时校验模型；常驻 Sidecar 自动译中标题'
+              : titleEng === 'custom'
+                ? customUrl && customModel
+                  ? `复用下方自定义 API：${customModel}`
+                  : '尚未配置自定义 API，请在下方「思考过程展开自动译中 → 调整引擎」中配置并拉取模型'
+                : '使用免费在线翻译（高频批量补译时可能触发 429 限流）';
 
       if ((ui.translatePanelOpen && eng === 'agy') || (ui.titleEnginePanelOpen && titleEng === 'agy')) {
         void loadTranslateAgyModels();
+      }
+    }
+
+    function stopLocalMtPolling() {
+      if (ui.localPollTimer) {
+        clearInterval(ui.localPollTimer);
+        ui.localPollTimer = null;
+      }
+    }
+
+    function startLocalMtPolling() {
+      if (ui.localPollTimer || destroyed) return;
+      ui.localPollTimer = setInterval(async () => {
+        if (destroyed) {
+          stopLocalMtPolling();
+          return;
+        }
+        try {
+          const st = await apiPost('/api/translate/local', { op: 'status' });
+          if (destroyed) return;
+          if (ui.data) ui.data.localMt = st;
+          if (!st?.downloading) {
+            stopLocalMtPolling();
+            if (st?.ready) {
+              ui.localStatusMsg = '✓ 离线小模型下载并校验完成，可立即使用';
+              toast('本地离线小模型已就绪', 'success');
+            } else if (st?.error) {
+              ui.localStatusMsg = `下载失败：${st.error}`;
+              toast(`下载失败：${st.error}`, 'error');
+            }
+          }
+          if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+        } catch {
+          stopLocalMtPolling();
+        }
+      }, 650);
+    }
+
+    async function startLocalMtDownload() {
+      if (destroyed) return;
+      ui.localStatusMsg = '';
+      try {
+        const st = await apiPost('/api/translate/local', { op: 'download', background: true });
+        if (destroyed) return;
+        if (ui.data) ui.data.localMt = st;
+        if (st?.ready) {
+          ui.localStatusMsg = '✓ 本地离线小模型已就绪';
+          toast('本地离线小模型已就绪', 'success');
+        } else {
+          startLocalMtPolling();
+        }
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      } catch (err) {
+        if (destroyed) return;
+        ui.localStatusMsg = `下载失败：${err.message}`;
+        toast(`离线小模型下载失败：${err.message}`, 'error');
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      }
+    }
+
+    async function testLocalMtTranslate() {
+      if (destroyed || ui.localTesting) return;
+      ui.localTesting = true;
+      ui.localStatusMsg = '正在离线翻译测试…';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      try {
+        const res = await apiPost('/api/translate/test', { engine: 'local' });
+        if (destroyed) return;
+        ui.localStatusMsg = `✓ 离线翻译正常（${res.latencyMs || 0}ms）：${res.translated || 'OK'}`;
+        toast(`本地小模型测试通过：${res.translated || 'OK'}`, 'success');
+      } catch (err) {
+        if (destroyed) return;
+        ui.localStatusMsg = `测试失败：${err.message}`;
+        toast(`本地小模型测试失败：${err.message}`, 'error');
+      } finally {
+        ui.localTesting = false;
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      }
+    }
+
+    async function removeLocalMtFiles() {
+      if (destroyed || ui.localRemoving) return;
+      ui.localRemoving = true;
+      ui.localStatusMsg = '正在清理本地模型文件…';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      try {
+        const st = await apiPost('/api/translate/local', { op: 'remove' });
+        if (destroyed) return;
+        if (ui.data) ui.data.localMt = st;
+        ui.localStatusMsg = '已清理本地离线小模型，释放约 56 MB 磁盘空间';
+        toast('已清理本地离线小模型', 'info');
+      } catch (err) {
+        if (destroyed) return;
+        ui.localStatusMsg = `清理失败：${err.message}`;
+        toast(`清理失败：${err.message}`, 'error');
+      } finally {
+        ui.localRemoving = false;
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
 
@@ -1813,20 +1987,6 @@
         e.target
       )
     );
-    $('cn-clean-reply-rule').addEventListener('change', (e) =>
-      saveCnSetting(
-        { cleanReplyRule: e.target.checked },
-        e.target.checked ? '已开启简洁排版防刷屏规则' : '已关闭简洁排版防刷屏规则',
-        e.target
-      )
-    );
-    $('cn-pwsh-guard').addEventListener('change', (e) =>
-      saveCnSetting(
-        { pwshCommandGuard: e.target.checked },
-        e.target.checked ? '已开启 Windows 终端防卡死' : '已关闭 Windows 终端防卡死',
-        e.target
-      )
-    );
     $('cn-prompt-presets').addEventListener('change', (e) =>
       saveCnSetting(
         { enablePromptPresets: e.target.checked },
@@ -1865,16 +2025,21 @@
     });
     for (const [id, eng, label] of [
       ['cn-eng-btn-google', 'google', '免费在线翻译'],
+      ['cn-eng-btn-local', 'local', '本地离线小模型'],
       ['cn-eng-btn-agy', 'agy', '官方 agy CLI'],
       ['cn-eng-btn-custom', 'custom', '自定义 API'],
     ]) {
       $(id).addEventListener('click', () => {
         ui.agyStatusMsg = '';
         ui.customStatusMsg = '';
+        ui.localStatusMsg = '';
         if (eng === 'agy') void loadTranslateAgyModels();
         void saveCnSetting({ translateEngine: eng }, `已切换翻译引擎：${label}`);
       });
     }
+    $('cn-local-mt-download-btn').addEventListener('click', () => void startLocalMtDownload());
+    $('cn-local-mt-test-btn').addEventListener('click', () => void testLocalMtTranslate());
+    $('cn-local-mt-remove-btn').addEventListener('click', () => void removeLocalMtFiles());
     $('cn-translate-agy-refresh').addEventListener('click', () => {
       ui.agyStatusMsg = '';
       void loadTranslateAgyModels({ force: true });
@@ -1942,8 +2107,17 @@
     });
     $('cn-title-engine-select').addEventListener('change', (e) => {
       const val = String(e.target.value || 'inherit').trim() || 'inherit';
-      const labels = { inherit: '跟随思考引擎', google: '免费在线翻译', agy: '官方 agy CLI', custom: '自定义 API' };
+      const labels = {
+        inherit: '跟随思考引擎',
+        google: '免费在线翻译',
+        local: '本地离线小模型',
+        agy: '官方 agy CLI',
+        custom: '自定义 API',
+      };
       if (val === 'agy') void loadTranslateAgyModels();
+      if (val === 'local' && !ui.data?.localMt?.ready) {
+        ui.translatePanelOpen = true;
+      }
       if (val === 'custom') {
         const st = ui.data?.cnToolkit?.state || {};
         if (!st.customTranslateBaseUrl || !st.customTranslateModel) {
@@ -2117,6 +2291,7 @@
         clearTimeout(ui.toastBumpTimer);
         clearTimeout(ui.confirmArmTimer);
         clearTimeout(ui.titleDoneTimer);
+        stopLocalMtPolling();
         if (themeRafId && typeof cancelAnimationFrame === 'function') {
           try { cancelAnimationFrame(themeRafId); } catch (_e) {}
           themeRafId = 0;

@@ -295,6 +295,7 @@ export function createSidecarController({
     const cnTitleStats = titleCoordinator ? titleCoordinator.getStats() : DEFAULT_TITLE_STATS;
     const release = selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: pluginVersion };
     const promptPredict = promptPredictor && typeof promptPredictor.getStatus === 'function' ? promptPredictor.getStatus() : null;
+    const localMt = typeof llmTranslation?.getLocalMtStatus === 'function' ? llmTranslation.getLocalMtStatus() : null;
 
     const quickSig = [
       pluginVersion,
@@ -304,6 +305,9 @@ export function createSidecarController({
       buildReleaseQuickSig(release),
       promptPredict
         ? `${promptPredict.enabled ? 1 : 0}:${promptPredict.available ? 1 : 0}:${promptPredict.running ? 1 : 0}:${promptPredict.warmed ? 1 : 0}:${promptPredict.activeModel || ''}:${promptPredict.cacheSize || 0}:${promptPredict.lastError || ''}`
+        : '',
+      localMt
+        ? `${localMt.ready ? 1 : 0}:${localMt.downloading ? 1 : 0}:${localMt.progressPct || 0}:${localMt.workerRunning ? 1 : 0}:${localMt.error || ''}`
         : '',
       JSON.stringify(cdp),
     ].join('\x1f');
@@ -330,6 +334,7 @@ export function createSidecarController({
       cnTitleStats,
       release,
       ...(promptPredict ? { promptPredict } : {}),
+      ...(localMt ? { localMt } : {}),
     };
     const etag = quickSig === lastStateMemo.sig && lastStateMemo.etag ? lastStateMemo.etag : computeEtag(core);
     lastStateMemo = { sig: quickSig, etag };
@@ -413,6 +418,36 @@ export function createSidecarController({
         }
         const force = data?.force === true || data?.force === '1' || data?.force === 'true';
         return await llmTranslation.listAgyTranslateModels({ force });
+      }
+      case 'translate.local': {
+        const op = String(data?.op || 'status').trim();
+        if (op === 'download') {
+          if (typeof llmTranslation?.downloadLocalMtModel !== 'function') {
+            throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');
+          }
+          if (data?.background === true) {
+            void llmTranslation.downloadLocalMtModel().catch(() => {});
+            return llmTranslation.getLocalMtStatus();
+          }
+          try {
+            return await llmTranslation.downloadLocalMtModel();
+          } catch (err) {
+            throw actionError(502, err?.message || '离线小模型下载失败', 'local_mt_download_failed');
+          }
+        }
+        if (op === 'remove') {
+          if (typeof llmTranslation?.removeLocalMtModel !== 'function') {
+            throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');
+          }
+          try {
+            return llmTranslation.removeLocalMtModel();
+          } catch (err) {
+            throw actionError(400, err?.message || '清理离线小模型失败', 'local_mt_remove_failed');
+          }
+        }
+        return typeof llmTranslation?.getLocalMtStatus === 'function'
+          ? llmTranslation.getLocalMtStatus()
+          : { ready: false, downloading: false, progressPct: 0 };
       }
       case 'translate.test': {
         const fullState = (typeof cnCore?.readState === 'function' ? cnCore.readState() : null) || getCachedCnState() || {};
@@ -582,6 +617,9 @@ export function createSidecarController({
           );
           if (translateChanged || data?.clearCustomTranslateApiKey === true) {
             llmTranslation.stopAgyTranslator?.();
+            if (cnStatus?.state?.translateEngine !== 'local' && cnStatus?.state?.titleTranslateEngine !== 'local') {
+              llmTranslation.stopLocalMtWorker?.();
+            }
             llmTranslation.clearThoughtTranslateCache?.();
           }
 

@@ -36,8 +36,6 @@ const baseState = {
   desktop: { clientVersion: '2.36.0' },
   cnToolkit: {
     hasCnLanguageRule: true,
-    hasCleanReplyRule: true,
-    hasPwshGuardRule: true,
     clientVersion: '2.37.0',
     bundledCnVersion: '2.37.0',
     state: {
@@ -49,9 +47,7 @@ const baseState = {
       enableTopbarWidget: true,
       enablePromptPresets: true,
       autoChineseTitle: true,
-      cleanReplyRule: true,
       autoTranslateThinking: true,
-      pwshCommandGuard: true,
     },
   },
   cnTitleStats: { pendingEnglishCount: 0, translating: false, metaReady: true },

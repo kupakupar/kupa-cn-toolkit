@@ -8556,6 +8556,9 @@ function getDynamicProductUiTranslation(value, node = null) {
         try {
             enableDomContextMenuOverride(0);
         } catch (e) {}
+        try {
+            installSettingsSearchCnAssist();
+        } catch (e) {}
     };
 
     const CONTEXT_MENU_EXACT_MAP = {
@@ -9048,8 +9051,344 @@ function getDynamicProductUiTranslation(value, node = null) {
     };
     Element.prototype.attachShadow = patchedAttachShadow;
 
+    // 设置页中文搜索联想（Settings Search 中文→英文检索词映射与浮层，零 React DOM 篡改，销毁时完整回收）
+    const SETTINGS_CN_STYLE_ID = 'kupa-settings-cn-suggest-style';
+    const SETTINGS_CN_POP_ID = 'kupa-settings-cn-suggest-pop';
+    const SETTINGS_CN_ENTRIES = [
+        ['模型配额与用量', '模型 › 配额', 'quota', '额度 限流 5小时 每周 余额 重置 储备 credits usage models'],
+        ['Gemini API 密钥', '模型 › API 密钥', 'gemini api key', '个人密钥 byok ai studio key api 密钥'],
+        ['权限与自动执行', '通用 › 权限', 'permissions', '审批 终端 自动执行 安全 预设 turbo allow deny 放行'],
+        ['终端命令自动执行', '通用 › 权限', 'terminal command auto execution', '命令行 自动运行 shell pwsh powershell'],
+        ['目录外文件访问策略', '通用 › 权限', 'outside of folders', '文件访问 沙箱 越界 路径 权限'],
+        ['网络访问规则与允许站点', '通用 › 权限', 'network access rules', '白名单 网站 联网 approved sites'],
+        ['语音听写与麦克风', '通用 › 语音', 'voice', '麦克风 听写 音量 说话 语言 speech microphone dictation volume'],
+        ['实验室与实验性功能', '通用 › 实验室', 'experimental', '实验 labs 测试特性 beta'],
+        ['外观与深浅色主题', '外观 › 主题', 'theme', '深色 浅色 暗黑 颜色 皮肤 外观 dark light mode color'],
+        ['字体与界面缩放', '外观', 'font', '字号 缩放 zoom 界面大小 appearance'],
+        ['快捷键与按键绑定', '快捷键', 'shortcuts', '热键 键盘 绑定 keybindings hotkeys keyboard'],
+        ['浏览器与链接打开方式', '浏览器', 'browser', '默认浏览器 链接 下载 历史 cookie chrome links downloads history'],
+        ['凭据与网络密钥', '凭据', 'credentials', '密钥 代理 证书 secrets network secrets'],
+        ['环境变量', '凭据 › 环境变量', 'environment variables', 'env 变量 密钥'],
+        ['自定义扩展（技能/规则/MCP/Hooks/插件）', '定制', 'customizations', '技能 规则 钩子 插件 智能体 skills rules mcp hooks plugins agents'],
+        ['通知与提示音', '通知', 'notifications', '声音 铃声 提醒 弹窗 sound chime alerts'],
+        ['账号、登录与隐私遥测', '账号', 'account', '登录 退出 邮箱 隐私 遥测 sign in out privacy telemetry'],
+        ['应用行为、防休眠与更新', '应用', 'app', '更新 后台 菜单栏 防休眠 自动更新 sleep updates background menu bar'],
+        ['工作区与版本控制', '通用', 'workspace', '项目 git worktree 分支 仓库 projects'],
+        ['提供反馈与问题上报', '提供反馈', 'feedback', '报错 反馈 缺陷 bug report'],
+    ];
+    let ssCnInstalled = false;
+    let ssCnPopEl = null;
+    let ssCnActiveInput = null;
+    let ssCnMatches = [];
+    let ssCnActiveIdx = 0;
+    let ssCnDictCache = null;
+
+    function isSettingsSearchInput(el) {
+        if (!el || el.nodeType !== 1 || el.tagName !== 'INPUT') return false;
+        const tid = el.getAttribute('data-testid') || '';
+        if (tid === 'settings-search-input') return true;
+        if (el.getAttribute('data-settings-search') === 'true') return true;
+        const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+        return aria === 'search settings' || aria === '搜索设置';
+    }
+
+    function getDictCnSearchEntries() {
+        if (ssCnDictCache) return ssCnDictCache;
+        const list = [];
+        const seenEn = new Set();
+        for (const [en, zh] of map.entries()) {
+            if (!en || !zh || en.length < 3 || en.length > 42) continue;
+            if (!/[\\u4e00-\\u9fff]/.test(zh) || /[.?!。？！]/.test(zh)) continue;
+            const enLow = en.toLowerCase();
+            if (seenEn.has(enLow)) continue;
+            seenEn.add(enLow);
+            list.push([zh, '设置词条', en, zh.toLowerCase() + ' ' + enLow]);
+        }
+        ssCnDictCache = list;
+        return list;
+    }
+
+    function matchSettingsCnSuggestions(rawQuery) {
+        const q = String(rawQuery || '').trim();
+        if (!q || !/[\\u4e00-\\u9fff]/.test(q)) return [];
+        const tokens = q.toLowerCase().split(/\\s+/).filter(Boolean);
+        if (tokens.length === 0) return [];
+        const scored = [];
+        const seenQuery = new Set();
+        const scorePool = (pool, baseBoost) => {
+            for (let i = 0; i < pool.length; i++) {
+                const item = pool[i];
+                const titleLow = item[0].toLowerCase();
+                const catLow = item[1].toLowerCase();
+                const enLow = item[2].toLowerCase();
+                const aliasLow = (item[3] || '').toLowerCase();
+                let score = 0;
+                let ok = true;
+                for (let t = 0; t < tokens.length; t++) {
+                    const tk = tokens[t];
+                    if (titleLow.startsWith(tk)) score += 6;
+                    else if (titleLow.includes(tk)) score += 4;
+                    else if (catLow.includes(tk)) score += 3;
+                    else if (aliasLow.includes(tk)) score += 2;
+                    else if (enLow.includes(tk)) score += 1;
+                    else { ok = false; break; }
+                }
+                if (ok && score > 0 && !seenQuery.has(enLow)) {
+                    seenQuery.add(enLow);
+                    scored.push({ title: item[0], category: item[1], enQuery: item[2], score: score + baseBoost });
+                }
+            }
+        };
+        scorePool(SETTINGS_CN_ENTRIES, 10);
+        if (scored.length < 8) {
+            scorePool(getDictCnSearchEntries(), 0);
+        }
+        scored.sort((a, b) => b.score - a.score || a.enQuery.length - b.enQuery.length);
+        return scored.slice(0, 8);
+    }
+
+    function ensureSettingsCnStyle() {
+        if (document.getElementById(SETTINGS_CN_STYLE_ID)) return;
+        const st = document.createElement('style');
+        st.id = SETTINGS_CN_STYLE_ID;
+        st.textContent = [
+            '#' + SETTINGS_CN_POP_ID + '{position:fixed;z-index:2147482200;display:none;flex-direction:column;gap:2px;padding:4px;border-radius:9px;background:var(--popover,var(--card,#18191f));color:var(--popover-foreground,var(--foreground,#f4f4f6));border:1px solid var(--border,rgba(128,128,128,0.28));box-shadow:0 10px 28px rgba(0,0,0,0.28);font-family:var(--font-sans,system-ui,-apple-system,sans-serif);font-size:12px;max-height:288px;overflow-y:auto;box-sizing:border-box;}',
+            '#' + SETTINGS_CN_POP_ID + '.open{display:flex;}',
+            '.kupa-ss-head{padding:3px 8px 4px;font-size:11px;color:var(--muted-foreground,#8b8d97);display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border,rgba(128,128,128,0.16));margin-bottom:2px;}',
+            '.kupa-ss-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;cursor:pointer;font:inherit;box-sizing:border-box;}',
+            '.kupa-ss-item:hover,.kupa-ss-item.on{background:var(--accent,rgba(128,128,128,0.18));}',
+            '.kupa-ss-left{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto;}',
+            '.kupa-ss-title{font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+            '.kupa-ss-cat{font-size:10.5px;color:var(--muted-foreground,#8b8d97);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+            '.kupa-ss-en{flex:none;font-family:var(--font-mono,ui-monospace,monospace);font-size:10.5px;padding:1px 6px;border-radius:4px;background:var(--muted,rgba(128,128,128,0.16));color:var(--muted-foreground,#a1a3ad);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+        ].join('');
+        (document.head || document.documentElement).appendChild(st);
+    }
+
+    function ensureSettingsCnPopover() {
+        if (ssCnPopEl && ssCnPopEl.isConnected) return ssCnPopEl;
+        ensureSettingsCnStyle();
+        const el = document.createElement('div');
+        el.id = SETTINGS_CN_POP_ID;
+        el.setAttribute('data-kupa-own', '1');
+        el.setAttribute('data-ag-localization-skip', 'true');
+        el.setAttribute('role', 'listbox');
+        el.setAttribute('aria-label', '中文设置搜索联想');
+        el.addEventListener('mousedown', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('[data-kupa-ss-idx]') : null;
+            if (!btn) return;
+            e.preventDefault();
+            const idx = Number(btn.getAttribute('data-kupa-ss-idx'));
+            if (Number.isInteger(idx) && ssCnMatches[idx]) {
+                applySettingsCnSuggestion(ssCnMatches[idx]);
+            }
+        });
+        el.addEventListener('mousemove', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('[data-kupa-ss-idx]') : null;
+            if (!btn) return;
+            const idx = Number(btn.getAttribute('data-kupa-ss-idx'));
+            if (Number.isInteger(idx) && idx !== ssCnActiveIdx) {
+                ssCnActiveIdx = idx;
+                syncSettingsCnActiveClass();
+            }
+        });
+        (document.body || document.documentElement).appendChild(el);
+        ssCnPopEl = el;
+        return el;
+    }
+
+    function hideSettingsCnPopover() {
+        ssCnMatches = [];
+        ssCnActiveIdx = 0;
+        if (ssCnPopEl) ssCnPopEl.classList.remove('open');
+    }
+
+    function syncSettingsCnActiveClass() {
+        if (!ssCnPopEl) return;
+        const rows = ssCnPopEl.querySelectorAll('[data-kupa-ss-idx]');
+        for (let i = 0; i < rows.length; i++) {
+            const isOn = i === ssCnActiveIdx;
+            rows[i].classList.toggle('on', isOn);
+            rows[i].setAttribute('aria-selected', isOn ? 'true' : 'false');
+        }
+    }
+
+    function positionSettingsCnPopover() {
+        if (!ssCnPopEl || !ssCnActiveInput || !ssCnActiveInput.isConnected || ssCnMatches.length === 0) return;
+        try {
+            const rect = ssCnActiveInput.getBoundingClientRect();
+            const w = Math.max(240, Math.min(380, Math.round(rect.width)));
+            const left = Math.max(8, Math.min(Math.round(rect.left), (window.innerWidth || 800) - w - 8));
+            const top = Math.max(8, Math.round(rect.bottom + 6));
+            ssCnPopEl.style.left = left + 'px';
+            ssCnPopEl.style.top = top + 'px';
+            ssCnPopEl.style.width = w + 'px';
+        } catch (e) {}
+    }
+
+    function applySettingsCnSuggestion(item) {
+        if (!item || !ssCnActiveInput || !ssCnActiveInput.isConnected) return;
+        const input = ssCnActiveInput;
+        hideSettingsCnPopover();
+        try {
+            const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+            if (desc && typeof desc.set === 'function') {
+                desc.set.call(input, item.enQuery);
+            } else {
+                input.value = item.enQuery;
+            }
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.focus();
+        } catch (e) {}
+    }
+
+    function renderSettingsCnPopover(input) {
+        if (engineDestroyed || !isSettingsSearchInput(input)) {
+            hideSettingsCnPopover();
+            return;
+        }
+        ssCnActiveInput = input;
+        const matches = matchSettingsCnSuggestions(input.value);
+        if (matches.length === 0) {
+            hideSettingsCnPopover();
+            return;
+        }
+        ssCnMatches = matches;
+        ssCnActiveIdx = 0;
+        const pop = ensureSettingsCnPopover();
+        pop.textContent = '';
+        const head = document.createElement('div');
+        head.className = 'kupa-ss-head';
+        const hL = document.createElement('span');
+        hL.textContent = '中文设置联想';
+        const hR = document.createElement('span');
+        hR.textContent = '↑↓ 选择 · 回车直达';
+        head.appendChild(hL);
+        head.appendChild(hR);
+        pop.appendChild(head);
+        for (let i = 0; i < matches.length; i++) {
+            const m = matches[i];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'kupa-ss-item' + (i === 0 ? ' on' : '');
+            btn.setAttribute('role', 'option');
+            btn.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
+            btn.setAttribute('data-kupa-ss-idx', String(i));
+            const left = document.createElement('span');
+            left.className = 'kupa-ss-left';
+            const title = document.createElement('span');
+            title.className = 'kupa-ss-title';
+            title.textContent = m.title;
+            const cat = document.createElement('span');
+            cat.className = 'kupa-ss-cat';
+            cat.textContent = m.category;
+            left.appendChild(title);
+            left.appendChild(cat);
+            const en = document.createElement('span');
+            en.className = 'kupa-ss-en';
+            en.textContent = m.enQuery;
+            btn.appendChild(left);
+            btn.appendChild(en);
+            pop.appendChild(btn);
+        }
+        pop.classList.add('open');
+        positionSettingsCnPopover();
+    }
+
+    const onSettingsCnInput = (e) => {
+        if (engineDestroyed) return;
+        const t = e && e.target;
+        if (isSettingsSearchInput(t)) renderSettingsCnPopover(t);
+    };
+
+    const onSettingsCnFocusIn = (e) => {
+        if (engineDestroyed) return;
+        const t = e && e.target;
+        if (isSettingsSearchInput(t)) renderSettingsCnPopover(t);
+    };
+
+    const onSettingsCnFocusOut = (e) => {
+        if (engineDestroyed) return;
+        const t = e && e.target;
+        if (t && t === ssCnActiveInput) {
+            setTimeout(() => {
+                if (engineDestroyed) return;
+                if (document.activeElement !== ssCnActiveInput) hideSettingsCnPopover();
+            }, 120);
+        }
+    };
+
+    const onSettingsCnKeyDown = (e) => {
+        if (engineDestroyed || !e || e.isComposing) return;
+        if (!ssCnActiveInput || e.target !== ssCnActiveInput || ssCnMatches.length === 0) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            e.stopPropagation();
+            ssCnActiveIdx = (ssCnActiveIdx + 1) % ssCnMatches.length;
+            syncSettingsCnActiveClass();
+            return;
+        }
+        if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            e.stopPropagation();
+            ssCnActiveIdx = (ssCnActiveIdx - 1 + ssCnMatches.length) % ssCnMatches.length;
+            syncSettingsCnActiveClass();
+            return;
+        }
+        if (e.key === 'Enter') {
+            const pick = ssCnMatches[ssCnActiveIdx];
+            if (pick) {
+                e.preventDefault();
+                e.stopPropagation();
+                applySettingsCnSuggestion(pick);
+            }
+            return;
+        }
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            hideSettingsCnPopover();
+        }
+    };
+
+    const onSettingsCnReposition = () => {
+        if (!engineDestroyed && ssCnMatches.length > 0) positionSettingsCnPopover();
+    };
+
+    function installSettingsSearchCnAssist() {
+        if (ssCnInstalled || engineDestroyed) return;
+        ssCnInstalled = true;
+        document.addEventListener('input', onSettingsCnInput, true);
+        document.addEventListener('focusin', onSettingsCnFocusIn, true);
+        document.addEventListener('focusout', onSettingsCnFocusOut, true);
+        document.addEventListener('keydown', onSettingsCnKeyDown, true);
+        window.addEventListener('resize', onSettingsCnReposition);
+        window.addEventListener('scroll', onSettingsCnReposition, true);
+    }
+
+    function destroySettingsSearchCnAssist() {
+        if (ssCnInstalled) {
+            ssCnInstalled = false;
+            try { document.removeEventListener('input', onSettingsCnInput, true); } catch (e) {}
+            try { document.removeEventListener('focusin', onSettingsCnFocusIn, true); } catch (e) {}
+            try { document.removeEventListener('focusout', onSettingsCnFocusOut, true); } catch (e) {}
+            try { document.removeEventListener('keydown', onSettingsCnKeyDown, true); } catch (e) {}
+            try { window.removeEventListener('resize', onSettingsCnReposition); } catch (e) {}
+            try { window.removeEventListener('scroll', onSettingsCnReposition, true); } catch (e) {}
+        }
+        hideSettingsCnPopover();
+        ssCnActiveInput = null;
+        try {
+            if (ssCnPopEl) ssCnPopEl.remove();
+            ssCnPopEl = null;
+            const st = document.getElementById(SETTINGS_CN_STYLE_ID);
+            if (st) st.remove();
+        } catch (e) {}
+    }
+
     const destroySelf = () => {
         engineDestroyed = true;
+        try { destroySettingsSearchCnAssist(); } catch (e) {}
         try { restoreNativeContextMenuOverride(); } catch (e) {}
         try { observer.disconnect(); } catch (e) {}
         try { document.removeEventListener('DOMContentLoaded', startEngine); } catch (e) {}

@@ -176,6 +176,7 @@ function shutdown() {
   }
   try { promptPredictor.stop(); } catch {}
   try { llmTranslation?.stopAgyTranslator?.(); } catch {}
+  try { llmTranslation?.stopLocalMtWorker?.(); } catch {}
   bridgeServer.stop();
 }
 
@@ -278,6 +279,7 @@ const API_ROUTES = [
   ['/api/cn/scan-history-titles', 'cn.scanHistoryTitles', 'POST'],
   ['/api/cn/translate-history-titles', 'cn.translateHistoryTitles', 'POST'],
   ['/api/translate/models', 'translate.models', 'POST'],
+  ['/api/translate/local', 'translate.local', 'POST'],
   ['/api/translate/test', 'translate.test', 'POST'],
   ['/api/prompt/predict', 'prompt.predict', 'POST'],
   ['/api/prompt/predict-status', 'prompt.predictStatus', 'GET'],

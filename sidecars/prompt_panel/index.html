@@ -123,7 +123,7 @@
       </div>
 
       <!-- ================================================================
-           分页 1：功能（按用户心智三组清晰平铺，不再隐藏核心开关）
+           分页 1：功能（按用户心智两组清晰平铺，不再隐藏核心开关）
            ================================================================ -->
       <div id="pane-features" class="tab-pane active stack" role="tabpanel" aria-labelledby="tab-btn-features">
         <p id="cdp-preset-hint" class="preset-hint hidden">当前为预配置模式，开启桌面增强后界面与底栏开关将自动生效。</p>
@@ -160,12 +160,11 @@
                   <div class="option-info">
                     <label class="option-title option-title-label" for="cn-auto-title">对话标题自动转中文</label>
                     <div class="option-desc">
-                      <label class="option-desc-label" for="cn-auto-title">自动译中英文标题，不覆盖手改</label>
-                      · <span id="cn-title-engine-tag" class="quiet-meta">跟随思考引擎</span>
+                      <label class="option-desc-label" for="cn-auto-title">不覆盖手改</label>
+                      · <span id="cn-title-engine-tag" class="quiet-meta">离线小模型</span>
                       · <button type="button" id="cn-title-engine-toggle" class="inline-link-btn" aria-expanded="false">调整</button>
                       <span id="cn-title-quiet-meta" class="quiet-meta hidden">
-                        · <span id="cn-title-quiet-text">均已中文</span>
-                        · <button type="button" id="cn-rescan-titles-link" class="inline-link-btn">重新检查</button>
+                        · <span id="cn-title-quiet-text" class="sr-only">均已中文</span><button type="button" id="cn-rescan-titles-link" class="inline-link-btn" title="当前对话标题均已中文，点击重新检查">重检</button>
                       </span>
                     </div>
                   </div>
@@ -183,6 +182,7 @@
                         <select id="cn-title-engine-select" class="native-select" aria-label="对话标题翻译引擎">
                           <option value="inherit">跟随思考译中引擎</option>
                           <option value="google">免费在线翻译</option>
+                          <option value="local">本地离线小模型（免 Key 无上限）</option>
                           <option value="agy">官方 agy CLI</option>
                           <option value="custom">自定义 API</option>
                         </select>
@@ -233,12 +233,29 @@
                           <span class="sub-option-label">翻译引擎</span>
                           <span id="cn-translate-engine-hint" class="diag-inline">免费在线易限流，可切官方 agy 或自备 API</span>
                         </div>
-                        <div id="cn-translate-engine-seg" class="segmented segmented-3" data-active="google" role="radiogroup" aria-label="翻译引擎选择">
+                        <div id="cn-translate-engine-seg" class="segmented segmented-4" data-active="google" role="radiogroup" aria-label="翻译引擎选择">
                           <span class="seg-thumb" aria-hidden="true"></span>
                           <button type="button" id="cn-eng-btn-google" class="seg-btn on" role="radio" aria-checked="true" data-eng="google">免费在线</button>
+                          <button type="button" id="cn-eng-btn-local" class="seg-btn" role="radio" aria-checked="false" data-eng="local">小模型</button>
                           <button type="button" id="cn-eng-btn-agy" class="seg-btn" role="radio" aria-checked="false" data-eng="agy">官方 agy</button>
-                          <button type="button" id="cn-eng-btn-custom" class="seg-btn" role="radio" aria-checked="false" data-eng="custom">自定义 API</button>
+                          <button type="button" id="cn-eng-btn-custom" class="seg-btn" role="radio" aria-checked="false" data-eng="custom">自备 API</button>
                         </div>
+                      </div>
+
+                      <div id="cn-translate-local-panel" class="sub-option-row sub-option-row-model hidden">
+                        <div class="sub-option-head">
+                          <span class="sub-option-label">离线英译中（Mozilla v2.2）</span>
+                          <span id="cn-local-mt-badge" class="field-badge">未下载</span>
+                        </div>
+                        <div id="cn-local-mt-progress-wrap" class="local-mt-progress-track hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                          <div id="cn-local-mt-progress-fill" class="local-mt-progress-fill" style="width: 0%"></div>
+                        </div>
+                        <div class="translate-action-row translate-action-row-start">
+                          <button type="button" id="cn-local-mt-download-btn" class="primary-btn sm">下载小模型 (56 MB)</button>
+                          <button type="button" id="cn-local-mt-test-btn" class="secondary-btn sm hidden">测试</button>
+                          <button type="button" id="cn-local-mt-remove-btn" class="ghost-btn sm hidden">清理</button>
+                        </div>
+                        <div id="cn-translate-local-status" class="diag-line">纯本地 WASM 运行，免 Key、零限流、空闲 5 分钟自动释放内存</div>
                       </div>
 
                       <div id="cn-translate-agy-panel" class="sub-option-row sub-option-row-model hidden">
@@ -362,7 +379,7 @@
                 <label class="option-row">
                   <div class="option-info">
                     <div class="option-title">输入框下一句预知</div>
-                    <div class="option-desc">回复后空输入框灰字提示，按 Tab 补全（走官方 agy CLI，默认关闭）</div>
+                    <div class="option-desc">空输入框灰字建议，按 Tab 补全（官方 agy）</div>
                   </div>
                   <span class="switch">
                     <input type="checkbox" id="cn-prompt-predict">
@@ -392,36 +409,6 @@
                 </div>
                 <span class="switch">
                   <input type="checkbox" id="cdp-enable-reveal" checked>
-                  <span class="switch-track" aria-hidden="true"></span>
-                </span>
-              </label>
-            </div>
-          </section>
-        </div>
-
-        <!-- 分组 3：规范与安全 -->
-        <div class="section-block">
-          <div class="section-label">规范与安全</div>
-          <section id="card-cn-features" class="card card-list">
-            <div class="option-list divided">
-              <label class="option-row">
-                <div class="option-info">
-                  <div class="option-title">简洁排版防刷屏</div>
-                  <div class="option-desc">收尾回复适度精简，文末链接限 8 个</div>
-                </div>
-                <span class="switch">
-                  <input type="checkbox" id="cn-clean-reply-rule" checked>
-                  <span class="switch-track" aria-hidden="true"></span>
-                </span>
-              </label>
-
-              <label class="option-row" id="cn-pwsh-guard-row">
-                <div class="option-info">
-                  <div class="option-title">Windows 终端防卡死</div>
-                  <div class="option-desc">拦截易错 PowerShell 引号并提示超时</div>
-                </div>
-                <span class="switch">
-                  <input type="checkbox" id="cn-pwsh-guard" checked>
                   <span class="switch-track" aria-hidden="true"></span>
                 </span>
               </label>

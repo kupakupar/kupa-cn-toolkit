@@ -6,7 +6,6 @@ import vm from 'node:vm';
 import { PLUGIN_ROOT } from './_helpers.mjs';
 import { callLocalLsRpcStream, clearLsProtocolCache } from '../lib/ls-rpc.mjs';
 import { createDeadlineBudget } from '../lib/hook-io.mjs';
-import { runCommandGuard } from '../hooks/command-guard.mjs';
 
 const require = createRequire(import.meta.url);
 const projectorMod = require(path.join(PLUGIN_ROOT, 'lib/stream-json-projector.cjs'));
@@ -91,7 +90,7 @@ const ctxMonitorMod = require(path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop
   assert.equal(llmTranslation.clearThoughtModelCache, undefined);
 }
 
-// 4. hook-io deadline budget & testable runCommandGuard
+// 4. hook-io deadline budget
 {
   const b = createDeadlineBudget(2000);
   assert.ok(b.remainingMs() > 0 && b.remainingMs() <= 2000);
@@ -102,12 +101,6 @@ const ctxMonitorMod = require(path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop
   const bZero = createDeadlineBudget(0);
   assert.equal(bZero.remainingMs(), 0, 'totalMs=0 必须立即耗尽而非回退默认值');
   assert.equal(bZero.clamp(500), 0);
-
-  const res = runCommandGuard(
-    { toolCall: { name: 'run_command', args: { CommandLine: 'python -c "print(\\"hi\\")"', NotificationTimeoutSeconds: 60 } } },
-    { state: { pwshCommandGuard: true } }
-  );
-  assert.equal(res.decision, 'deny');
 }
 
 // 5. callLocalLsRpcStream HTTP 200 projector error must NOT trigger protocol fallback
