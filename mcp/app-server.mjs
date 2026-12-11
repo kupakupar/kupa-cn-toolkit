@@ -23,6 +23,15 @@ export const APP_URI = 'ui://kupa-cn-toolkit/app.html';
 export const APP_MIME_TYPE = 'text/html;profile=mcp-app';
 const MAX_LINE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_BRIDGE_TIMEOUT_MS = 35_000;
+const LONG_BRIDGE_TIMEOUT_MS = 180_000;
+
+function resolveBridgeTimeoutMs(action, data) {
+  if (action === 'release.apply') return LONG_BRIDGE_TIMEOUT_MS;
+  if (action === 'sync.action' && /^(?:push|pull|rollback|installMarketplace)$/.test(String(data?.op || ''))) {
+    return LONG_BRIDGE_TIMEOUT_MS;
+  }
+  return DEFAULT_BRIDGE_TIMEOUT_MS;
+}
 
 export const ALLOWED_PANEL_ACTIONS = Object.freeze(
   new Set([
@@ -339,7 +348,7 @@ export function createMcpAppServer({
   const callBridge =
     typeof invokeBridgeFn === 'function'
       ? invokeBridgeFn
-      : (action, data) => invokeSidecarBridge(action, data, { bridgeDirs });
+      : (action, data) => invokeSidecarBridge(action, data, { bridgeDirs, timeoutMs: resolveBridgeTimeoutMs(action, data) });
 
   const resourceMeta = {
     uri: APP_URI,

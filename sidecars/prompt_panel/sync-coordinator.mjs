@@ -51,8 +51,11 @@ export function createSyncCoordinator({
       s.lastSyncAt || 0,
       s.lastError || '',
       `sp:${(s.skippedPlugins || []).length}`,
-      p.hasPending ? `p:${p.sourceRevision}:${p.lockedFileCount}:${p.hasColdConfig ? 1 : 0}:${(p.missingMarketplace || []).length}` : '0',
-      lr ? `lr:${lr.ok ? 1 : 0}:${lr.appliedAt || ''}:${lr.sourceRevision || 0}:${(lr.failedPlugins || []).length}` : '0',
+      `bp:${(s.binaryPlugins || []).length}`,
+      p.hasPending
+        ? `p:${p.sourceRevision}:${p.lockedFileCount}:${p.pendingPluginBlobsCount || 0}:${p.hasColdConfig ? 1 : 0}:${(p.missingMarketplace || []).length}`
+        : '0',
+      lr ? `lr:${lr.ok ? 1 : 0}:${lr.appliedAt || ''}:${lr.sourceRevision || 0}:${(lr.failedPlugins || []).length}:${(lr.appliedBinaryPlugins || []).length}` : '0',
     ].join('|');
   }
 
@@ -70,7 +73,7 @@ export function createSyncCoordinator({
   function getAutoColdApplyHook({ installMarketplace = true } = {}) {
     const s = engine.getStatus();
     const p = s.pendingCold || {};
-    if (!p.hasPending || (!p.hasColdConfig && !(p.lockedFileCount > 0))) return null;
+    if (!p.hasPending || (!p.hasColdConfig && !(p.lockedFileCount > 0) && !(p.pendingPluginBlobsCount > 0))) return null;
     try {
       engine.applyPendingCold({ dryRun: true });
     } catch {
@@ -164,8 +167,8 @@ export function createSyncCoordinator({
         if (!p.hasPending || (p.missingMarketplace || []).length === 0) {
           return { ok: true, result: { ok: true, applied: false, reason: 'no_missing_marketplace' }, sync: cur };
         }
-        if (p.hasColdConfig || p.lockedFileCount > 0) {
-          throw new Error('当前仍有待冷态合并的 config.json 或锁定文件，请点击「重启并应用」一并安全完成');
+        if (p.hasColdConfig || p.lockedFileCount > 0 || (p.pendingPluginBlobsCount || 0) > 0) {
+          throw new Error('当前仍有待冷态合并的 config.json、锁定文件或二进制插件，请点击「重启并应用」一并安全完成');
         }
         const result = engine.applyPendingCold({
           dryRun: false,

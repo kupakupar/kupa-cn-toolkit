@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.4.4",
-  "tag": "v2.4.4",
-  "publishedAt": "2026-12-11T07:45:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.4/kupa-cn-toolkit-v2.4.4.zip",
-  "sha256": "e2defa72327548bf1043bb9c64b376ff6bd484e930c4fc4ace547092299412b3",
-  "size": 816265,
+  "version": "2.5.0",
+  "tag": "v2.5.0",
+  "publishedAt": "2026-12-11T08:16:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.5.0/kupa-cn-toolkit-v2.5.0.zip",
+  "sha256": "19c87e7d3cb44041719eb8f93adc7c05a2f30edb96a0b8f0fdd9e4e64810e688",
+  "size": 826711,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.4.4：① 补全官方新版 Antigravity CLI 探测路径（优先识别 %LOCALAPPDATA%\\agy\\bin\\agy.exe、%LOCALAPPDATA%\\agy\\agy.exe 与 ~/.agy/bin/agy），新装 CLI 无需刷新系统 PATH 即可立即支持跨机云同步自动补装官方市场插件、官方 agy 翻译与输入框下一句预知，并将 prompt-predictor.mjs 的探测逻辑统一复用到 agy-cli.cjs 单一真源；② 修复左侧栏全屏工作台（data-mcp-global=1）开关轨道 .switch-track 尺寸未随滑块放大导致白圆点顶出胶囊边界的样式问题，并补齐 36×20px 下的按压微伸展动效。"
+  "changelog": "Kupa CN Toolkit v2.5.0：① 跨机云同步新增「自包含二进制插件内容寻址 Blob 同步」（支持 agyrs、phantom-win 等含 .exe/.dll/node_modules 的自建原生插件）：独立 ZIP 包按内容 SHA-256 去重（日常未变动 0 字节上传/下载）、按 OS/架构平台标签（win32-x64 等）严格隔离、自动剔除 .pdb/日志/临时文件与 Zip-Slip 拦截、支持 ${HOME} 路径归一化与 E2EE 密钥回填，并在副机文件被占用时无缝回退至冷态重启暂存校验替换；② Google Drive 传输层新增 >4 MiB 自动切换 Resumable 8 MiB 分片续传与过期孤儿 Blob 自动清理，同步放宽 MCP 桥接超时至 180s；③ 修复快捷提示词预设弹窗在长预设异步加载后向下掉出视口/被任务栏遮挡的问题，改为相对触发按钮向上锚定并动态限制高度；④ 固定快捷提示词预设顺序，彻底取消按最近使用时间 (lastUsedAt) 或编辑时间 (updatedAt) 自动上浮跳序，仅由用户手动置顶或拖动调整顺序。"
 }

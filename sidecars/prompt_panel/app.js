@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.4.4';
+  const PANEL_CTRL_VERSION = '2.5.0';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -1480,7 +1480,8 @@
       $('sync-snapshots-toggle-btn').disabled = opDisabled;
       $('sync-snapshots-toggle-btn').textContent = ui.syncSnapshotsOpen ? '收起快照' : '快照回滚';
 
-      const hasColdFileOrCfg = Boolean(pendingCold.hasColdConfig || pendingCold.lockedFileCount > 0);
+      const pendingBlobCount = Number(pendingCold.pendingPluginBlobsCount || 0);
+      const hasColdFileOrCfg = Boolean(pendingCold.hasColdConfig || pendingCold.lockedFileCount > 0 || pendingBlobCount > 0);
       const missingMpCount = (pendingCold.missingMarketplace || []).length;
       const showCold = Boolean(enabled && pendingCold.hasPending);
       setCollapse($('sync-pending-cold-wrap'), showCold);
@@ -1488,11 +1489,12 @@
         const parts = [];
         if (pendingCold.hasColdConfig) parts.push('config.json 白名单');
         if (pendingCold.lockedFileCount > 0) parts.push(`${pendingCold.lockedFileCount} 个锁定文件`);
+        if (pendingBlobCount > 0) parts.push(`${pendingBlobCount} 个二进制插件待更新`);
         if (missingMpCount > 0) parts.push(`${missingMpCount} 个市场插件待装`);
         $('sync-pending-cold-text').textContent = `暂存待应用（v${pendingCold.sourceRevision}）：${parts.join('、') || '配置更新'}`;
         $('sync-cold-restart-confirm-text').textContent = missingMpCount > 0
-          ? `将平滑关闭 Antigravity，在冷态备份并合并 config.json / 锁定文件并自动补装 ${missingMpCount} 个官方市场插件后重启；若有未保存提示不会强杀。`
-          : '将平滑关闭 Antigravity，在冷态备份并合并 config.json 与锁定文件后自动重启；若有未保存提示不会强杀。';
+          ? `将平滑关闭 Antigravity，在冷态备份并合并 config.json / 锁定文件 / 二进制插件并自动补装 ${missingMpCount} 个官方市场插件后重启；若有未保存提示不会强杀。`
+          : '将平滑关闭 Antigravity，在冷态备份并合并 config.json、锁定文件与二进制插件后自动重启；若有未保存提示不会强杀。';
       }
       const coldBtnBusy = Boolean(ui.syncBusy || ui.busyAction || s.syncing);
       const restartApplyBtn = $('sync-restart-apply-btn');
@@ -1539,6 +1541,7 @@
           const cfgCount = (lr.changedSettings?.length || 0) + (lr.changedPluginFlags?.length || 0);
           if (cfgCount > 0) bits.push(`合并 ${cfgCount} 项配置`);
           if ((lr.appliedFiles?.length || 0) > 0) bits.push(`写入 ${lr.appliedFiles.length} 个锁定文件`);
+          if ((lr.appliedBinaryPlugins?.length || 0) > 0) bits.push(`更新 ${lr.appliedBinaryPlugins.length} 个二进制插件`);
           if ((lr.installedPlugins?.length || 0) > 0) bits.push(`补装 ${lr.installedPlugins.length} 个插件`);
           if ((lr.failedPlugins?.length || 0) > 0) {
             const firstFail = lr.failedPlugins[0];
@@ -1548,10 +1551,15 @@
         }
       }
 
+      const binaryList = Array.isArray(s.binaryPlugins) ? s.binaryPlugins : [];
+      const binaryNote =
+        binaryList.length > 0
+          ? ` · 含 ${binaryList.length} 个原生插件包（${binaryList.map((x) => x.id).join('、')}）`
+          : '';
       const skippedList = Array.isArray(s.skippedPlugins) ? s.skippedPlugins : [];
       const skippedNote =
         skippedList.length > 0
-          ? ` · 已跳过 ${skippedList.length} 个本机二进制/外部路径插件（${skippedList.map((x) => x.id).join('、')}）`
+          ? ` · 已跳过 ${skippedList.length} 个外部路径插件（${skippedList.map((x) => x.id).join('、')}）`
           : '';
 
       $('sync-diag-line').textContent =
@@ -1560,10 +1568,10 @@
         (s.pendingDirty
           ? '检测到本地变更，将在 15 秒后防抖推送（关闭客户端时也会自动收尾推送）'
           : coldReceiptMsg
-            ? `${coldReceiptMsg}${skippedNote}`
+            ? `${coldReceiptMsg}${binaryNote}${skippedNote}`
             : s.lastSyncAt > 0
-              ? `上次同步：${new Date(s.lastSyncAt).toLocaleString()} · 退出自动收尾 · 保留 20 代快照${skippedNote}`
-              : '开启后自动同步规则、技能、预设与可移植自研插件，零模型 Token 消耗');
+              ? `上次同步：${new Date(s.lastSyncAt).toLocaleString()} · 退出自动收尾 · 保留 20 代快照${binaryNote}${skippedNote}`
+              : '开启后自动同步规则、技能、预设与全部自研插件（含原生二进制分包），零模型 Token 消耗');
     }
 
     async function runSyncAction(payload, okToast = '') {
@@ -2462,7 +2470,8 @@
       const res = await runSyncAction({ op: 'push', forceAsSecondary: isSecondary });
       if (res?.syncResult?.result) {
         const r = res.syncResult.result;
-        toast(r.skipped ? `已是最新 (v${r.revision})，无需重复推送` : `推送成功：v${r.revision}（${r.fileCount} 个文件）`, 'success');
+        const binPart = r.binaryPluginCount > 0 ? ` + ${r.binaryPluginCount} 个原生插件包` : '';
+        toast(r.skipped ? `已是最新 (v${r.revision})，无需重复推送` : `推送成功：v${r.revision}（${r.fileCount} 个文件${binPart}）`, 'success');
       }
     });
     $('sync-pull-btn').addEventListener('click', async () => {
@@ -2472,8 +2481,9 @@
         if (r.empty) toast('云端暂无快照，已完成首次绑定（可推送主机基准）', 'info');
         else if (r.skipped) toast(`本机已是最新 (v${r.revision})`, 'success');
         else {
-          const extra = r.secretsVaultLocked ? '（含加密密钥，请填主密码后重拉）' : r.stagedPending ? '（冷配置已暂存待应用）' : '';
-          toast(`已拉取 v${r.revision}（热应用 ${r.appliedHot?.length || 0} 项）${extra}`, 'success');
+          const binOk = r.appliedBinaryPlugins?.length ? `、原生插件 ${r.appliedBinaryPlugins.length} 个` : '';
+          const extra = r.secretsVaultLocked ? '（含加密密钥，请填主密码后重拉）' : r.stagedPending ? '（冷配置/锁定插件已暂存待应用）' : '';
+          toast(`已拉取 v${r.revision}（热应用 ${r.appliedHot?.length || 0} 项${binOk}）${extra}`, 'success');
         }
       }
     });
@@ -2515,7 +2525,7 @@
     });
     $('sync-apply-cold-btn').addEventListener('click', async () => {
       const p = ui.data?.sync?.pendingCold || {};
-      const onlyMp = !p.hasColdConfig && !(p.lockedFileCount > 0) && (p.missingMarketplace || []).length > 0;
+      const onlyMp = !p.hasColdConfig && !(p.lockedFileCount > 0) && !(p.pendingPluginBlobsCount > 0) && (p.missingMarketplace || []).length > 0;
       if (onlyMp) {
         const res = await runSyncAction({ op: 'installMarketplace' });
         const pi = res?.syncResult?.result?.pluginInstall;

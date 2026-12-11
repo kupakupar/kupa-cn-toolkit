@@ -27,9 +27,18 @@ import { createSyncEngine } from '../lib/sync-engine.mjs';
 import {
   collectLocalSyncBundle,
   decodeSnapshotArchive,
+  encodeSnapshotArchive,
   isSafeSyncRelPath,
   resolveSyncRoots,
 } from '../lib/sync-manifest.mjs';
+import {
+  buildZipBuffer,
+  CURRENT_PLATFORM_TAG,
+  extractZipBuffer,
+  getStagedPluginBlobPath,
+  packPluginBlob,
+  stagePluginBlobZip,
+} from '../lib/sync-plugin-blobs.mjs';
 import {
   createGdriveAppDataTransport,
   startGdrivePkceLogin,
@@ -863,18 +872,22 @@ try {
         },
       }, null, 2)
     );
-    // 1) Non-portable native binary plugin (like agyrs / phantom-win)
+    // 1) Self-contained native binary plugin (like agyrs / phantom-win) -> synced via Binary Plugin Blob
     writeFile(path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'plugin.json'), '{"name":"broken-exe"}\n');
     writeFile(path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.exe'), 'MZ-exe');
+    writeFile(path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.pdb'), 'DEBUG-SYMBOLS-SKIP');
     writeFile(
       path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'mcp_config.json'),
       JSON.stringify({
         mcpServers: {
-          broken: { command: path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.exe') },
+          broken: {
+            command: path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.exe'),
+            env: { BIN_API_KEY: 'sk-bin-secret-9876543210' },
+          },
         },
       })
     );
-    // 2) Non-portable external machine-local path plugin (like colab-gpu-hub pointing to E:\...)
+    // 2) Non-portable external machine-local path plugin (points outside plugin dir)
     writeFile(path.join(pHost.roots.configDir, 'plugins', 'ext-path', 'plugin.json'), '{"name":"ext-path"}\n');
     writeFile(
       path.join(pHost.roots.configDir, 'plugins', 'ext-path', 'mcp_config.json'),
@@ -904,14 +917,19 @@ try {
     );
 
     const b = collectLocalSyncBundle({ homeDir: pHost.homeDir, dataDir: pHost.roots.dataDir, passphrase: 'port-pass-123' });
-    assert.equal(b.files['plugins/broken-exe/mcp_config.json'], undefined, '原生二进制插件不得同步残缺空壳');
+    assert.equal(b.files['plugins/broken-exe/mcp_config.json'], undefined, '原生二进制插件不得以残缺空壳进入文本快照');
     assert.equal(b.files['plugins/ext-path/mcp_config.json'], undefined, '引用外部绝对路径的插件不得同步残缺空壳');
     assert.ok(b.files['plugins/portable-mcp/mcp_config.json'], '可移植纯脚本插件必须正常同步');
     assert.ok(b.files['plugins/portable-mcp/mcp_config.json'].content.includes('${HOME}'), '插件 mcp_config.json 必须归一化 ${HOME}');
     assert.equal(b.files['plugins/portable-mcp/mcp_config.json'].content.includes('sk-plugin-portable-secret'), false);
-    assert.deepEqual(b.skippedPlugins.map((x) => x.id).sort(), ['broken-exe', 'ext-path']);
+    assert.deepEqual(b.binaryPluginCandidates.map((x) => x.id), ['broken-exe'], '自包含二进制插件应进入独立 Blob 同步通道');
+    assert.deepEqual(b.skippedPlugins.map((x) => x.id), ['ext-path'], '仅外部绝对路径插件保持跳过');
 
-    // Simulate Secondary already having a stale broken husk from an older v36 pull + a genuinely installed native plugin
+    // Simulate Secondary already having stale broken husks from an older v36 pull + a genuinely installed native plugin
+    const staleExtMcp = JSON.stringify({ mcpServers: { ext: { command: 'node', args: ['E:\\Old\\server.mjs'] } } });
+    const staleExtPlug = '{"name":"ext-path"}\n';
+    writeFile(path.join(sHost.roots.configDir, 'plugins', 'ext-path', 'plugin.json'), staleExtPlug);
+    writeFile(path.join(sHost.roots.configDir, 'plugins', 'ext-path', 'mcp_config.json'), staleExtMcp);
     const staleMcpText = JSON.stringify({ mcpServers: { broken: { command: 'C:\\Old\\tool.exe' } } });
     const stalePlugText = '{"name":"broken-exe"}\n';
     writeFile(path.join(sHost.roots.configDir, 'plugins', 'broken-exe', 'plugin.json'), stalePlugText);
@@ -926,17 +944,20 @@ try {
 
     const pEng = createSyncEngine({ homeDir: pHost.homeDir, dataDir: pHost.roots.dataDir, credOpts: { useOsStore: false } });
     pEng.configure({ enabled: true, backend: 'local', role: 'primary', localDir: portCloud, passphrase: 'port-pass-123', autoWatch: false });
-    await pEng.push();
+    const pushPortRes = await pEng.push();
+    assert.deepEqual(pushPortRes.uploadedBinaryPlugins, ['broken-exe']);
 
     const { sha256Hex } = await import('../lib/sync-crypto.mjs');
     const sEng = createSyncEngine({ homeDir: sHost.homeDir, dataDir: sHost.roots.dataDir, credOpts: { useOsStore: false } });
     sEng.configure({ enabled: true, backend: 'local', role: 'secondary', localDir: portCloud, passphrase: 'port-pass-123', autoWatch: false });
-    // Seed secondary sync-state.json as if it had previously pulled the old v36 broken husk
+    // Seed secondary sync-state.json as if it had previously pulled the old v36 broken husks
     const sStatePath = path.join(sHost.roots.dataDir, 'sync-state.json');
     const sStateObj = JSON.parse(fs.readFileSync(sStatePath, 'utf8'));
     sStateObj.pullFirstCompleted = true;
     sStateObj.lastRevision = 0;
     sStateObj.lastFileIndex = {
+      'plugins/ext-path/plugin.json': { sha256: sha256Hex(staleExtPlug), size: staleExtPlug.length },
+      'plugins/ext-path/mcp_config.json': { sha256: sha256Hex(staleExtMcp), size: staleExtMcp.length },
       'plugins/broken-exe/plugin.json': { sha256: sha256Hex(stalePlugText), size: stalePlugText.length },
       'plugins/broken-exe/mcp_config.json': { sha256: sha256Hex(staleMcpText), size: staleMcpText.length },
       'plugins/native-local/plugin.json': { sha256: sha256Hex('{"name":"native-local"}\n'), size: 24 },
@@ -947,20 +968,27 @@ try {
     const sEng2 = createSyncEngine({ homeDir: sHost.homeDir, dataDir: sHost.roots.dataDir, credOpts: { useOsStore: false } });
     const pullRes = await sEng2.pull({ force: true });
     assert.equal(pullRes.ok, true);
-    assert.equal(fs.existsSync(path.join(sHost.roots.configDir, 'plugins', 'broken-exe')), false, '拉取新版后应自动清理副机遗留的残缺插件空壳目录');
+    assert.equal(fs.existsSync(path.join(sHost.roots.configDir, 'plugins', 'ext-path')), false, '拉取新版后应自动清理副机遗留的外部路径残缺空壳');
     assert.equal(fs.existsSync(path.join(sHost.roots.configDir, 'plugins', 'native-local', 'plugin.json')), true, '副机本机真实安装的原生二进制插件绝不得误删');
+    assert.deepEqual(pullRes.appliedBinaryPlugins, ['broken-exe'], '二进制插件应通过 Blob 完整恢复到副机');
+    assert.equal(fs.readFileSync(path.join(sHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.exe'), 'utf8'), 'MZ-exe');
+    assert.equal(fs.existsSync(path.join(sHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.pdb')), false, '.pdb 调试符号应被自动剔除');
+    const secBinMcp = JSON.parse(fs.readFileSync(path.join(sHost.roots.configDir, 'plugins', 'broken-exe', 'mcp_config.json'), 'utf8'));
+    assert.equal(secBinMcp.mcpServers.broken.command, path.join(sHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.exe'));
+    assert.equal(secBinMcp.mcpServers.broken.env.BIN_API_KEY, 'sk-bin-secret-9876543210', '二进制插件内密钥应经 E2EE 正确回填');
 
     // Portable plugin MCP expanded to secondary home & secret hydrated
     const secPortMcp = JSON.parse(fs.readFileSync(path.join(sHost.roots.configDir, 'plugins', 'portable-mcp', 'mcp_config.json'), 'utf8'));
     assert.equal(secPortMcp.mcpServers.pm.args[0], path.join(sHost.roots.configDir, 'plugins', 'portable-mcp', 'server.mjs'));
     assert.equal(secPortMcp.mcpServers.pm.env.PLUGIN_API_KEY, 'sk-plugin-portable-secret-123456');
 
-    // Cold apply must NOT create phantom stubs for uninstalled plugins (agy-fast, broken-exe, ext-path), but DOES sync portable-mcp
+    // Cold apply must NOT create phantom stubs for uninstalled/skipped plugins (agy-fast, ext-path), but DOES sync portable-mcp & broken-exe
     const coldApplied = sEng2.applyPendingCold();
     assert.equal(coldApplied.ok, true);
     const sCfg = JSON.parse(fs.readFileSync(path.join(sHost.roots.configDir, 'config.json'), 'utf8'));
     assert.equal(sCfg.plugins['agy-fast'], undefined, '未安装的插件不得写入假开关到 config.json');
-    assert.equal(sCfg.plugins['broken-exe'], undefined, '已跳过的不可移植插件不得写入假开关');
+    assert.equal(sCfg.plugins['ext-path'], undefined, '已跳过的外部路径插件不得写入假开关');
+    assert.equal(sCfg.plugins['broken-exe']?.enabled, true, '经 Blob 落盘的二进制插件应同步启用状态');
     assert.equal(sCfg.plugins['portable-mcp']?.enabled, true, '已落盘的可移植插件应同步其启用状态');
 
     // Dismiss pending works cleanly
@@ -1004,7 +1032,268 @@ try {
   }
   console.log('Test 9 (插件可移植门禁、MCP路径归一化、副机残缺空壳自愈、假开关防护与真实Electron冷态执行) PASSED');
 
-  console.log('\nALL CLOUD SYNC PHASE 1 + PHASE 2 TESTS PASSED!');
+  // -------------------------------------------------------------------------
+  // 10. Binary Plugin Blob Sync: Dedup, Pruning, Platform Isolation, Locked Cold-Apply, Tamper Check, GDrive Resumable Upload (>4 MiB) & Zip-Slip Guard
+  // -------------------------------------------------------------------------
+  {
+    // 10a. Zip-Slip security rejection (both builder and extractor)
+    assert.throws(() => buildZipBuffer([{ name: '../escape.exe', data: Buffer.from('bad') }]), /非法 ZIP/);
+    const benignZip = buildZipBuffer([{ name: 'aa/escape.exe', data: Buffer.from('evil-payload') }]);
+    const slipZip = Buffer.from(benignZip);
+    let idx = 0;
+    while ((idx = slipZip.indexOf(Buffer.from('aa/escape.exe', 'utf8'), idx)) !== -1) {
+      slipZip.write('../escape.exe', idx, 'utf8');
+      idx += 13;
+    }
+    assert.throws(() => extractZipBuffer(slipZip), /Zip-Slip|非法路径/);
+
+    // 10b. Content-addressed dedup (0 bytes re-uploaded/re-downloaded), upgrade & obsolete blob pruning
+    const bPrimary = makeFakeHome('host-blob-primary');
+    const bSecondary = makeFakeHome('host-blob-secondary');
+    const blobCloud = path.join(tmpRoot, 'cloud-blobs');
+    const blobsDir = path.join(blobCloud, 'kupa-cn-sync', 'blobs');
+
+    writeFile(path.join(bPrimary.roots.geminiDir, 'GEMINI.md'), '# v1\n');
+    writeFile(path.join(bPrimary.roots.configDir, 'plugins', 'bin-tool', 'plugin.json'), '{"name":"bin-tool"}\n');
+    writeFile(path.join(bPrimary.roots.configDir, 'plugins', 'bin-tool', 'bin', 'app.exe'), 'MZ-APP-V1');
+    writeFile(
+      path.join(bPrimary.roots.configDir, 'plugins', 'bin-tool', 'mcp_config.json'),
+      JSON.stringify({
+        mcpServers: {
+          bt: { command: path.join(bPrimary.roots.configDir, 'plugins', 'bin-tool', 'bin', 'app.exe') },
+        },
+      })
+    );
+
+    const bpEng = createSyncEngine({ homeDir: bPrimary.homeDir, dataDir: bPrimary.roots.dataDir, credOpts: { useOsStore: false } });
+    bpEng.configure({ enabled: true, backend: 'local', role: 'primary', localDir: blobCloud, autoWatch: false });
+    const p1 = await bpEng.push();
+    assert.equal(p1.binaryPluginCount, 1);
+    assert.deepEqual(p1.uploadedBinaryPlugins, ['bin-tool']);
+    assert.equal(fs.readdirSync(blobsDir).length, 1);
+    const v1BlobFile = fs.readdirSync(blobsDir)[0];
+
+    const bsEng = createSyncEngine({ homeDir: bSecondary.homeDir, dataDir: bSecondary.roots.dataDir, credOpts: { useOsStore: false } });
+    bsEng.configure({ enabled: true, backend: 'local', role: 'secondary', localDir: blobCloud, autoWatch: false });
+    const s1 = await bsEng.pull({ force: true });
+    assert.deepEqual(s1.appliedBinaryPlugins, ['bin-tool']);
+    assert.equal(fs.readFileSync(path.join(bSecondary.roots.configDir, 'plugins', 'bin-tool', 'bin', 'app.exe'), 'utf8'), 'MZ-APP-V1');
+
+    // Modify only GEMINI.md -> v2 push MUST NOT re-upload unchanged binary blob, v2 pull MUST NOT re-download it
+    writeFile(path.join(bPrimary.roots.geminiDir, 'GEMINI.md'), '# v2 text change\n');
+    const p2 = await bpEng.push();
+    assert.equal(p2.binaryPluginCount, 1);
+    assert.deepEqual(p2.uploadedBinaryPlugins, [], '二进制插件未变化时推送必须实现 0 字节去重');
+    const s2 = await bsEng.pull();
+    assert.deepEqual(s2.appliedBinaryPlugins, [], '副机二进制插件内容哈希一致时拉取必须实现 0 字节跳过');
+
+    // Upgrade binary on primary -> v3 push uploads new blob and prunes obsolete v1 blob
+    writeFile(path.join(bPrimary.roots.configDir, 'plugins', 'bin-tool', 'bin', 'app.exe'), 'MZ-APP-V2-UPGRADED');
+    const p3 = await bpEng.push();
+    assert.deepEqual(p3.uploadedBinaryPlugins, ['bin-tool']);
+    const afterPruneBlobs = fs.readdirSync(blobsDir);
+    assert.equal(afterPruneBlobs.length, 1, '升级二进制插件后必须自动清理云端旧版孤儿 Blob');
+    assert.notEqual(afterPruneBlobs[0], v1BlobFile);
+    const s3 = await bsEng.pull();
+    assert.deepEqual(s3.appliedBinaryPlugins, ['bin-tool']);
+    assert.equal(fs.readFileSync(path.join(bSecondary.roots.configDir, 'plugins', 'bin-tool', 'bin', 'app.exe'), 'utf8'), 'MZ-APP-V2-UPGRADED');
+
+    // 10c. Platform isolation: snapshot containing a foreign OS/arch blob must NEVER install on current platform
+    const foreignPlat = CURRENT_PLATFORM_TAG === 'darwin-arm64' ? 'win32-x64' : 'darwin-arm64';
+    const foreignCloud = path.join(tmpRoot, 'cloud-foreign-plat');
+    const foreignDir = path.join(foreignCloud, 'kupa-cn-sync');
+    fs.mkdirSync(path.join(foreignDir, 'snapshots'), { recursive: true });
+    fs.mkdirSync(path.join(foreignDir, 'blobs'), { recursive: true });
+    const foreignZip = buildZipBuffer([{ name: 'plugin.json', data: Buffer.from('{"name":"foreign-bin"}\n') }]);
+    const foreignBlobId = `foreign-bin-${foreignPlat}-0123456789abcdef`;
+    fs.writeFileSync(path.join(foreignDir, 'blobs', `${foreignBlobId}.zip`), foreignZip);
+    const fakeBundle = {
+      files: {},
+      fileIndex: {},
+      coldConfig: { userSettings: {}, pluginEnabled: {} },
+      marketplacePlugins: [],
+      contentHash: 'foreign-plat-hash',
+      hasSecrets: false,
+      secretCount: 0,
+      secretsVault: null,
+    };
+    const foreignGz = encodeSnapshotArchive(fakeBundle, {
+      snapshotId: 'r0001-foreign',
+      revision: 1,
+      binaryPlugins: [
+        {
+          id: 'foreign-bin',
+          platform: foreignPlat,
+          blobId: foreignBlobId,
+          contentSha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+          zipSha256: 'deadbeef',
+          zipBytes: foreignZip.length,
+          fileCount: 1,
+        },
+      ],
+    });
+    fs.writeFileSync(path.join(foreignDir, 'snapshots', 'r0001-foreign.json.gz'), foreignGz);
+    fs.writeFileSync(
+      path.join(foreignDir, 'manifest.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        revision: 1,
+        latestSnapshotId: 'r0001-foreign',
+        contentHash: 'foreign-plat-hash',
+        snapshots: [{ snapshotId: 'r0001-foreign', revision: 1 }],
+      })
+    );
+    const fSec = makeFakeHome('host-foreign-sec');
+    const fEng = createSyncEngine({ homeDir: fSec.homeDir, dataDir: fSec.roots.dataDir, credOpts: { useOsStore: false } });
+    fEng.configure({ enabled: true, backend: 'local', role: 'secondary', localDir: foreignCloud, autoWatch: false });
+    const fPull = await fEng.pull({ force: true });
+    assert.equal(fPull.ok, true);
+    assert.equal(fs.existsSync(path.join(fSec.roots.configDir, 'plugins', 'foreign-bin')), false, '跨平台不匹配的二进制插件绝不得下发安装');
+    fEng.stop();
+
+    // 10d. Locked binary blob cold-apply staging + SHA-256 tamper rejection + clean apply
+    writeFile(path.join(bPrimary.roots.configDir, 'plugins', 'bin-tool', 'bin', 'app.exe'), 'MZ-APP-V3-COLD');
+    const packedCold = packPluginBlob(
+      path.join(bPrimary.roots.configDir, 'plugins', 'bin-tool'),
+      'bin-tool',
+      { homeDir: bPrimary.homeDir }
+    );
+    const stagedZipPath = stagePluginBlobZip(bSecondary.roots.dataDir, packedCold.blobId, packedCold.zipBuf);
+    stageColdChanges({
+      dataDir: bSecondary.roots.dataDir,
+      sourceRevision: 9,
+      sourceSnapshotId: 'r0009-blob-cold',
+      pendingPluginBlobs: [
+        {
+          id: packedCold.id,
+          blobId: packedCold.blobId,
+          zipSha256: packedCold.zipSha256,
+          platform: packedCold.platform,
+        },
+      ],
+    });
+    assert.equal(getPendingColdApplySummary(bSecondary.roots.dataDir).pendingPluginBlobsCount, 1);
+    // Tamper 1 byte -> dryRun must reject
+    const tamperedBytes = Buffer.from(packedCold.zipBuf);
+    tamperedBytes[tamperedBytes.length - 1] ^= 0xff;
+    fs.writeFileSync(stagedZipPath, tamperedBytes);
+    assert.throws(
+      () => applyPendingColdChanges({ dataDir: bSecondary.roots.dataDir, homeDir: bSecondary.homeDir, dryRun: true }),
+      /SHA-256|损坏|篡改/
+    );
+    // Restore valid zip & execute live cold apply
+    fs.writeFileSync(stagedZipPath, packedCold.zipBuf);
+    const coldBlobRes = applyPendingColdChanges({ dataDir: bSecondary.roots.dataDir, homeDir: bSecondary.homeDir });
+    assert.equal(coldBlobRes.ok, true);
+    assert.deepEqual(coldBlobRes.appliedBinaryPlugins, ['bin-tool']);
+    assert.equal(fs.existsSync(getStagedPluginBlobPath(bSecondary.roots.dataDir, packedCold.blobId)), false, '冷态应用后应清理暂存 ZIP');
+    assert.equal(fs.readFileSync(path.join(bSecondary.roots.configDir, 'plugins', 'bin-tool', 'bin', 'app.exe'), 'utf8'), 'MZ-APP-V3-COLD');
+    assert.deepEqual(getLastColdApplyRecord(bSecondary.roots.dataDir)?.appliedBinaryPlugins, ['bin-tool']);
+
+    bpEng.stop();
+    bsEng.stop();
+
+    // 10e. Google Drive Resumable Upload (> 4 MiB, multi-chunk 308 -> 200) & blob CRUD
+    const mockDriveFiles = new Map(); // id -> { id, name, data: Buffer }
+    const resumableSessions = new Map(); // uri -> { name, total, chunks: Buffer[], received: number }
+    const putHeadersLog = [];
+    let resumableInitCount = 0;
+    let nextFileSeq = 1;
+
+    const mockFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = String(init.method || 'GET').toUpperCase();
+      if (u.includes('oauth2.googleapis.com/token')) {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'mock-access', expires_in: 3600 }) };
+      }
+      if (u.startsWith('https://mock.upload/session/')) {
+        const sess = resumableSessions.get(u);
+        const cr = init.headers?.['Content-Range'] || '';
+        putHeadersLog.push(cr);
+        const m = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(cr);
+        assert.ok(m, `Resumable PUT 缺少合法 Content-Range: ${cr}`);
+        const start = Number(m[1]);
+        const end = Number(m[2]);
+        const total = Number(m[3]);
+        assert.equal(start, sess.received);
+        const chunkBuf = Buffer.isBuffer(init.body) ? init.body : Buffer.from(init.body);
+        assert.equal(chunkBuf.length, end - start + 1);
+        sess.chunks.push(chunkBuf);
+        sess.received = end + 1;
+        if (sess.received < total) {
+          return {
+            ok: false,
+            status: 308,
+            headers: new Headers({ Range: `bytes=0-${sess.received - 1}` }),
+            json: async () => ({}),
+          };
+        }
+        const fullBuf = Buffer.concat(sess.chunks);
+        const fileId = `gd-file-${nextFileSeq++}`;
+        mockDriveFiles.set(fileId, { id: fileId, name: sess.name, data: fullBuf });
+        return { ok: true, status: 200, json: async () => ({ id: fileId }) };
+      }
+      if (u.includes('/upload/drive/v3/files') && u.includes('uploadType=resumable')) {
+        resumableInitCount += 1;
+        const meta = JSON.parse(String(init.body || '{}'));
+        const sessUri = `https://mock.upload/session/${resumableInitCount}`;
+        resumableSessions.set(sessUri, {
+          name: meta.name,
+          total: Number(init.headers?.['X-Upload-Content-Length'] || 0),
+          chunks: [],
+          received: 0,
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ Location: sessUri }),
+          json: async () => ({}),
+        };
+      }
+      if (u.includes('/drive/v3/files') && method === 'GET' && u.includes('alt=media')) {
+        const m = /\/files\/([^?]+)/.exec(u);
+        const rec = mockDriveFiles.get(decodeURIComponent(m[1]));
+        assert.ok(rec);
+        return { ok: true, status: 200, arrayBuffer: async () => rec.data.buffer.slice(rec.data.byteOffset, rec.data.byteOffset + rec.data.byteLength) };
+      }
+      if (u.includes('/drive/v3/files') && method === 'GET') {
+        const parsedUrl = new URL(u);
+        const q = parsedUrl.searchParams.get('q') || '';
+        const nameMatch = /name = '([^']+)'/.exec(q);
+        const items = [...mockDriveFiles.values()]
+          .filter((f) => (!nameMatch ? true : f.name === nameMatch[1]))
+          .map((f) => ({ id: f.id, name: f.name, size: String(f.data.length) }));
+        return { ok: true, status: 200, json: async () => ({ files: items }) };
+      }
+      if (u.includes('/drive/v3/files/') && method === 'DELETE') {
+        const m = /\/files\/([^?]+)/.exec(u);
+        mockDriveFiles.delete(decodeURIComponent(m[1]));
+        return { ok: true, status: 204, json: async () => ({}) };
+      }
+      throw new Error(`未预期的 mockFetch 请求: ${method} ${u}`);
+    };
+
+    const gd = createGdriveAppDataTransport({
+      clientId: 'test-client-id',
+      refreshToken: 'test-refresh-token',
+      fetchFn: mockFetch,
+    });
+    const bigBlobId = 'phantom-win-win32-x64-abcdef0123456789';
+    const bigBuf = Buffer.alloc(9 * 1024 * 1024, 0x5a); // 9 MiB -> 2 chunks (8 MiB + 1 MiB)
+    bigBuf.write('KUPA-HEAD', 0, 'ascii');
+    bigBuf.write('KUPA-TAIL', bigBuf.length - 9, 'ascii');
+    await gd.writeBlob(bigBlobId, bigBuf);
+    assert.equal(resumableInitCount, 1, '超过 4 MiB 的插件包必须自动切换 Google Drive Resumable 分片上传');
+    assert.deepEqual(putHeadersLog, ['bytes 0-8388607/9437184', 'bytes 8388608-9437183/9437184']);
+    assert.equal(await gd.hasBlob(bigBlobId), true);
+    const downloaded = await gd.readBlob(bigBlobId);
+    assert.equal(downloaded.equals(bigBuf), true, '分片上传后回读字节流必须完全一致');
+    assert.equal(await gd.pruneBlobs([]), 1);
+    assert.equal(await gd.hasBlob(bigBlobId), false);
+  }
+  console.log('Test 10 (二进制插件内容寻址 Blob 同步、0字节去重、孤儿清理、跨平台隔离、锁文件冷态暂存与 GDrive 9MiB 分片上传) PASSED');
+
+  console.log('\nALL CLOUD SYNC PHASE 1 + PHASE 2 + BINARY BLOB TESTS PASSED!');
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }

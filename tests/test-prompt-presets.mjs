@@ -101,6 +101,28 @@ await test('prompt-presets.mjs 支持自定义拖动排序持久化、使用/编
     created.push(res.preset);
   }
 
+  // 0. 回归验证：即使从未拖动过且磁盘是无 sortOrder 的旧数据，点击使用/编辑也绝不跳到顶部
+  const legacyStore = path.join(TEST_DATA_ROOT, 'prompt-presets-legacy-fixed.json');
+  fs.writeFileSync(
+    legacyStore,
+    JSON.stringify({
+      version: 1,
+      presets: [
+        { id: 'p_01', name: '01 第一条', content: 'body1', pinned: false, useCount: 0, createdAt: 3000, updatedAt: 3000, lastUsedAt: 0 },
+        { id: 'p_02', name: '02 第二条', content: 'body2', pinned: false, useCount: 0, createdAt: 2000, updatedAt: 2000, lastUsedAt: 0 },
+        { id: 'p_03', name: '03 第三条', content: 'body3', pinned: false, useCount: 0, createdAt: 1000, updatedAt: 1000, lastUsedAt: 0 },
+      ],
+    }),
+    'utf8'
+  );
+  markPromptPresetUsed({ id: 'p_03' }, { storeFile: legacyStore });
+  savePromptPreset({ id: 'p_02', name: '02 第二条已改', content: 'body2-v2' }, { storeFile: legacyStore });
+  assert.deepEqual(
+    listPromptPresets({ storeFile: legacyStore }).presets.map((p) => p.id),
+    ['p_01', 'p_02', 'p_03'],
+    '预设顺序必须固定，使用或编辑任意条目均不得自动跳到上方'
+  );
+
   // 1. 按 1->6 自定义排序并持久化
   const ids1to6 = created.map((p) => p.id);
   const reordered = reorderPromptPresets({ orderedIds: ids1to6 }, { storeFile });
@@ -472,7 +494,14 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
         const extra1Id = extra1Saved.data.preset.id;
         await window.__kupadeskDesktopBridge.invoke('promptPresets.save', { name: '额外模板 B', content: '模板 B 正文' });
         trigBtn.click();
-        await sleep(120);
+        await sleep(140);
+        const popEl = sr.getElementById('kp-pop');
+        const popRectOpen = popEl.getBoundingClientRect();
+        const trigRectOpen = trigBtn.getBoundingClientRect();
+        const popoverStaysAboveTriggerInViewport =
+          popRectOpen.bottom <= trigRectOpen.top + 2 &&
+          popRectOpen.bottom <= window.innerHeight &&
+          popRectOpen.top >= 8;
         const hugeCard = sr.querySelector('[data-kp-id="' + hugeId + '"]');
         const hugePreviewLen = hugeCard ? (hugeCard.querySelector('.kp-item-preview')?.textContent || '').length : -1;
         const hugeCharsLabel = hugeCard ? (hugeCard.querySelector('.kp-item-chars')?.textContent || '') : '';
@@ -600,6 +629,7 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
           closedByOtherPopover,
           hugePreviewLen,
           hugeCharsLabel,
+          popoverStaysAboveTriggerInViewport,
           tailSearchMatched,
           dragDisabledWhileSearching,
           draggedMovedToTop,
@@ -628,6 +658,7 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
     assert.equal(r.closedByOtherPopover, true, '打开其他底栏弹层时应自动互斥收起');
     assert.ok(r.hugePreviewLen > 0 && r.hugePreviewLen <= 161, `超长预设预览必须截断至 ≤161 字防 DOM 膨胀，实际 ${r.hugePreviewLen}`);
     assert.ok(r.hugeCharsLabel.includes('4221'), `字数标签仍应显示完整长度，实际 ${r.hugeCharsLabel}`);
+    assert.equal(r.popoverStaysAboveTriggerInViewport, true, '加载多条预设后弹窗必须保持在触发按钮上方且不掉出视口底部');
     assert.equal(r.tailSearchMatched, true, '截断预览后搜索仍必须匹配长预设末尾关键词');
     assert.equal(r.dragDisabledWhileSearching, true, '搜索过滤状态下应禁用拖动排序手柄');
     assert.equal(r.draggedMovedToTop, true, '拖动第 3 条预设到顶部后列表顺序应立即更新');
