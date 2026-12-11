@@ -11,6 +11,7 @@
 - **跨机云同步不变量**：默认关闭（Opt-In）；凭据与 E2EE 主密码仅经 DPAPI / Keychain / `0600` 存本机；`KUPA_STATE_SYNC_KEYS` 永不含密钥；新机 `bootstrap` 落盘路径必须与 Antigravity 宿主 `PLUGIN_DATA`（`~/.gemini/antigravity/plugin_data/prompt-injector/cn-toolkit`）对齐；长耗时操作（`push`/`pull`/`rollback`/`installMarketplace`/`cn.translateHistoryTitles`）走后台异步任务 + 轮询以规避 MCP Host 60s `-32001` 超时。
 - **单一真源与瘦身不变量**：ZIP/CRC-32 编解码统一收口在 `lib/zip-codec.mjs`；脑区清理仅保留异步单源（`lib/brain-cleaner.mjs`）；`context_monitor.js` 直接复用 `lib/stream-json-projector.cjs`；官方 `agy` CLI 发现/模型解析统一收口在 `lib/agy-cli.cjs`。
 - **零外链静态面板**：`sidecars/prompt_panel/index.html` 与 `styles.css` 禁止引用外网字体或 CDN（如 `fonts.googleapis.com`），确保离线/无代理环境零挂起。
+- **桌面交互与浮层不变量**：桥接调用按操作分层超时（快操作 10s / 模型与网络 20s / 长任务 65s），对外错误经 `formatUserError` 统一口语化；所有桌面浮层遵循 `kupa-composer-popover-open`（`trigger: 'click' | 'hover'`）协议，被动悬停绝不打断已点击打开的浮层或编辑器；主面板与工作台不可逆动作统一走 350ms 延迟解锁内联二次确认，删除预设提供 6 秒全局 Toast 撤销恢复原顺序；应用更新（`release.apply`）支持异步任务轮询。
 
 ## 2. 已拍板 Non-Goals（不要回头重做）
 
@@ -21,7 +22,7 @@
 
 ## 3. 常驻验证与发布闭环入口
 
-- **一键全量验收（架构守卫 + 24 套单测与无头 Chromium E2E）**：`npm test`
+- **一键全量验收（架构守卫 + 25 套单测与无头 Chromium E2E）**：`npm test`
 - **架构守卫快检**：`npm run test:guard`
 - **发布预检 + 生成完整 6 资产发布包（含自更新解压自检）**：
   - 预检：`npm run release:dry`

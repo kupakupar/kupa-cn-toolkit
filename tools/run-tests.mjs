@@ -13,6 +13,7 @@ const E2E_TESTS = new Set([
   'test-process-fold.mjs',
   'test-prompt-predict.mjs',
   'test-prompt-presets.mjs',
+  'test-ux-step1.mjs',
   'verify-panel-visual.mjs',
   'verify-release-banner-ui.mjs',
 ]);
