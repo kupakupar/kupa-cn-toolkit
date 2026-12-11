@@ -30,7 +30,8 @@ try {
 
     // Verify every inline <script> block compiles cleanly under Node VM
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
-    assert.equal(scripts.length, 4, '应包含 4 段内联脚本（embedded 标志、SDK、app.js、MCP 引导）');
+    assert.equal(scripts.length, 5, '应包含 5 段内联脚本（首帧防闪白主题脚本、embedded 标志、SDK、app.js、MCP 引导）');
+    assert.ok(scripts[0].includes('dataset.theme'), '首段防闪白脚本应在 <style> 前同步写入 dataset.theme');
     for (let i = 0; i < scripts.length; i++) {
       new vm.Script(scripts[i], { filename: `mcp-app-inline-${i}.js` });
     }

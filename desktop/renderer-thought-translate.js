@@ -262,6 +262,7 @@
 
     function ensureThoughtTranslateStyles() {
       try {
+        window.__kupaRuntime?.ui?.ensureLightTokensStyle?.();
         if (document.getElementById(THOUGHT_STYLE_ID)) return;
         const style = document.createElement('style');
         style.id = THOUGHT_STYLE_ID;
@@ -274,14 +275,14 @@
             z-index: 2;
             display: inline-flex;
             align-items: center;
-            gap: 2px;
-            padding: 2px 4px;
-            border-radius: 7px;
+            gap: 3px;
+            padding: 2px 3px;
+            border-radius: 8px;
             border: 1px solid transparent;
             font-size: 11px;
-            line-height: 1.2;
-            color: var(--muted-foreground, #888);
-            opacity: 0.72;
+            line-height: 1.25;
+            color: var(--kupa-muted, var(--muted-foreground, #989aa4));
+            opacity: 0.86;
             transition:
               opacity 150ms cubic-bezier(0.2, 0, 0, 1),
               background-color 150ms cubic-bezier(0.2, 0, 0, 1),
@@ -295,33 +296,35 @@
           .kd-thought-ctrl:hover,
           .kd-thought-ctrl:focus-within {
             opacity: 1;
-            background: color-mix(in srgb, var(--card, #222327) 84%, transparent);
-            border-color: var(--border, rgba(128, 128, 128, 0.22));
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
+            background: var(--kupa-glass, color-mix(in srgb, var(--card, #16181e) 86%, transparent));
+            border-color: var(--kupa-border, var(--border, rgba(255, 255, 255, 0.12)));
+            backdrop-filter: var(--kupa-glass-blur, blur(18px) saturate(1.6));
+            -webkit-backdrop-filter: var(--kupa-glass-blur, blur(18px) saturate(1.6));
           }
           .kd-thought-ctrl[data-theme="light"]:hover,
           .kd-thought-ctrl[data-theme="light"]:focus-within {
-            background: color-mix(in srgb, var(--card, #ffffff) 88%, transparent);
-            border-color: rgba(15, 23, 42, 0.12);
+            background: var(--kupa-glass, color-mix(in srgb, var(--card, #ffffff) 88%, transparent));
+            border-color: var(--kupa-border, rgba(15, 23, 42, 0.12));
           }
           .kd-thought-ctrl-state {
             display: inline-flex;
             align-items: center;
             gap: 4px;
             font-size: 11px;
-            color: var(--muted-foreground, #888);
-            padding: 1px 4px;
+            color: var(--kupa-muted, var(--muted-foreground, #989aa4));
+            padding: 2px 5px;
             white-space: nowrap;
             font-variant-numeric: tabular-nums;
           }
-          .kd-thought-ctrl-state.err { color: #e56b6f; }
+          .kd-thought-ctrl-state.err { color: var(--kupa-err, #ff5e57); }
+          .kd-thought-ctrl[data-theme="light"] .kd-thought-ctrl-state.err,
+          .kd-thought-ctrl[data-theme="light"] .kd-thought-tab.err { color: var(--error, #c62828); }
           .kd-thought-ctrl-state.loading::before {
             content: "";
             width: 5px;
             height: 5px;
             border-radius: 50%;
-            background: var(--primary, #38bdf8);
+            background: var(--kupa-primary, var(--primary, #2997ff));
             animation: kdThPulse 1.6s ease-in-out infinite;
           }
           @keyframes kdThPulse {
@@ -329,14 +332,19 @@
             50% { opacity: 0.35; transform: scale(0.8); }
           }
           .kd-thought-tab {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 24px;
             border: 1px solid transparent;
             background: transparent;
-            color: var(--muted-foreground, #888);
+            color: var(--kupa-muted, var(--muted-foreground, #989aa4));
             font: inherit;
             font-size: 11px;
-            line-height: 1.2;
-            padding: 2px 5px;
-            border-radius: 5px;
+            line-height: 1.25;
+            font-variant-numeric: tabular-nums;
+            padding: 2px 7px;
+            border-radius: 6px;
             cursor: pointer;
             transition:
               background-color 140ms cubic-bezier(0.2, 0, 0, 1),
@@ -348,31 +356,35 @@
             background: var(--muted, rgba(128, 128, 128, 0.14));
             color: var(--secondary-foreground, inherit);
           }
+          .kd-thought-tab:focus-visible {
+            outline: 2px solid var(--kupa-primary, var(--primary, #2997ff));
+            outline-offset: 1px;
+          }
           .kd-thought-tab:active { transform: scale(0.95); }
           .kd-thought-tab.on {
             background: var(--muted, rgba(128, 128, 128, 0.18));
-            border-color: var(--border, rgba(128, 128, 128, 0.25));
-            color: var(--secondary-foreground, inherit);
+            border-color: var(--kupa-border, var(--border, rgba(128, 128, 128, 0.25)));
+            color: var(--foreground, inherit);
             font-weight: 500;
           }
-          .kd-thought-tab.err { color: #e56b6f; }
+          .kd-thought-tab.err { color: var(--kupa-err, #ff5e57); }
           .kd-thought-tab.accent {
-            color: var(--primary, #5894f5);
-            background: color-mix(in srgb, var(--primary, #5894f5) 12%, transparent);
-            border-color: color-mix(in srgb, var(--primary, #5894f5) 28%, transparent);
+            color: var(--kupa-primary, var(--primary, #2997ff));
+            background: color-mix(in srgb, var(--kupa-primary, #2997ff) 12%, transparent);
+            border-color: color-mix(in srgb, var(--kupa-primary, #2997ff) 28%, transparent);
             font-weight: 500;
           }
           .kd-thought-tab.accent:hover {
-            background: color-mix(in srgb, var(--primary, #5894f5) 20%, transparent);
-            color: var(--primary, #5894f5);
+            background: color-mix(in srgb, var(--kupa-primary, #2997ff) 20%, transparent);
+            color: var(--kupa-primary, var(--primary, #2997ff));
           }
           .kd-th-pending {
-            opacity: 0.56;
+            opacity: 0.68;
             animation: kdThPending 1.8s ease-in-out infinite;
           }
           @keyframes kdThPending {
-            0%, 100% { opacity: 0.48; }
-            50% { opacity: 0.72; }
+            0%, 100% { opacity: 0.62; }
+            50% { opacity: 0.84; }
           }
           .kd-th-reveal {
             animation: kdThReveal 190ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -398,7 +410,7 @@
           .kd-thought-body.hidden { display: none; }
           .kd-th-p { margin: 0 0 8px 0; }
           .kd-th-p:last-child { margin-bottom: 0; }
-          .kd-th-h { margin: 8px 0 4px 0; font-weight: 600; font-size: 13px; }
+          .kd-th-h { margin: 8px 0 4px 0; font-weight: 600; font-size: 13px; line-height: 1.4; }
           .kd-th-h:first-child { margin-top: 0; }
           .kd-th-li { margin: 0 0 4px 0; padding-left: 14px; position: relative; }
           .kd-th-li::before { content: "•"; position: absolute; left: 3px; opacity: 0.7; }
@@ -409,7 +421,7 @@
             opacity: 0.92;
           }
           .kd-th-code {
-            font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+            font-family: var(--kupa-mono, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace));
             font-size: 12px;
             padding: 1px 4px;
             border-radius: 4px;
@@ -420,8 +432,9 @@
             padding: 6px 8px;
             border-radius: 6px;
             background: var(--muted, rgba(128, 128, 128, 0.14));
-            font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+            font-family: var(--kupa-mono, var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace));
             font-size: 12px;
+            line-height: 1.5;
             white-space: pre-wrap;
             overflow-x: auto;
           }
@@ -432,6 +445,17 @@
             .kd-thought-ctrl-state.loading::before, .kd-th-pending, .kd-th-reveal {
               animation: none !important;
             }
+          }
+          @media (prefers-reduced-transparency: reduce) {
+            .kd-thought-ctrl:hover, .kd-thought-ctrl:focus-within {
+              background: var(--kupa-card, var(--card, #141519));
+              backdrop-filter: none;
+              -webkit-backdrop-filter: none;
+            }
+          }
+          @media (forced-colors: active) {
+            .kd-thought-ctrl { opacity: 1; }
+            .kd-thought-tab.on { border: 1px solid Highlight; }
           }
         `;
         const host = document.head || document.documentElement;
