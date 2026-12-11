@@ -656,8 +656,14 @@
         const active = ui.activeTab === key;
         pane.classList.toggle('hidden', !active);
         pane.classList.toggle('active', active);
-        if (active && ui.lastTabDir) pane.setAttribute('data-tab-dir', ui.lastTabDir);
-        else pane.removeAttribute('data-tab-dir');
+        if (active && ui.lastTabDir) {
+          if (typeof pane.setAttribute === 'function') pane.setAttribute('data-tab-dir', ui.lastTabDir);
+          else if (pane.dataset) pane.dataset.tabDir = ui.lastTabDir;
+        } else if (typeof pane.removeAttribute === 'function') {
+          pane.removeAttribute('data-tab-dir');
+        } else if (pane.dataset) {
+          delete pane.dataset.tabDir;
+        }
       }
       renderMcpGlobalOverview();
     }
@@ -1492,7 +1498,9 @@
       const lmFill = $('cn-local-mt-progress-fill');
       const lmIndet = Boolean(lmDownloading && lmPct <= 0);
       lmFill.classList.toggle('is-indeterminate', lmIndet);
-      lmFill.style.setProperty('--progress', String(lmPct / 100));
+      const progVal = String(lmPct / 100);
+      if (typeof lmFill.style.setProperty === 'function') lmFill.style.setProperty('--progress', progVal);
+      else lmFill.style['--progress'] = progVal;
       const lmDlBtn = $('cn-local-mt-download-btn');
       lmDlBtn.classList.toggle('hidden', lmReady && !lmDownloading);
       lmDlBtn.disabled = lmDownloading;

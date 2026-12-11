@@ -996,11 +996,16 @@ function makeMockState(overrides = {}) {
     assert.equal(toolbarRectReads, toolbarBeforeRo, '锚点 ResizeObserver 回调不得触发全页 syncTopbarTriggers()');
     assert.equal(fwWin.style.left, `${748 - 404}px`, '锚点 ResizeObserver 回调应同步更新悬浮窗位置');
 
-    // Dragging switches dock to float -> ResizeObserver must disconnect and future applyFloatGeo skips anchor rect reads
+    // Simple click without moving >= 4px keeps anchor mode intact; actual drag switches dock to float & disconnects ResizeObserver
     const chrome = floatHost.shadowRoot.getElementById('kd-fw-chrome');
     chrome.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', clientX: 500, clientY: 50, target: chrome });
-    win.dispatchEvent({ type: 'pointerup' });
-    assert.equal(activeRos.size, 0, '切为 float 停靠后必须卸载锚点 ResizeObserver');
+    win.dispatchEvent({ type: 'pointerup', clientX: 500, clientY: 50 });
+    assert.equal(activeRos.size, 1, '未超过 4px 拖动阈值的轻点标题栏应保持 anchor 停靠');
+    chrome.dispatchEvent({ type: 'pointerdown', button: 0, pointerType: 'mouse', clientX: 500, clientY: 50, target: chrome });
+    win.dispatchEvent({ type: 'pointermove', clientX: 520, clientY: 60 });
+    await new Promise((r) => setTimeout(r, 30));
+    win.dispatchEvent({ type: 'pointerup', clientX: 520, clientY: 60 });
+    assert.equal(activeRos.size, 0, '真正拖动切为 float 停靠后必须卸载锚点 ResizeObserver');
     const anchorReadsAfterFloat = anchorRectReads;
     win.dispatchEvent({ type: 'resize' });
     await new Promise((r) => setTimeout(r, 30));

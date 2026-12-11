@@ -229,23 +229,27 @@
     const KUPA_SHARED_CSS = `${window.__kupaRuntime?.ui?.SHADOW_TOKENS_CSS || ''}${window.__kupaRuntime?.ui?.A11Y_PREFS_CSS || ''}`;
     const TOAST_CSS = `${KUPA_SHARED_CSS}
       :host { --kd-bg: var(--kupa-bg, #0c0d10); --kd-card: var(--kupa-card, #141519); --kd-fg: var(--kupa-fg, #f5f5f7); --kd-err: var(--kupa-err, #ff5e57); --kd-warn: var(--kupa-warn, #f0b429); --kd-ok: var(--kupa-ok, #5cc971); --kd-primary: var(--kupa-primary, #2997ff); font-family: var(--kupa-font, system-ui, sans-serif); }
-      .toast { position: fixed; bottom: 16px; left: 50%; display: inline-flex; align-items: center; gap: 10px; max-width: min(92vw, 480px); padding: 7px 14px; border-radius: 999px; background: var(--kd-fg); color: var(--kd-bg); border: 1px solid transparent; font-size: 12px; line-height: 1.4; font-weight: 500; font-variant-numeric: tabular-nums; pointer-events: none; box-shadow: var(--kupa-shadow, 0 8px 24px rgba(0,0,0,0.22)); z-index: 2147483001; opacity: 0; transform: translate3d(-50%, 8px, 0) scale(0.98); transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1), transform 160ms cubic-bezier(0.4, 0, 1, 1); }
-      .toast.show { opacity: 1; pointer-events: auto; cursor: pointer; transform: translate3d(-50%, 0, 0) scale(1); transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+      .toast { position: fixed; bottom: 16px; left: 50%; display: inline-flex; align-items: center; gap: 10px; max-width: min(92vw, 480px); padding: 7px 14px; border-radius: 999px; background: var(--kd-fg); color: var(--kd-bg); border: 1px solid transparent; font-size: 12px; line-height: 1.4; font-weight: 500; font-variant-numeric: tabular-nums; pointer-events: none; box-shadow: var(--kupa-shadow, 0 8px 24px rgba(0,0,0,0.22)); z-index: 2147483001; opacity: 0; transform: translate3d(-50%, 8px, 0) scale(0.98); transition: opacity var(--kupa-dur-exit, 130ms) var(--kupa-ease-exit, cubic-bezier(0.4, 0, 1, 1)), transform var(--kupa-dur-exit, 130ms) var(--kupa-ease-exit, cubic-bezier(0.4, 0, 1, 1)); }
+      .toast.show { opacity: 1; pointer-events: auto; cursor: pointer; transform: translate3d(-50%, 0, 0) scale(1); transition: opacity var(--kupa-dur-enter, 190ms) var(--kupa-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--kupa-dur-enter, 190ms) var(--kupa-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)); }
+      .toast.bump { animation: kdToastBump var(--kupa-dur-micro, 130ms) var(--kupa-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)); }
+      @keyframes kdToastBump { 0% { transform: translate3d(-50%, 0, 0) scale(0.975); } 55% { transform: translate3d(-50%, 0, 0) scale(1.018); } 100% { transform: translate3d(-50%, 0, 0) scale(1); } }
       .toast.toast--error { background: color-mix(in srgb, var(--kd-err) 14%, var(--kd-card)); color: var(--kd-err); border-color: color-mix(in srgb, var(--kd-err) 36%, transparent); }
       .toast.toast--warn { background: color-mix(in srgb, var(--kd-warn) 14%, var(--kd-card)); color: var(--kd-warn); border-color: color-mix(in srgb, var(--kd-warn) 36%, transparent); }
       .toast.toast--success { background: color-mix(in srgb, var(--kd-ok) 14%, var(--kd-card)); color: var(--kd-ok); border-color: color-mix(in srgb, var(--kd-ok) 36%, transparent); }
       .toast-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .toast-act { flex: none; min-height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; opacity: 0.94; }
+      .toast-act { flex: none; min-height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; opacity: 0.94; transition: background-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)), opacity var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)), transform var(--kupa-dur-press, 90ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)); }
       .toast-act:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+      .toast-act:active { transform: scale(0.95); }
       .toast-act:focus-visible { outline: 2px solid var(--kd-primary); outline-offset: 2px; }
       .toast-act.hidden { display: none; }
-      @media (prefers-reduced-motion: reduce) { .toast { transition-duration: 0.01ms !important; } }
+      @media (prefers-reduced-motion: reduce) { .toast, .toast-act { transition-duration: 0.01ms !important; animation: none !important; transform: translate3d(-50%, 0, 0) !important; } .toast-act { transform: none !important; } }
       @media (forced-colors: active) { .toast { background: Canvas; color: CanvasText; border: 1px solid ButtonBorder; } }
     `;
 
     let toastActionHandler = null;
     let toastHoldMs = 2600;
     let toastHovered = false;
+    let toastBumpTimer = null;
 
     function scheduleToastHide(el, ms) {
       clearTimeout(toastTimer);
@@ -329,24 +333,31 @@
         actBtn.classList.toggle('hidden', !hasAction);
       }
 
+      const wasVisible = t.classList.contains('show');
       t.setAttribute('role', variant === 'error' ? 'alert' : 'status');
       t.setAttribute('aria-live', variant === 'error' ? 'assertive' : 'polite');
-      t.classList.remove('toast--error', 'toast--warn', 'toast--success');
+      t.classList.remove('toast--error', 'toast--warn', 'toast--success', 'bump');
       if (variant === 'error') t.classList.add('toast--error');
       else if (variant === 'warn') t.classList.add('toast--warn');
       else if (variant === 'success') t.classList.add('toast--success');
       t.classList.add('show');
+      if (wasVisible && !prefersReducedMotion()) {
+        void t.offsetWidth;
+        t.classList.add('bump');
+        clearTimeout(toastBumpTimer);
+        toastBumpTimer = setTimeout(() => t.classList.remove('bump'), 150);
+      }
       const baseHoldMs = hasAction ? 6000 : variant === 'error' ? 4200 : variant === 'warn' ? 3400 : 2600;
       toastHoldMs = Number.isFinite(Number(opts?.holdMs)) && Number(opts.holdMs) >= 1000 ? Number(opts.holdMs) : baseHoldMs;
-      toastHovered = false;
-      scheduleToastHide(t, toastHoldMs);
+      if (!wasVisible) toastHovered = false;
+      if (!toastHovered) scheduleToastHide(t, toastHoldMs);
     }
     window.__kupadeskShowToast = showToast;
 
     // ---------- 顶部工具栏直出入口 & 右侧贴边悬浮窗 ----------
     const TOPBAR_CSS = `${KUPA_SHARED_CSS}
       :host { --kd-card: var(--kupa-card, #141519); --kd-fg: var(--kupa-fg, #f5f5f7); --kd-border: var(--kupa-border, rgba(255,255,255,0.11)); --kd-primary: var(--kupa-primary, #2997ff); --kd-warn: var(--kupa-warn, #f0b429); display: inline-flex; align-items: center; -webkit-app-region: no-drag; app-region: no-drag; font-family: var(--kupa-font, system-ui, sans-serif); }
-      .tb-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--kd-fg); font: inherit; line-height: 1; cursor: pointer; user-select: none; -webkit-app-region: no-drag; app-region: no-drag; transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1); }
+      .tb-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--kd-fg); font: inherit; line-height: 1; cursor: pointer; user-select: none; -webkit-app-region: no-drag; app-region: no-drag; transition: background-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)), border-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)), transform var(--kupa-dur-press, 90ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)); }
       .tb-btn > * { pointer-events: none; }
       .tb-btn:hover { background: var(--kupa-hover, rgba(255,255,255,0.08)); border-color: var(--kd-border); }
       .tb-btn:hover .tb-logo { transform: scale(1.04); }
@@ -355,11 +366,11 @@
       .tb-btn:focus-visible { outline: 2px solid var(--kd-primary); outline-offset: 2px; }
       .tb-btn[aria-busy="true"] { opacity: 0.72; cursor: progress; }
       .tb-btn.fallback { width: 30px; min-width: 30px; height: 30px; min-height: 30px; background: var(--kupa-glass, var(--kd-card)); border-color: var(--kd-border); backdrop-filter: var(--kupa-glass-blur, blur(18px) saturate(1.6)); -webkit-backdrop-filter: var(--kupa-glass-blur, blur(18px) saturate(1.6)); box-shadow: 0 4px 14px rgba(0,0,0,0.16); }
-      .tb-logo { width: 20px; height: 20px; border-radius: 4px; object-fit: cover; flex: none; display: block; transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1); }
+      .tb-logo { width: 20px; height: 20px; border-radius: 4px; object-fit: cover; flex: none; display: block; transition: transform var(--kupa-dur-micro, 130ms) var(--kupa-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)); }
       .tb-logo.hidden, .tb-alert.hidden { display: none; }
       .tb-alert { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--kd-primary); box-shadow: 0 0 0 1.5px var(--kd-card); flex: none; }
       .tb-alert.warn { background: var(--kd-warn); }
-      @media (prefers-reduced-motion: reduce) { .tb-btn, .tb-logo { transition-duration: 0.01ms !important; } }
+      @media (prefers-reduced-motion: reduce) { .tb-btn, .tb-logo { transition-duration: 0.01ms !important; } .tb-btn:hover .tb-logo, .tb-btn:active { transform: none; } }
       @media (forced-colors: active) { .tb-btn.open { border: 1px solid Highlight; } }
     `;
 
@@ -382,18 +393,30 @@
         opacity: 0;
         transform: translate3d(0, -6px, 0) scale(0.97);
         transition:
-          opacity 160ms cubic-bezier(0.4, 0, 1, 1),
-          transform 160ms cubic-bezier(0.4, 0, 1, 1);
+          opacity var(--dur-exit, 130ms) var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)),
+          transform var(--dur-exit, 130ms) var(--ease-exit, cubic-bezier(0.4, 0, 1, 1)),
+          border-color var(--dur-micro, 130ms) var(--ease-micro, cubic-bezier(0.2, 0, 0, 1));
       }
       .kd-fw-win[data-dock="left"] { transform-origin: top left; }
+      .kd-fw-win[data-dock="float"] { transform-origin: top center; }
       .kd-fw-win[data-state="open"] {
         opacity: 1;
         transform: translate3d(0, 0, 0) scale(1);
-        transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition:
+          opacity var(--dur-enter, 190ms) var(--ease-enter, cubic-bezier(0.22, 1, 0.36, 1)),
+          transform var(--dur-base, 230ms) var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
+          border-color var(--dur-micro, 130ms) var(--ease-micro, cubic-bezier(0.2, 0, 0, 1));
       }
-      .kd-fw-win[data-state="closing"] { pointer-events: none; opacity: 0; transform: scale(0.985); }
+      .kd-fw-win[data-state="closing"] { pointer-events: none; opacity: 0; transform: translate3d(0, -6px, 0) scale(0.97); }
+      .kd-fw-win[data-snap-preview="left"] { box-shadow: inset 2px 0 0 var(--pi-primary), var(--kd-fw-shadow); border-left-color: var(--pi-primary); }
+      .kd-fw-win[data-snap-preview="right"] { box-shadow: inset -2px 0 0 var(--pi-primary), var(--kd-fw-shadow); border-right-color: var(--pi-primary); }
       .kd-fw-win.is-dragging { transition: none !important; will-change: transform; }
-      .kd-fw-win.is-snapping { transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
+      .kd-fw-win.is-resizing { transition: none !important; }
+      .kd-fw-win.is-snapping {
+        transition-property: transform, opacity;
+        transition-duration: var(--dur-base, 230ms), var(--dur-exit, 130ms);
+        transition-timing-function: var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), var(--ease-exit, cubic-bezier(0.4, 0, 1, 1));
+      }
       .kd-fw-win.hidden { display: none !important; }
       .kd-fw-chrome {
         height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between;
@@ -408,9 +431,9 @@
       .kd-fw-btn {
         width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent;
         color: var(--pi-fg-muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
-        transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
+        transition: background-color var(--dur-micro, 130ms) var(--ease-micro, cubic-bezier(0.2, 0, 0, 1)), color var(--dur-micro, 130ms) var(--ease-micro, cubic-bezier(0.2, 0, 0, 1)), transform var(--dur-instant, 90ms) var(--ease-micro, cubic-bezier(0.2, 0, 0, 1));
       }
-      .kd-fw-btn svg { transition: transform 200ms cubic-bezier(0.34, 1.4, 0.64, 1); }
+      .kd-fw-btn svg { transition: transform var(--dur-enter, 190ms) var(--ease-spring-bounce, cubic-bezier(0.34, 1.24, 0.64, 1)); }
       .kd-fw-btn:hover { background: var(--pi-hover); color: var(--pi-fg); }
       .kd-fw-btn:active { background: var(--pi-press); transform: scale(0.93); }
       .kd-fw-btn.on { color: var(--pi-primary); background: color-mix(in srgb, var(--pi-primary) 12%, transparent); }
@@ -432,7 +455,8 @@
       .kd-fw-resizer-sw { left: 0; bottom: 0; width: 12px; height: 12px; cursor: nesw-resize; }
       .kd-fw-resizer-se { right: 0; bottom: 0; width: 12px; height: 12px; cursor: nwse-resize; }
       @media (prefers-reduced-motion: reduce) {
-        .kd-fw-win, .kd-fw-btn, .kd-fw-btn svg { transition-duration: 0.01ms !important; }
+        .kd-fw-win, .kd-fw-win.is-snapping, .kd-fw-btn, .kd-fw-btn svg { transition-duration: 0.01ms !important; }
+        .kd-fw-btn:active { transform: none; }
       }
     `;
 
@@ -774,31 +798,28 @@
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (e.target && typeof e.target.closest === 'function' && e.target.closest('button')) return;
         e.preventDefault();
-        // 中途抓起正在磁吸回弹的窗口：立刻打断回弹、切换为自由拖动并从当前渲染坐标丝滑接管
+        // 中途抓起正在磁吸回弹的窗口：立刻打断回弹并保留当前渲染坐标，等待超过 4px 阈值再进入自由拖动（护住单击/双击复位）
+        let grabbedMidSnap = false;
         if (win.classList.contains('is-snapping')) {
+          grabbedMidSnap = true;
           clearTimeout(floatSnapTimer);
           const curRect = typeof win.getBoundingClientRect === 'function' ? win.getBoundingClientRect() : null;
           win.classList.remove('is-snapping');
           win.style.transform = '';
-          floatGeo.dock = 'float';
           if (curRect && Number.isFinite(curRect.left) && Number.isFinite(curRect.top)) {
             floatGeo.left = Math.round(curRect.left);
             floatGeo.top = Math.round(curRect.top);
             win.style.left = `${floatGeo.left}px`;
             win.style.top = `${floatGeo.top}px`;
           }
-        } else {
-          floatGeo.dock = 'float';
         }
         if (e.pointerId !== undefined && typeof chrome.setPointerCapture === 'function') {
-          try {
-            chrome.setPointerCapture(e.pointerId);
-          } catch (_e) {}
+          try { chrome.setPointerCapture(e.pointerId); } catch (_e) {}
         }
-        applyFloatGeo();
-        syncFloatAnchorObserver();
         dragState = {
           kind: 'drag',
+          pointerId: e.pointerId,
+          started: grabbedMidSnap,
           startX: e.clientX,
           startY: e.clientY,
           origLeft: floatGeo.left,
@@ -809,7 +830,11 @@
           height: floatGeo.height,
         };
         chrome.classList.add('dragging');
-        win.classList.add('is-dragging');
+        if (grabbedMidSnap) {
+          floatGeo.dock = 'float';
+          syncFloatAnchorObserver();
+          win.classList.add('is-dragging');
+        }
       });
 
       chrome.addEventListener('dblclick', (e) => {
@@ -823,14 +848,14 @@
         e.preventDefault();
         e.stopPropagation();
         if (e.pointerId !== undefined && typeof resizer.setPointerCapture === 'function') {
-          try {
-            resizer.setPointerCapture(e.pointerId);
-          } catch (_e) {}
+          try { resizer.setPointerCapture(e.pointerId); } catch (_e) {}
         }
         applyFloatGeo();
         syncFloatAnchorObserver();
         dragState = {
           kind: 'resize',
+          pointerId: e.pointerId,
+          started: true,
           edge: resizer.getAttribute('data-fw-resize'),
           startX: e.clientX,
           startY: e.clientY,
@@ -839,7 +864,7 @@
           origW: floatGeo.width,
           origH: floatGeo.height,
         };
-        win.classList.add('is-dragging');
+        win.classList.add('is-resizing');
       });
 
       const applyPendingMove = () => {
@@ -847,15 +872,36 @@
         if (!dragState || !latestPointer) return;
         const vw = Math.max(360, window.innerWidth || 1280);
         const vh = Math.max(360, window.innerHeight || 800);
+        const edgeMargin = vw < 520 ? 8 : 10;
         const dx = latestPointer.x - dragState.startX;
         const dy = latestPointer.y - dragState.startY;
         if (dragState.kind === 'drag') {
-          const clampedLeft = Math.max(10, Math.min(Math.round(dragState.origLeft + dx), vw - dragState.width - 10));
-          const clampedTop = Math.max(38, Math.min(Math.round(dragState.origTop + dy), Math.max(38, vh - 100)));
+          if (!dragState.started) {
+            if (Math.hypot(dx, dy) < 4) return;
+            dragState.started = true;
+            floatGeo.dock = 'float';
+            syncFloatAnchorObserver();
+            chrome.classList.add('dragging');
+            win.classList.add('is-dragging');
+          }
+          const minLeft = edgeMargin;
+          const maxLeft = Math.max(edgeMargin, vw - dragState.width - edgeMargin);
+          const minTop = 38;
+          const maxTop = Math.max(38, vh - 100);
+          const rawLeft = Math.round(dragState.origLeft + dx);
+          const rawTop = Math.round(dragState.origTop + dy);
+          const clampedLeft = Math.max(minLeft, Math.min(rawLeft, maxLeft));
+          const clampedTop = Math.max(minTop, Math.min(rawTop, maxTop));
           dragState.curLeft = clampedLeft;
           dragState.curTop = clampedTop;
-          // 拖拽过程 100% 走 GPU transform 合成，零回流零卡顿
-          win.style.transform = `translate3d(${clampedLeft - dragState.origLeft}px, ${clampedTop - dragState.origTop}px, 0)`;
+          // 越界采用 Apple 橡皮筋阻尼，边界内 1:1 跟手
+          const rb = window.__kupaRuntime?.motion?.rubberBand || (() => 0);
+          const visualLeft = clampedLeft + rb(rawLeft - clampedLeft, 14);
+          const visualTop = clampedTop + rb(rawTop - clampedTop, 12);
+          const snapSide = clampedLeft <= 24 ? 'left' : vw - (clampedLeft + dragState.width) <= 24 ? 'right' : '';
+          if (snapSide) win.setAttribute('data-snap-preview', snapSide);
+          else win.removeAttribute('data-snap-preview');
+          win.style.transform = `translate3d(${visualLeft - dragState.origLeft}px, ${visualTop - dragState.origTop}px, 0)`;
         } else {
           const edge = dragState.edge;
           let nextW = dragState.origW;
@@ -863,12 +909,12 @@
           let nextLeft = dragState.origLeft;
           if (edge.includes('w')) {
             const rawW = dragState.origW - dx;
-            const maxW = Math.min(640, dragState.origLeft + dragState.origW - 10);
+            const maxW = Math.min(640, dragState.origLeft + dragState.origW - edgeMargin);
             nextW = Math.max(340, Math.min(Math.round(rawW), maxW));
             nextLeft = dragState.origLeft + (dragState.origW - nextW);
             if (floatGeo.dock === 'left' || floatGeo.dock === 'anchor') floatGeo.dock = 'float';
           } else if (edge.includes('e')) {
-            const maxW = Math.min(640, vw - dragState.origLeft - 10);
+            const maxW = Math.min(640, vw - dragState.origLeft - edgeMargin);
             nextW = Math.max(340, Math.min(Math.round(dragState.origW + dx), maxW));
             if (floatGeo.dock === 'right' || floatGeo.dock === 'anchor') floatGeo.dock = 'float';
           }
@@ -885,6 +931,7 @@
 
       const movePointer = (e) => {
         if (!dragState) return;
+        if (dragState.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
         latestPointer = { x: e.clientX, y: e.clientY };
         if (typeof requestAnimationFrame === 'function') {
           if (!pendingFrame) pendingFrame = requestAnimationFrame(applyPendingMove);
@@ -894,17 +941,22 @@
       };
       window.addEventListener('pointermove', movePointer);
 
-      const finishPointer = () => {
+      const finishPointer = (e) => {
         if (!dragState) return;
+        if (e && e.type !== 'blur' && dragState.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
         if (pendingFrame && typeof cancelAnimationFrame === 'function') {
           cancelAnimationFrame(pendingFrame);
           pendingFrame = null;
           applyPendingMove();
         }
+        const wasStarted = dragState.started;
+        const kind = dragState.kind;
         const vw = Math.max(360, window.innerWidth || 1280);
         let didSnap = false;
-        if (dragState.kind === 'drag') {
-          chrome.classList.remove('dragging');
+        win.removeAttribute('data-snap-preview');
+        chrome.classList.remove('dragging');
+        if (kind === 'drag' && wasStarted) {
+          const curRect = typeof win.getBoundingClientRect === 'function' ? win.getBoundingClientRect() : null;
           win.style.transform = '';
           floatGeo.left = dragState.curLeft;
           floatGeo.top = dragState.curTop;
@@ -916,14 +968,22 @@
             didSnap = true;
           } else {
             floatGeo.dock = 'float';
+            // 越界阻尼释放后平滑回弹至安全区
+            if (curRect && (Math.abs(Math.round(curRect.left) - floatGeo.left) > 1 || Math.abs(Math.round(curRect.top) - floatGeo.top) > 1)) {
+              floatGeo.left = Math.round(curRect.left);
+              floatGeo.top = Math.round(curRect.top);
+              didSnap = true;
+            }
           }
         }
-        win.classList.remove('is-dragging');
+        win.classList.remove('is-dragging', 'is-resizing');
         dragState = null;
         latestPointer = null;
-        applyFloatGeo(floatLastAnchor, { animateFlip: didSnap });
-        syncFloatAnchorObserver();
-        saveFloatGeo();
+        if (wasStarted) {
+          applyFloatGeo(floatLastAnchor, { animateFlip: didSnap });
+          syncFloatAnchorObserver();
+          saveFloatGeo();
+        }
       };
       window.addEventListener('pointerup', finishPointer);
       window.addEventListener('pointercancel', finishPointer);
@@ -954,7 +1014,8 @@
         dragState = null;
         latestPointer = null;
         chrome.classList.remove('dragging');
-        win.classList.remove('is-dragging', 'is-snapping');
+        win.classList.remove('is-dragging', 'is-resizing', 'is-snapping');
+        win.removeAttribute('data-snap-preview');
         window.removeEventListener('pointermove', movePointer);
         window.removeEventListener('pointerup', finishPointer);
         window.removeEventListener('pointercancel', finishPointer);
@@ -1165,6 +1226,10 @@
       if (floatRoot) {
         const win = floatRoot.getElementById('kd-fw-win');
         if (win) {
+          clearTimeout(floatSnapTimer);
+          win.classList.remove('is-snapping', 'is-dragging', 'is-resizing');
+          win.removeAttribute('data-snap-preview');
+          win.style.transform = '';
           win.setAttribute('data-state', 'closing');
           if (prefersReducedMotion()) {
             win.classList.add('hidden');
@@ -1175,7 +1240,7 @@
                 win.classList.add('hidden');
                 win.setAttribute('data-state', 'closed');
               }
-            }, 175);
+            }, 185);
           }
         }
       }
@@ -1211,8 +1276,9 @@
           } catch (_e) {}
           const win = floatRoot?.getElementById('kd-fw-win');
           if (win) {
-            win.classList.remove('hidden');
+            win.classList.remove('hidden', 'is-snapping');
             applyFloatGeo(anchorEl || floatLastAnchor);
+            window.__kupaRuntime?.motion?.flushLayout?.(win);
             if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
               win.setAttribute('data-state', 'open');
             } else {

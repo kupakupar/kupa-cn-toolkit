@@ -841,12 +841,18 @@ function rendererBootstrap() {
         let hoverTimer = null;
         let closeTimer = null;
         let cardHideTimer = null;
+        let breakdownPosTimer = null;
+        let lastCardConvKey = '';
         let layoutScheduled = false;
         let cardPctDisplay = null;
         let cardPctRaf = 0;
         let destroyed = false;
-        const prefersReducedMotion = () =>
-            Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        const prefersReducedMotion = () => {
+            const rt = window.__kupaRuntime;
+            return rt?.prefersReducedMotion
+                ? rt.prefersReducedMotion()
+                : Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        };
 
         function isVisible(el) {
             return Boolean(el && el.isConnected && !el.closest('[hidden],[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
@@ -1222,8 +1228,8 @@ function rendererBootstrap() {
                         transform: translate3d(0, 4px, 0) scale(0.985);
                         transform-origin: bottom right;
                         transition:
-                            opacity 140ms cubic-bezier(0.4, 0, 1, 1),
-                            transform 140ms cubic-bezier(0.4, 0, 1, 1);
+                            opacity var(--kupa-dur-exit, 130ms) var(--kupa-ease-exit, cubic-bezier(0.4, 0, 1, 1)),
+                            transform var(--kupa-dur-exit, 130ms) var(--kupa-ease-exit, cubic-bezier(0.4, 0, 1, 1));
                     }
                     .card::after {
                         content: "";
@@ -1254,8 +1260,8 @@ function rendererBootstrap() {
                         opacity: 1;
                         transform: translate3d(0, 0, 0) scale(1);
                         transition:
-                            opacity 190ms cubic-bezier(0.22, 1, 0.36, 1),
-                            transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+                            opacity var(--kupa-dur-enter, 190ms) var(--kupa-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)),
+                            transform var(--kupa-dur-enter, 190ms) var(--kupa-ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
                     }
                     .card[data-open="false"] {
                         pointer-events: none;
@@ -1294,10 +1300,16 @@ function rendererBootstrap() {
                         align-items: center;
                         justify-content: center;
                         cursor: pointer;
-                        transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1), color 140ms cubic-bezier(0.2, 0, 0, 1), transform 90ms cubic-bezier(0.2, 0, 0, 1);
+                        transition:
+                            background-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)),
+                            color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)),
+                            transform var(--kupa-dur-press, 90ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1));
                     }
                     .card-close:hover { background: var(--ctx-pill-hover); color: var(--ctx-fg); }
                     .card-close:active { transform: scale(0.92); }
+                    .card-close.spinning svg { animation: ctxSpin var(--kupa-dur-spin, 720ms) linear infinite; }
+                    @keyframes ctxSpin { to { transform: rotate(360deg); } }
+                    @keyframes ctxPulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
                     .card-close:focus-visible { outline: 2px solid var(--kupa-primary, #2997ff); outline-offset: 1px; }
                     .card-close[hidden] { display: none; }
                     .card-title {
@@ -1350,15 +1362,15 @@ function rendererBootstrap() {
                         grid-template-rows: 0fr;
                         opacity: 0;
                         transition:
-                            grid-template-rows 165ms cubic-bezier(0.4, 0, 1, 1),
-                            opacity 125ms cubic-bezier(0.4, 0, 1, 1);
+                            grid-template-rows var(--kupa-dur-exit, 130ms) var(--kupa-ease-exit, cubic-bezier(0.4, 0, 1, 1)),
+                            opacity var(--kupa-dur-exit, 130ms) var(--kupa-ease-exit, cubic-bezier(0.4, 0, 1, 1));
                     }
                     .breakdown-wrap.open {
                         grid-template-rows: 1fr;
                         opacity: 1;
                         transition:
-                            grid-template-rows 225ms cubic-bezier(0.22, 1, 0.36, 1),
-                            opacity 185ms cubic-bezier(0.22, 1, 0.36, 1);
+                            grid-template-rows var(--kupa-dur-panel, 230ms) var(--kupa-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)),
+                            opacity var(--kupa-dur-enter, 190ms) var(--kupa-ease-enter, cubic-bezier(0.22, 1, 0.36, 1));
                     }
                     .breakdown-inner {
                         min-height: 0;
@@ -1642,10 +1654,14 @@ function rendererBootstrap() {
                         flex: 1 1 0;
                         min-width: 4px;
                         max-width: 30px;
-                        min-height: 3px;
+                        height: 100%;
                         border-radius: 3px 3px 1px 1px;
                         background: color-mix(in srgb, var(--ctx-accent) 34%, transparent);
-                        transition: height 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+                        transform-origin: bottom center;
+                        transform: scaleY(var(--bar-scale, 0.14));
+                        transition:
+                            transform var(--kupa-dur-data, 280ms) var(--kupa-ease-enter, cubic-bezier(0.22, 1, 0.36, 1)),
+                            background-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1));
                     }
                     .speed-bar[data-latest="true"] {
                         background: var(--ctx-accent);
@@ -1656,7 +1672,14 @@ function rendererBootstrap() {
                     @media (prefers-reduced-motion: reduce) {
                         *, *::before, *::after {
                             animation-duration: 0.01ms !important;
+                            animation-iteration-count: 1 !important;
                             transition-duration: 0.01ms !important;
+                        }
+                        .card, .card[data-side="below"], .card-close:active, .bd-toggle:active {
+                            transform: none !important;
+                        }
+                        .card-close.spinning svg {
+                            animation: ctxPulse 1.6s ease-in-out infinite !important;
                         }
                     }
                     @media (forced-colors: active) {
@@ -1928,22 +1951,51 @@ function rendererBootstrap() {
                 cardRoot.appendChild(styleEl);
                 cardRoot.appendChild(wrap);
 
+                const triggerManualRefresh = (btnEl) => {
+                    if (!activeInst) return;
+                    const started = Date.now();
+                    if (btnEl) {
+                        btnEl.classList.add('spinning');
+                        btnEl.setAttribute('aria-busy', 'true');
+                    }
+                    Promise.resolve(refreshInstance(activeInst, true)).finally(() => {
+                        const clear = () => {
+                            if (btnEl && !destroyed) {
+                                btnEl.classList.remove('spinning');
+                                btnEl.setAttribute('aria-busy', 'false');
+                            }
+                        };
+                        const elapsed = Date.now() - started;
+                        if (!prefersReducedMotion() && elapsed < 260) setTimeout(clear, 260 - elapsed);
+                        else clear();
+                    });
+                };
+
                 cardRoot.getElementById('card-breakdown-toggle').addEventListener('click', (e) => {
                     e.stopPropagation();
                     breakdownOpen = !breakdownOpen;
                     pinnedOpen = true;
                     updateCardVisibility();
-                    setTimeout(() => {
-                        if (!destroyed && (pinnedOpen || hoverOpen)) positionCard();
-                    }, 240);
+                    clearTimeout(breakdownPosTimer);
+                    if (prefersReducedMotion()) {
+                        positionCard();
+                    } else {
+                        // 展开期间即时贴齐边界并在落定后二次微调，避免 240ms 后突然跳回
+                        if (typeof requestAnimationFrame === 'function') {
+                            requestAnimationFrame(() => { if (!destroyed && (pinnedOpen || hoverOpen)) positionCard(); });
+                        }
+                        breakdownPosTimer = setTimeout(() => {
+                            if (!destroyed && (pinnedOpen || hoverOpen)) positionCard();
+                        }, 240);
+                    }
                 });
                 cardRoot.getElementById('card-refresh-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
-                    if (activeInst) void refreshInstance(activeInst, true);
+                    triggerManualRefresh(e.currentTarget);
                 });
                 cardRoot.getElementById('speed-refresh-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
-                    if (activeInst) void refreshInstance(activeInst, true);
+                    triggerManualRefresh(e.currentTarget);
                 });
                 cardRoot.getElementById('card-close-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -2333,10 +2385,17 @@ function rendererBootstrap() {
             });
         }
 
-        function closeCard() {
+        function closeCard({ instant = false } = {}) {
             pinnedOpen = false;
             hoverOpen = false;
-            updateCardVisibility();
+            if (cardPctRaf && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(cardPctRaf);
+                cardPctRaf = 0;
+            }
+            cardPctDisplay = null;
+            lastCardConvKey = '';
+            clearTimeout(breakdownPosTimer);
+            updateCardVisibility(false, { instant });
         }
 
         function scheduleHoverClose() {
@@ -2368,7 +2427,7 @@ function rendererBootstrap() {
             };
         }
 
-        function updateCardVisibility(skipFetch = false) {
+        function updateCardVisibility(skipFetch = false, { instant = false } = {}) {
             ensureCardPortal();
             const card = cardRoot ? cardRoot.getElementById('ctx-card') : null;
             if (!card) return;
@@ -2380,6 +2439,16 @@ function rendererBootstrap() {
                 (anchor.mode === 'speed' || activeInst.host.getAttribute('data-compact') !== 'hidden')
             );
             const open = Boolean((pinnedOpen || hoverOpen) && canShow);
+            const wasOpen = card.getAttribute('data-open') === 'true' && !card.hidden;
+            const prevAnchorMode = card.getAttribute('data-anchor') || '';
+            const prevCardRect = wasOpen && open && prevAnchorMode && prevAnchorMode !== anchor.mode && typeof card.getBoundingClientRect === 'function'
+                ? card.getBoundingClientRect()
+                : null;
+            const convKey = activeInst ? String(activeInst.conversationId || '') : '';
+            if (convKey !== lastCardConvKey) {
+                lastCardConvKey = convKey;
+                cardPctDisplay = null;
+            }
 
             for (const inst of instances.values()) {
                 const isThisInst = open && inst === activeInst;
@@ -2407,21 +2476,29 @@ function rendererBootstrap() {
                 card.hidden = false;
                 renderPortalCard(activeInst);
                 positionCard();
-                if (typeof requestAnimationFrame === 'function') {
-                    requestAnimationFrame(() => {
-                        if (pinnedOpen || hoverOpen) card.setAttribute('data-open', 'true');
-                    });
+                if (prevCardRect) {
+                    window.__kupaRuntime?.motion?.flipMove?.(card, prevCardRect, { duration: 190 });
+                }
+                if (!wasOpen) {
+                    window.__kupaRuntime?.motion?.flushLayout?.(card);
+                    if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+                        card.setAttribute('data-open', 'true');
+                    } else {
+                        requestAnimationFrame(() => {
+                            if (pinnedOpen || hoverOpen) card.setAttribute('data-open', 'true');
+                        });
+                    }
                 } else {
                     card.setAttribute('data-open', 'true');
                 }
             } else {
                 card.setAttribute('data-open', 'false');
-                if (prefersReducedMotion()) {
+                if (instant || prefersReducedMotion()) {
                     card.hidden = true;
                 } else {
                     cardHideTimer = setTimeout(() => {
                         if (!pinnedOpen && !hoverOpen) card.hidden = true;
-                    }, 155);
+                    }, 185);
                 }
             }
         }
@@ -2872,21 +2949,25 @@ function rendererBootstrap() {
                     const sig = recentSlots.map((s) => `${s.tps}:${s.tokens}:${s.duration}`).join('|') + `@${maxBarTps.toFixed(1)}`;
                     if (barsEl.dataset.sig !== sig) {
                         barsEl.dataset.sig = sig;
-                        const barNodes = recentSlots.map((slot, idx) => {
-                            const pct = Math.max(14, Math.min(100, Math.round((slot.tps / maxBarTps) * 100)));
+                        const existingBars = Array.from(barsEl.children || []);
+                        const canReuse = existingBars.length === recentSlots.length;
+                        const nodes = canReuse ? existingBars : [];
+                        for (let idx = 0; idx < recentSlots.length; idx++) {
+                            const slot = recentSlots[idx];
+                            const scale = Math.max(0.14, Math.min(1, slot.tps / maxBarTps));
                             const tipParts = [`第 ${idx + 1} 轮：${formatTps(slot.tps)}`];
                             if (slot.tokens > 0) tipParts.push(`${formatExactTokens(slot.tokens)} tok`);
                             if (slot.duration > 0) tipParts.push(formatDuration(slot.duration));
                             if (typeof slot.ttft === 'number') tipParts.push(`首字 ${formatDuration(slot.ttft)}`);
-                            const bar = h('span', {
-                                class: 'speed-bar',
-                                title: tipParts.join(' · '),
-                                ...(idx === recentSlots.length - 1 ? { 'data-latest': 'true' } : {}),
-                            });
-                            bar.style.height = `${pct}%`;
-                            return bar;
-                        });
-                        replaceChildrenSafe(barsEl, barNodes);
+                            const bar = canReuse ? existingBars[idx] : h('span', { class: 'speed-bar' });
+                            bar.title = tipParts.join(' · ');
+                            if (idx === recentSlots.length - 1) bar.setAttribute('data-latest', 'true');
+                            else bar.removeAttribute('data-latest');
+                            if (typeof bar.style.setProperty === 'function') bar.style.setProperty('--bar-scale', scale.toFixed(3));
+                            else bar.style['--bar-scale'] = scale.toFixed(3);
+                            if (!canReuse) nodes.push(bar);
+                        }
+                        if (!canReuse) replaceChildrenSafe(barsEl, nodes);
                     }
                 } else {
                     trendEl.hidden = true;
@@ -3350,7 +3431,7 @@ function rendererBootstrap() {
             if (e && e.detail && e.detail.source && e.detail.source !== 'ctx') {
                 if (e.detail.trigger === 'hover' && pinnedOpen) return;
                 clearTimeout(hoverTimer);
-                if (pinnedOpen || hoverOpen) closeCard();
+                if (pinnedOpen || hoverOpen) closeCard({ instant: true });
             }
         };
         const onWinBlur = () => {

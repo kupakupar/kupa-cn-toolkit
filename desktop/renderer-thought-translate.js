@@ -284,9 +284,9 @@
             color: var(--kupa-muted, var(--muted-foreground, #989aa4));
             opacity: 0.86;
             transition:
-              opacity 150ms cubic-bezier(0.2, 0, 0, 1),
-              background-color 150ms cubic-bezier(0.2, 0, 0, 1),
-              border-color 150ms cubic-bezier(0.2, 0, 0, 1);
+              opacity var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)),
+              background-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)),
+              border-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1));
             user-select: none;
             pointer-events: auto;
           }
@@ -347,10 +347,10 @@
             border-radius: 6px;
             cursor: pointer;
             transition:
-              background-color 140ms cubic-bezier(0.2, 0, 0, 1),
-              color 140ms cubic-bezier(0.2, 0, 0, 1),
-              border-color 140ms cubic-bezier(0.2, 0, 0, 1),
-              transform 90ms cubic-bezier(0.2, 0, 0, 1);
+              background-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)),
+              color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)),
+              border-color var(--kupa-dur-micro, 130ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1)),
+              transform var(--kupa-dur-press, 90ms) var(--kupa-ease-micro, cubic-bezier(0.2, 0, 0, 1));
           }
           .kd-thought-tab:hover {
             background: var(--muted, rgba(128, 128, 128, 0.14));
@@ -387,11 +387,11 @@
             50% { opacity: 0.84; }
           }
           .kd-th-reveal {
-            animation: kdThReveal 190ms cubic-bezier(0.22, 1, 0.36, 1);
+            animation: kdThReveal var(--kupa-dur-enter, 190ms) var(--kupa-ease-enter, cubic-bezier(0.22, 1, 0.36, 1));
           }
           @keyframes kdThReveal {
             from { opacity: 0.54; transform: translate3d(0, 2px, 0); }
-            to { opacity: 1; transform: translate3d(0, 0, 0); }
+            to { opacity: 1; transform: none; }
           }
           .kd-thought-trans-wrap {
             margin: 0;
@@ -442,6 +442,7 @@
             .kd-thought-ctrl, .kd-thought-tab {
               transition-duration: 0.01ms !important;
             }
+            .kd-thought-tab:active { transform: none !important; }
             .kd-thought-ctrl-state.loading::before, .kd-th-pending, .kd-th-reveal {
               animation: none !important;
             }
@@ -1294,8 +1295,13 @@
         mutated = true;
         if (cur && cur.tagName === item.tag) {
           const prevKey = String(cur.__kdSegKey || '');
-          const becameTranslated = prevKey.includes('\u0000P:') && item.segKey.includes('\u0000T:');
+          const becameTranslated = !prefersReducedMotion() && prevKey.includes('\u0000P:') && item.segKey.includes('\u0000T:');
           cur.className = becameTranslated ? `${item.cls} kd-th-reveal` : item.cls;
+          if (becameTranslated) {
+            setTimeout(() => {
+              try { cur.classList?.remove('kd-th-reveal'); } catch (_e) {}
+            }, 240);
+          }
           cur.__kdSegKey = item.segKey;
           if (item.isText) cur.textContent = item.rawText;
           else cur.innerHTML = formatTranslatedInlineHtml(item.rawText, item.codes);
