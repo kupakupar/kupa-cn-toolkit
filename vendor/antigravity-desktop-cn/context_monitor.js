@@ -1310,6 +1310,7 @@ function rendererBootstrap() {
                     }
                     .card-close:hover { background: var(--ctx-pill-hover); color: var(--ctx-fg); }
                     .card-close:active { transform: scale(0.92); }
+                    .card-close:focus-visible { outline: 1.5px solid var(--primary, #2f71e3); outline-offset: 1px; }
                     .card-close[hidden] { display: none; }
                     .card-title {
                         font-size: 12px;
@@ -1732,6 +1733,28 @@ function rendererBootstrap() {
                                 {
                                     type: 'button',
                                     class: 'card-close',
+                                    id: 'card-refresh-btn',
+                                    'aria-label': '刷新上下文数据',
+                                    title: '立即刷新',
+                                },
+                                svgEl(
+                                    'svg',
+                                    { width: '11', height: '11', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                                    svgEl('path', {
+                                        d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.8v2.6h-2.6',
+                                        fill: 'none',
+                                        stroke: 'currentColor',
+                                        'stroke-width': '1.6',
+                                        'stroke-linecap': 'round',
+                                        'stroke-linejoin': 'round',
+                                    })
+                                )
+                            ),
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    class: 'card-close',
                                     id: 'card-close-btn',
                                     'aria-label': '关闭详情卡片',
                                     title: '已固定 · 点击关闭 (Esc)',
@@ -1821,6 +1844,28 @@ function rendererBootstrap() {
                                 {
                                     type: 'button',
                                     class: 'card-close',
+                                    id: 'speed-refresh-btn',
+                                    'aria-label': '刷新速率数据',
+                                    title: '立即刷新',
+                                },
+                                svgEl(
+                                    'svg',
+                                    { width: '11', height: '11', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                                    svgEl('path', {
+                                        d: 'M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.8v2.6h-2.6',
+                                        fill: 'none',
+                                        stroke: 'currentColor',
+                                        'stroke-width': '1.6',
+                                        'stroke-linecap': 'round',
+                                        'stroke-linejoin': 'round',
+                                    })
+                                )
+                            ),
+                            h(
+                                'button',
+                                {
+                                    type: 'button',
+                                    class: 'card-close',
                                     id: 'speed-close-btn',
                                     'aria-label': '关闭速率详情',
                                     title: '已固定 · 点击关闭 (Esc)',
@@ -1898,14 +1943,29 @@ function rendererBootstrap() {
                     breakdownOpen = !breakdownOpen;
                     pinnedOpen = true;
                     updateCardVisibility();
+                    setTimeout(() => {
+                        if (!destroyed && (pinnedOpen || hoverOpen)) positionCard();
+                    }, 240);
+                });
+                cardRoot.getElementById('card-refresh-btn').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (activeInst) void refreshInstance(activeInst, true);
+                });
+                cardRoot.getElementById('speed-refresh-btn').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (activeInst) void refreshInstance(activeInst, true);
                 });
                 cardRoot.getElementById('card-close-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
+                    const prevBtn = getActiveAnchorTrigger().el;
                     closeCard();
+                    try { prevBtn?.focus?.({ preventScroll: true }); } catch {}
                 });
                 cardRoot.getElementById('speed-close-btn').addEventListener('click', (e) => {
                     e.stopPropagation();
+                    const prevBtn = getActiveAnchorTrigger().el;
                     closeCard();
+                    try { prevBtn?.focus?.({ preventScroll: true }); } catch {}
                 });
 
                 card.addEventListener('pointerenter', () => {
@@ -2257,9 +2317,12 @@ function rendererBootstrap() {
             btn.addEventListener('pointerenter', () => {
                 clearTimeout(closeTimer);
                 if (pinnedOpen) return;
+                if (window.__kupaRuntime?.isAnyKupaOverlayOpen?.({ pinnedOnly: true })) return;
                 clearTimeout(hoverTimer);
                 const switchingOpen = Boolean(hoverOpen && activeInst === inst && activeAnchor !== anchorName);
                 hoverTimer = setTimeout(() => {
+                    if (pinnedOpen || destroyed) return;
+                    if (window.__kupaRuntime?.isAnyKupaOverlayOpen?.({ pinnedOnly: true })) return;
                     activeInst = inst;
                     activeAnchor = anchorName;
                     hoverOpen = true;
@@ -2302,18 +2365,22 @@ function rendererBootstrap() {
 
         function getActiveAnchorTrigger() {
             if (!activeInst) return { mode: 'ring', el: null };
-            const useSpeed = Boolean(
-                activeAnchor === 'speed' &&
-                activeInst.speedHost &&
-                activeInst.speedHost.isConnected &&
-                activeInst.speedHost.getAttribute('data-compact') !== 'hidden' &&
-                activeInst.speedHost.getAttribute('data-empty') !== 'true'
-            );
+            if (activeAnchor === 'speed') {
+                const speedAvailable = Boolean(
+                    activeInst.speedHost &&
+                    activeInst.speedHost.isConnected &&
+                    activeInst.speedHost.getAttribute('data-compact') !== 'hidden' &&
+                    activeInst.speedHost.getAttribute('data-empty') !== 'true'
+                );
+                // 速率徽标在卡打开期间变空/隐藏时直接收起速率卡，不原地突变跳成上下文卡
+                return {
+                    mode: 'speed',
+                    el: speedAvailable ? activeInst.speedRoot.getElementById('speed-trigger') : null,
+                };
+            }
             return {
-                mode: useSpeed ? 'speed' : 'ring',
-                el: useSpeed
-                    ? activeInst.speedRoot.getElementById('speed-trigger')
-                    : activeInst.root.getElementById('ctx-trigger'),
+                mode: 'ring',
+                el: activeInst.root.getElementById('ctx-trigger'),
             };
         }
 
@@ -2345,12 +2412,13 @@ function rendererBootstrap() {
             if (ctxPane) ctxPane.hidden = anchor.mode !== 'ring';
             if (speedPane) speedPane.hidden = anchor.mode !== 'speed';
             card.setAttribute('data-anchor', anchor.mode);
+            card.setAttribute('data-pinned', open && pinnedOpen ? '1' : '0');
             card.setAttribute('aria-label', anchor.mode === 'speed' ? '模型生成速率详情' : '上下文窗口详情');
 
             clearTimeout(cardHideTimer);
             if (open) {
                 try {
-                    window.dispatchEvent(new CustomEvent(POPOVER_OPEN_EVENT, { detail: { source: 'ctx' } }));
+                    window.dispatchEvent(new CustomEvent(POPOVER_OPEN_EVENT, { detail: { source: 'ctx', trigger: pinnedOpen ? 'click' : 'hover' } }));
                 } catch {}
                 card.hidden = false;
                 renderPortalCard(activeInst);
@@ -2385,6 +2453,7 @@ function rendererBootstrap() {
                 return;
             }
             const tr = anchor.el.getBoundingClientRect();
+            card.style.maxHeight = `${Math.max(180, window.innerHeight - 16)}px`;
             const cw = card.offsetWidth || (anchor.mode === 'speed' ? 276 : 300);
             const ch = card.offsetHeight || 205;
             const idealLeft = anchor.mode === 'ring' ? (tr.right - cw) : (tr.left + tr.width / 2 - cw / 2);
@@ -2394,9 +2463,9 @@ function rendererBootstrap() {
             // 默认使用 bottom 锚定在触发器上方 8px，展开「构成」时卡片底边稳如磐石、丝滑向上生长，绝不抽搐！
             const spaceAbove = tr.top - 8;
             if (spaceAbove >= Math.min(ch, 210) || tr.bottom + 210 > window.innerHeight) {
-                const bottomPx = Math.max(8, window.innerHeight - tr.top + 8);
+                const bottomPx = Math.max(8, Math.min(window.innerHeight - ch - 8, window.innerHeight - tr.top + 8));
                 card.style.top = 'auto';
-                card.style.bottom = `${Math.round(bottomPx)}px`;
+                card.style.bottom = `${Math.round(Math.max(8, bottomPx))}px`;
                 card.setAttribute('data-side', 'above');
             } else {
                 const topPx = Math.min(Math.max(8, window.innerHeight - ch - 8), tr.bottom + 8);
@@ -2511,8 +2580,17 @@ function rendererBootstrap() {
 
             let level = 'idle';
             let badgeText = payload && payload.status === 'new' ? '新对话' : '等待对话';
-            if (payload && payload.status === 'offline') {
+            if (payload && payload.staleStatus) {
+                badgeText = payload.staleStatus === 'offline' ? '连接中断' : '刷新失败';
+                if (hasRatio) {
+                    if (ratio >= 0.9) level = 'danger';
+                    else if (ratio >= 0.7) level = 'warn';
+                    else level = 'normal';
+                }
+            } else if (payload && payload.status === 'offline') {
                 badgeText = '等待服务';
+            } else if (payload && payload.status === 'error') {
+                badgeText = '读取失败';
             } else if (ctx && !hasRatio) {
                 badgeText = '容量未知';
             } else if (hasRatio) {
@@ -3036,8 +3114,24 @@ function rendererBootstrap() {
             try {
                 const res = await window.__agCtxBridge.getMetrics(convId, force);
                 if (destroyed || myEpoch !== inst.fetchEpoch || convId !== inst.conversationId || !instances.has(inst.box)) return;
-                inst.latestPayload = res || { status: 'error', running: false, conversationId: convId, context: null, cache: null, speed: null, breakdown: null };
-                if (res) rememberConvPayload(convId, inst.latestPayload);
+                const incoming = res || { status: 'error', running: false, conversationId: convId, context: null, cache: null, speed: null, breakdown: null };
+                const prev = inst.latestPayload;
+                // 瞬态离线或报错时不把已采样到的有效上下文/缓存快照洗成空，仅标记滞后状态
+                if (
+                    (incoming.status === 'offline' || incoming.status === 'error') &&
+                    prev &&
+                    prev.context &&
+                    prev.conversationId === convId
+                ) {
+                    inst.latestPayload = { ...prev, running: false, staleStatus: incoming.status };
+                } else {
+                    const cleaned = { ...incoming };
+                    delete cleaned.staleStatus;
+                    inst.latestPayload = cleaned;
+                    if (res && incoming.status !== 'offline' && incoming.status !== 'error') {
+                        rememberConvPayload(convId, inst.latestPayload);
+                    }
+                }
                 renderInstance(inst);
             } catch {
                 // 保持已有显示，待下一轮自动重连
@@ -3251,17 +3345,33 @@ function rendererBootstrap() {
         }
         attachDomObserverWhenReady();
 
-        const onDocPointerDown = () => {
-            if (pinnedOpen || hoverOpen) closeCard();
+        const onDocPointerDown = (e) => {
+            if (!pinnedOpen && !hoverOpen) return;
+            const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+            if (cardPortal && path.includes(cardPortal)) return;
+            if (activeInst?.host && path.includes(activeInst.host)) return;
+            if (activeInst?.speedHost && path.includes(activeInst.speedHost)) return;
+            closeCard();
         };
         const onDocKeydown = (e) => {
-            if (e.key === 'Escape' && (pinnedOpen || hoverOpen)) closeCard();
+            if (e.key === 'Escape' && (pinnedOpen || hoverOpen)) {
+                e.preventDefault?.();
+                e.stopPropagation?.();
+                const prevBtn = getActiveAnchorTrigger().el;
+                closeCard();
+                try { prevBtn?.focus?.({ preventScroll: true }); } catch {}
+            }
         };
         const onOtherPopoverOpen = (e) => {
             if (e && e.detail && e.detail.source && e.detail.source !== 'ctx') {
+                if (e.detail.trigger === 'hover' && pinnedOpen) return;
                 clearTimeout(hoverTimer);
                 if (pinnedOpen || hoverOpen) closeCard();
             }
+        };
+        const onWinBlur = () => {
+            clearTimeout(hoverTimer);
+            if (hoverOpen && !pinnedOpen) closeCard();
         };
         let resizeRafId = 0;
         const onWinResize = () => {
@@ -3291,11 +3401,12 @@ function rendererBootstrap() {
             }
         };
 
-        document.addEventListener('pointerdown', onDocPointerDown);
-        document.addEventListener('keydown', onDocKeydown);
+        document.addEventListener('pointerdown', onDocPointerDown, true);
+        document.addEventListener('keydown', onDocKeydown, true);
         document.addEventListener('focusin', scheduleSync);
         document.addEventListener('visibilitychange', onVisibilityChange);
         window.addEventListener('resize', onWinResize);
+        window.addEventListener('blur', onWinBlur);
         window.addEventListener(POPOVER_OPEN_EVENT, onOtherPopoverOpen);
 
         let pollTick = 0;
@@ -3354,11 +3465,12 @@ function rendererBootstrap() {
             }
             try { domObserver.disconnect(); } catch {}
             document.removeEventListener('DOMContentLoaded', onDomReady);
-            document.removeEventListener('pointerdown', onDocPointerDown);
-            document.removeEventListener('keydown', onDocKeydown);
+            document.removeEventListener('pointerdown', onDocPointerDown, true);
+            document.removeEventListener('keydown', onDocKeydown, true);
             document.removeEventListener('focusin', scheduleSync);
             document.removeEventListener('visibilitychange', onVisibilityChange);
             window.removeEventListener('resize', onWinResize);
+            window.removeEventListener('blur', onWinBlur);
             window.removeEventListener(POPOVER_OPEN_EVENT, onOtherPopoverOpen);
             for (const inst of instances.values()) {
                 inst.fetchEpoch++;
