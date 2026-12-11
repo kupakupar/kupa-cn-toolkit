@@ -9,11 +9,12 @@
 - **白名单打包契约**：`tools/release.mjs` 仅打包 `RUNTIME_ROOT_FILES` / `RUNTIME_ROOT_DIRS`；工程目录（`tests/`、`tools/`、`docs/`、`体检报告/`、根 `package.json`、`AGENTS.md`）绝不打入 Release ZIP；`install.sh` 严格禁止 CRLF。
 - **版本单一真源**：`plugin.json`、`manifest.json`、`README.md`、`sidecars/prompt_panel/package.json`、`sidecars/prompt_panel/app.js`（`PANEL_CTRL_VERSION`）同步一致，由 `tools/check-architecture.mjs` 机械校验。
 - **跨机云同步不变量**：默认关闭（Opt-In）；凭据与 E2EE 主密码仅经 DPAPI / Keychain / `0600` 存本机；`KUPA_STATE_SYNC_KEYS` 永不含密钥；新机 `bootstrap` 落盘路径必须与 Antigravity 宿主 `PLUGIN_DATA`（`~/.gemini/antigravity/plugin_data/prompt-injector/cn-toolkit`）对齐；长耗时操作（`push`/`pull`/`rollback`/`installMarketplace`/`cn.translateHistoryTitles`）走后台异步任务 + 轮询以规避 MCP Host 60s `-32001` 超时。
+- **单一真源与瘦身不变量**：ZIP/CRC-32 编解码统一收口在 `lib/zip-codec.mjs`；脑区清理仅保留异步单源（`lib/brain-cleaner.mjs`）；`context_monitor.js` 直接复用 `lib/stream-json-projector.cjs`；官方 `agy` CLI 发现/模型解析统一收口在 `lib/agy-cli.cjs`。
 - **零外链静态面板**：`sidecars/prompt_panel/index.html` 与 `styles.css` 禁止引用外网字体或 CDN（如 `fonts.googleapis.com`），确保离线/无代理环境零挂起。
 
 ## 2. 已拍板 Non-Goals（不要回头重做）
 
-- 不恢复旧 `app.asar` 改包链路、`desktop/renderer-ls-rpc.js`、`hooks/command-guard.mjs`、`lib/cdp-task-notify.js`、`mcp/fast-tools-server.mjs` 或 `lib/workspace-tools.mjs` 薄转发门面。
+- 不恢复旧 `app.asar` 改包链路、`desktop/renderer-ls-rpc.js`、`hooks/command-guard.mjs`、`lib/cdp-task-notify.js`、`mcp/fast-tools-server.mjs`、`lib/workspace-tools.mjs` 薄转发门面或已退役的 `brandTitle` 隐藏品牌名开关（默认恒保留 `Antigravity` 原品牌名）。
 - 不依赖 `lastUsedAt` / `updatedAt` 自动重排快捷提示词预设（顺序恒定固定，仅允许手动置顶或拖动改变）。
 - 顶部标题栏悬浮窗默认关闭（左侧栏原生 MCP App 工作台为主入口），仅在「维护」页按需手动开启。
 - 本机自查报告仅放在 `体检报告/`（已被 `.gitignore` 与 `.ignore` 忽略），绝不提交进版本库。

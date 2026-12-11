@@ -215,6 +215,8 @@ export function runArchitectureGuard() {
     assert.ok(!locSrc.includes('patchArchive') && !locSrc.includes('installLocalization'), 'localization_engine.js 禁止残留 app.asar 改包逻辑');
     const ctxSrc = fs.readFileSync(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'), 'utf8');
     assert.ok(!ctxSrc.includes('2147483647'), 'context_monitor.js 禁止使用极值 z-index 2147483647 遮挡 Toast 与右键菜单');
+    assert.ok(ctxSrc.includes("require('../../lib/stream-json-projector.cjs')"), 'context_monitor.js 必须直接复用 lib/stream-json-projector.cjs');
+    assert.ok(!ctxSrc.includes('initAntigravityContextMonitor') && !ctxSrc.includes("process.type !== 'browser'"), 'context_monitor.js 禁止残留 Electron app.asar 注入逻辑');
     assert.ok(cdpInjSrc.includes('cdp-runtime-core.js'), 'lib/cdp-injector.mjs 必须注入 lib/cdp-runtime-core.js');
 
     // Batch 5 renderer decomposition & panel CSS/state invariants
@@ -227,6 +229,24 @@ export function runArchitectureGuard() {
     assert.ok(!panelCss.includes('.kd-narrow'), 'styles.css 禁止保留重复的 .kd-narrow 断点（统一由 @container 控制）');
     const panelJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
     assert.ok(panelJs.includes('activeConfirm') && !panelJs.includes('confirmMainRestart'), 'app.js 必须使用单一权威 activeConfirm 状态');
+    for (const enumField of ['releasePhase', 'titlePhase', 'translateOp', 'openDrawer']) {
+      assert.ok(panelJs.includes(`${enumField}:`), `app.js 必须保留显式状态机枚举 ${enumField}`);
+    }
+    const presetsClientSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-prompt-presets.js'), 'utf8');
+    assert.ok(presetsClientSrc.includes('loadPhase:'), 'lib/cdp-prompt-presets.js 必须使用单一 loadPhase 状态机');
+
+    // Single-source slimming invariants: shared ZIP codec, async-only brain cleaner, zero dead brandTitle pass-through
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/zip-codec.mjs')), '缺少公共 ZIP 编解码模块 lib/zip-codec.mjs');
+    for (const zipConsumer of ['lib/self-updater.mjs', 'lib/sync-plugin-blobs.mjs', 'tools/release.mjs']) {
+      const zSrc = fs.readFileSync(path.join(REPO_ROOT, zipConsumer), 'utf8');
+      assert.ok(!zSrc.includes('0xedb88320') && !zSrc.includes('0x06054b50'), `${zipConsumer} 禁止重复实现 CRC-32/ZIP，必须复用 lib/zip-codec.mjs`);
+    }
+    const brainSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/brain-cleaner.mjs'), 'utf8');
+    assert.ok(!/export\s+function\s+(?:scanBrainCache|cleanBrainCache)\b/.test(brainSrc), 'lib/brain-cleaner.mjs 禁止回退同步双实现，仅保留 Async 单源');
+    for (const noBrandFile of ['lib/cn-core.cjs', 'lib/cdp-injector.mjs', 'lib/runtime-config.cjs', 'lib/sync-manifest.mjs', 'sidecars/prompt_panel/controller.mjs']) {
+      const nbSrc = fs.readFileSync(path.join(REPO_ROOT, noBrandFile), 'utf8');
+      assert.ok(!nbSrc.includes('brandTitle'), `${noBrandFile} 禁止回退已废弃的 brandTitle 死透传`);
+    }
 
     // Batch 6 backend god-module decomposition & safety invariants
     const lineCount = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').split(/\r?\n/).length;

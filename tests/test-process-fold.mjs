@@ -414,8 +414,12 @@ const deadline = Date.now() + 15000;
 while (!cdpPort && Date.now() < deadline) {
   const portFile = path.join(userDataDir, 'DevToolsActivePort');
   if (fs.existsSync(portFile)) {
-    const firstLine = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/)[0];
-    if (Number(firstLine) > 0) cdpPort = Number(firstLine);
+    try {
+      const firstLine = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/)[0];
+      if (Number(firstLine) > 0) cdpPort = Number(firstLine);
+    } catch {
+      // Edge on Windows may still hold DevToolsActivePort open for a few ms while writing
+    }
   }
   if (!cdpPort) await new Promise((r) => setTimeout(r, 150));
 }

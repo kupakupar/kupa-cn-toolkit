@@ -323,9 +323,13 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
   if (url.pathname === '/panel') {
     const embedded = url.searchParams.get('embedded') === '1';
+    const mcpGlobal = url.searchParams.get('mcpGlobal') === '1';
     const theme = url.searchParams.get('theme') === 'light' ? 'light' : 'dark';
     const injectedHtml = panelHtml
-      .replace('<html lang="zh-CN">', `<html lang="zh-CN" data-theme="${theme}" data-color-mode="${theme}">`)
+      .replace(
+        '<html lang="zh-CN">',
+        `<html lang="zh-CN" data-theme="${theme}" data-color-mode="${theme}"${mcpGlobal ? ' data-mcp-global="1"' : ''}>`
+      )
       .replace('<script src="/preload.js"></script>', '')
       .replace('<body>', `<body class="${embedded ? 'kd-embedded' : ''}">`);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -390,6 +394,17 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(MOCK_BRAIN));
     return;
   }
+  if (url.pathname === '/api/export/conversations') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true,
+      conversations: [
+        { id: '11111111-2222-3333-4444-555555555555', title: '当前深度瘦身会话', updatedAt: Date.now() },
+        { id: '22222222-3333-4444-5555-666666666666', title: '跨机云同步排查记录', updatedAt: Date.now() - 3600_000 },
+      ],
+    }));
+    return;
+  }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: true }));
 });
@@ -418,10 +433,14 @@ const deadline = Date.now() + 12000;
 while (Date.now() < deadline) {
   const pf = path.join(userDataDir, 'DevToolsActivePort');
   if (fs.existsSync(pf)) {
-    const first = fs.readFileSync(pf, 'utf8').trim().split(/\r?\n/)[0];
-    if (Number(first) > 0) {
-      cdpPort = Number(first);
-      break;
+    try {
+      const first = fs.readFileSync(pf, 'utf8').trim().split(/\r?\n/)[0];
+      if (Number(first) > 0) {
+        cdpPort = Number(first);
+        break;
+      }
+    } catch {
+      // Edge on Windows may briefly hold DevToolsActivePort locked while flushing
     }
   }
   await new Promise((r) => setTimeout(r, 80));
@@ -478,10 +497,15 @@ try {
     { name: 'float-404x546-light', w: 404, h: 546, embedded: true, theme: 'light', shotPrefix: 'v2310-panel-light' },
     { name: 'narrow-340x640-dark', w: 340, h: 640, embedded: true, theme: 'dark', shotPrefix: '' },
     { name: 'wide-620x720-dark', w: 620, h: 720, embedded: false, theme: 'dark', shotPrefix: '' },
+    { name: 'mcp-global-1280x800-dark', w: 1280, h: 800, embedded: false, mcpGlobal: true, theme: 'dark', shotPrefix: '' },
   ];
 
   for (const vp of viewports) {
-    await openUrl(`http://127.0.0.1:${port}/panel?embedded=${vp.embedded ? 1 : 0}&theme=${vp.theme}`, vp.w, vp.h);
+    await openUrl(
+      `http://127.0.0.1:${port}/panel?embedded=${vp.embedded ? 1 : 0}&mcpGlobal=${vp.mcpGlobal ? 1 : 0}&theme=${vp.theme}`,
+      vp.w,
+      vp.h
+    );
     const mFeatures = await evalJs(`(() => ({
       scrollH: document.documentElement.scrollHeight,
       clientH: document.documentElement.clientHeight,
@@ -490,9 +514,17 @@ try {
       headerH: Math.round(document.querySelector('.shell-header')?.getBoundingClientRect()?.height || 0),
       tabSegLeft: Math.round(document.getElementById('panel-tab-seg')?.getBoundingClientRect()?.left || 0),
       setupOpen: document.getElementById('cdp-setup-wrap')?.classList?.contains('open'),
+      kpiCardsVisible: Array.from(document.querySelectorAll('#mcp-kpi-strip .mcp-kpi-card')).filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0).length,
+      kpiDesktopVal: document.getElementById('mcp-kpi-desktop-val')?.textContent?.trim() || '',
+      kpiUsageVal: document.getElementById('mcp-kpi-usage-val')?.textContent?.trim() || '',
     }))()`);
     assert.equal(mFeatures.scrollW <= mFeatures.clientW, true, `${vp.name} 功能页不得横向溢出`);
     assert.equal(mFeatures.setupOpen, false, `${vp.name} 健康态顶部引导条应折叠为 0px`);
+    if (vp.mcpGlobal) {
+      assert.equal(mFeatures.kpiCardsVisible, 4, `${vp.name} MCP 全页模式必须展示全部 4 张 KPI 卡`);
+      assert.equal(mFeatures.kpiDesktopVal, '已开启', `${vp.name} 桌面实时增强 KPI 应显示已开启`);
+      assert.ok(mFeatures.kpiUsageVal && mFeatures.kpiUsageVal !== '--', `${vp.name} 今日用量 KPI 应自动拉取并显示真实数值 (got: ${mFeatures.kpiUsageVal})`);
+    }
     if (vp.shotPrefix) await saveShot(`${vp.shotPrefix}-features.png`);
 
     // 切到工具分页
@@ -506,9 +538,11 @@ try {
       tabSegLeft: Math.round(document.getElementById('panel-tab-seg')?.getBoundingClientRect()?.left || 0),
       hmCells: document.querySelectorAll('#usage-heatmap .hm-cell').length,
       brainText: document.getElementById('brain-clean-btn')?.textContent?.trim(),
+      exportOptionsCount: document.querySelectorAll('#export-conv-select option').length,
     }))()`);
     assert.equal(mTools.scrollW <= mTools.clientW, true, `${vp.name} 工具页不得横向溢出`);
     assert.equal(mTools.tabSegLeft, mFeatures.tabSegLeft, `${vp.name} 切到工具页顶栏分段控件不得横跳`);
+    assert.ok(mTools.exportOptionsCount >= 1, `${vp.name} 导出对话下拉框必须包含有效选项`);
     if (vp.w === 404 && vp.h === 546) {
       assert.ok(mTools.scrollH <= mTools.clientH, `${vp.name} 工具页必须一屏装全不裁切图例 (scrollH=${mTools.scrollH} vs clientH=${mTools.clientH})`);
     }
