@@ -11,9 +11,7 @@ import {
   parseTranscriptJsonlUsage,
 } from '../lib/quota-usage.mjs';
 import {
-  cleanBrainCache,
   cleanBrainCacheAsync,
-  scanBrainCache,
   scanBrainCacheAsync,
 } from '../lib/brain-cleaner.mjs';
 import {
@@ -151,7 +149,7 @@ try {
     assert.equal(summary2.today.totalTokens, 20100 + 10500);
   });
 
-  await run('4. Brain Cleaner blocks cross-session junctions, protects fresh scratch files & locks scanToken', () => {
+  await run('4. Brain Cleaner blocks cross-session junctions, protects fresh scratch files & locks scanToken', async () => {
     const brainDir = join(tmpRoot, 'brain-clean');
     const nowMs = Date.now();
     const oldTime = new Date(nowMs - 72 * 3600 * 1000);
@@ -185,14 +183,14 @@ try {
     writeFileSync(join(freshSubDir, 'scratch', 'working.js'), 'y'.repeat(4096));
     utimesSync(freshSubDir, oldTime, oldTime);
 
-    const scan = scanBrainCache({ brainDir, minAgeHours: 24, nowMs });
+    const scan = await scanBrainCacheAsync({ brainDir, minAgeHours: 24, nowMs, force: true });
     assert.ok(scan.scanToken);
     assert.equal(scan.cleanableConversationCount, 1);
     assert.equal(scan.reclaimableBytes, 2048);
 
     // Touch old.js AFTER scan preview -> scanToken clean must detect change and skip!
     writeFileSync(join(oldDir, 'scratch', 'old.js'), 'x'.repeat(2048) + 'new');
-    const skippedRes = cleanBrainCache({ brainDir, minAgeHours: 24, scanToken: scan.scanToken, nowMs: Date.now() });
+    const skippedRes = await cleanBrainCacheAsync({ brainDir, minAgeHours: 24, scanToken: scan.scanToken, nowMs: Date.now() });
     assert.equal(skippedRes.removedCount, 0);
     assert.equal(skippedRes.skippedChanged, 1);
     assert.equal(existsSync(join(oldDir, 'scratch', 'old.js')), true);
@@ -201,8 +199,8 @@ try {
     utimesSync(join(oldDir, 'scratch', 'old.js'), oldTime, oldTime);
     utimesSync(join(oldDir, 'scratch'), oldTime, oldTime);
     utimesSync(oldDir, oldTime, oldTime);
-    const scan2 = scanBrainCache({ brainDir, minAgeHours: 24, nowMs });
-    const cleanRes = cleanBrainCache({ brainDir, minAgeHours: 24, scanToken: scan2.scanToken, nowMs });
+    const scan2 = await scanBrainCacheAsync({ brainDir, minAgeHours: 24, nowMs, force: true });
+    const cleanRes = await cleanBrainCacheAsync({ brainDir, minAgeHours: 24, scanToken: scan2.scanToken, nowMs });
     assert.equal(cleanRes.freedBytes, 2048 + 3);
     assert.equal(existsSync(join(oldDir, 'scratch')), false);
     assert.equal(existsSync(join(oldDir, 'plan.md')), true);
@@ -314,11 +312,7 @@ try {
     const s3 = await scanBrainCacheAsync({ brainDir, minAgeHours: 24, nowMs: nowMs + 5000 });
     assert.equal(s3.scanToken, s1.scanToken, '15s TTL 内重复扫描应命中缓存');
 
-    // Parity with sync scanBrainCache
-    const syncScan = scanBrainCache({ brainDir, minAgeHours: 24, nowMs });
-    assert.equal(s1.totalBytes, syncScan.totalBytes);
-    assert.equal(s1.reclaimableBytes, syncScan.reclaimableBytes);
-    assert.equal(s1.protectedBytes, syncScan.protectedBytes);
+    assert.equal(s1.totalBytes, s1.reclaimableBytes + s1.protectedBytes);
 
     // Clean async consumes scanToken, removes target, invalidates cache & rescans fresh
     const cleanRes = await cleanBrainCacheAsync({ brainDir, minAgeHours: 24, scanToken: s1.scanToken, nowMs });

@@ -246,9 +246,9 @@ try {
     assert.equal(Boolean(savedLedger.convSnapshots['22222222-2222-2222-2222-222222222222']), true);
 
     // brain-cleaner minAgeHours null / "" must NOT drop to 1h (must preserve 24h default)
-    const recentScanNull = brainCleaner.scanBrainCache({ brainDir: brainPruneDir, minAgeHours: null });
+    const recentScanNull = await brainCleaner.scanBrainCacheAsync({ brainDir: brainPruneDir, minAgeHours: null, force: true });
     assert.equal(recentScanNull.minAgeHours, 24, 'minAgeHours 为 null 时必须回落为默认 24 小时');
-    const recentScanEmpty = brainCleaner.scanBrainCache({ brainDir: brainPruneDir, minAgeHours: '' });
+    const recentScanEmpty = await brainCleaner.scanBrainCacheAsync({ brainDir: brainPruneDir, minAgeHours: '', force: true });
     assert.equal(recentScanEmpty.minAgeHours, 24, 'minAgeHours 为空串时必须回落为默认 24 小时');
     // v2.3.14 P0-6 回归：buildStateResponse 优先使用非阻塞 inspectShortcutsAsync 且在 TTL 内复用缓存不重复调用
     let syncShortcutCalls = 0;

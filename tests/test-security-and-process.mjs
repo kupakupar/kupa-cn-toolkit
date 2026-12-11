@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PLUGIN_ROOT } from './_helpers.mjs';
 import { extractZipSafe } from '../lib/self-updater.mjs';
-import { cleanBrainCache } from '../lib/brain-cleaner.mjs';
+import { cleanBrainCacheAsync } from '../lib/brain-cleaner.mjs';
 
 const require = createRequire(import.meta.url);
 const winProcess = require(path.join(PLUGIN_ROOT, 'lib/win-process.cjs'));
@@ -130,14 +130,19 @@ const cdpLauncher = require(path.join(PLUGIN_ROOT, 'lib/cdp-launcher.cjs'));
   }
 }
 
-// 3. cleanBrainCache requireScanToken enforces non-empty preview manifest lock
+// 3. cleanBrainCacheAsync requireScanToken enforces non-empty preview manifest lock
 {
-  assert.throws(
-    () => cleanBrainCache({ requireScanToken: true, dryRun: false, scanToken: '' }),
+  await assert.rejects(
+    () => cleanBrainCacheAsync({ requireScanToken: true, dryRun: false, scanToken: '' }),
     /缺少有效预览令牌/
   );
   // dryRun without token remains allowed
-  const dryRes = cleanBrainCache({ requireScanToken: true, dryRun: true, scanToken: '', brainDir: path.join(tmpdir(), 'nonexistent-kupa-brain-dir-999') });
+  const dryRes = await cleanBrainCacheAsync({
+    requireScanToken: true,
+    dryRun: true,
+    scanToken: '',
+    brainDir: path.join(tmpdir(), 'nonexistent-kupa-brain-dir-999'),
+  });
   assert.equal(dryRes.ok, true);
 }
 
