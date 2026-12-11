@@ -257,7 +257,9 @@ export function buildMcpAppHtml({ pluginRoot = PLUGIN_ROOT } = {}) {
     .replace(/^\s*<link\s+rel="stylesheet"[^>]*fonts\.googleapis\.com[^>]*>\s*\r?\n?/im, '')
     .replace(
       /<link\s+rel="stylesheet"\s+href="\/styles\.css"\s*\/?>/i,
-      () => `<style>\n${escapeInlineTag(rawCss, 'style')}\n</style>`
+      () =>
+        `<script>(function(){try{var t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';if(!document.documentElement.dataset.theme)document.documentElement.dataset.theme=t;}catch(e){}})();</script>\n` +
+        `<style>\n${escapeInlineTag(rawCss, 'style')}\n</style>`
     )
     .replace(
       /<script\s+src="\/app\.js"><\/script>/i,
