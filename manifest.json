@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.5.0",
-  "tag": "v2.5.0",
-  "publishedAt": "2026-12-11T08:16:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.5.0/kupa-cn-toolkit-v2.5.0.zip",
-  "sha256": "19c87e7d3cb44041719eb8f93adc7c05a2f30edb96a0b8f0fdd9e4e64810e688",
-  "size": 826711,
+  "version": "2.5.1",
+  "tag": "v2.5.1",
+  "publishedAt": "2026-12-11T08:33:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.5.1/kupa-cn-toolkit-v2.5.1.zip",
+  "sha256": "050abc4e4a7c840182840d46ce0f5c7ed86ddc615e6fe88663ea41c277a55f79",
+  "size": 828655,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.5.0：① 跨机云同步新增「自包含二进制插件内容寻址 Blob 同步」（支持 agyrs、phantom-win 等含 .exe/.dll/node_modules 的自建原生插件）：独立 ZIP 包按内容 SHA-256 去重（日常未变动 0 字节上传/下载）、按 OS/架构平台标签（win32-x64 等）严格隔离、自动剔除 .pdb/日志/临时文件与 Zip-Slip 拦截、支持 ${HOME} 路径归一化与 E2EE 密钥回填，并在副机文件被占用时无缝回退至冷态重启暂存校验替换；② Google Drive 传输层新增 >4 MiB 自动切换 Resumable 8 MiB 分片续传与过期孤儿 Blob 自动清理，同步放宽 MCP 桥接超时至 180s；③ 修复快捷提示词预设弹窗在长预设异步加载后向下掉出视口/被任务栏遮挡的问题，改为相对触发按钮向上锚定并动态限制高度；④ 固定快捷提示词预设顺序，彻底取消按最近使用时间 (lastUsedAt) 或编辑时间 (updatedAt) 自动上浮跳序，仅由用户手动置顶或拖动调整顺序。"
+  "changelog": "Kupa CN Toolkit v2.5.1：① 修复大体积二进制插件同步（push/pull/rollback/补装插件）在慢速网络下超过 60 秒触发 MCP Host 硬超时（MCP error -32001: Request timed out）的问题：长时同步操作改为后台异步任务 + 秒级 jobStatus 轮询并实时显示已用秒数，彻底杜绝 MCP RPC 超时；② 修复 Windows 解压大型原生二进制插件（如 agyrs.exe）后因 Windows Defender 实时扫描短时加锁导致目录重命名报 EPERM 同步异常的问题：新增最长 ~6 秒指数退避重命名重试，若持续被运行中进程占用则自动回滚旧目录并平滑降级至冷态重启暂存替换。"
 }

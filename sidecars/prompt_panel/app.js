@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.5.0';
+  const PANEL_CTRL_VERSION = '2.5.1';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -1574,6 +1574,13 @@
               : '开启后自动同步规则、技能、预设与全部自研插件（含原生二进制分包），零模型 Token 消耗');
     }
 
+    const LONG_SYNC_OP_LABELS = {
+      push: '正在打包并推送快照与原生插件包',
+      pull: '正在从云端拉取快照与原生插件包',
+      rollback: '正在回滚历史快照',
+      installMarketplace: '正在补装官方市场插件',
+    };
+
     async function runSyncAction(payload, okToast = '') {
       if (ui.syncBusy) return null;
       ui.syncBusy = true;
@@ -1581,8 +1588,56 @@
       if (ui.data) renderSyncCard(ui.data.sync || null);
       const token = beginStateMutation();
       try {
-        const res = await apiPost('/api/sync/action', payload);
+        const op = String(payload?.op || '');
+        const isLongOp = Object.prototype.hasOwnProperty.call(LONG_SYNC_OP_LABELS, op);
+        const reqPayload = isLongOp ? { ...payload, async: true } : payload;
+        let res = await apiPost('/api/sync/action', reqPayload);
         if (destroyed) return null;
+
+        // 规避 MCP Host 60s 单次 RPC 硬超时 (-32001)：长耗时大包上传/下载改用后台任务 + 秒级轮询
+        if (res?.syncResult?.async && res?.syncResult?.job?.id) {
+          const jobId = res.syncResult.job.id;
+          const baseLabel = LONG_SYNC_OP_LABELS[op] || '正在执行云同步';
+          const startedAt = Number(res.syncResult.job.startedAt || Date.now());
+          const deadline = Date.now() + 10 * 60 * 1000;
+          let consecutiveErrors = 0;
+
+          while (!destroyed) {
+            const job = res?.syncResult?.job;
+            if (job?.status === 'done') {
+              res = {
+                ...res,
+                syncResult: { ok: true, result: job.result, sync: res?.syncResult?.sync || res?.sync },
+              };
+              ui.syncStatusMsg = '';
+              break;
+            }
+            if (job?.status === 'error') {
+              throw new Error(job.error || '云同步操作失败');
+            }
+            if (!job) {
+              throw new Error('云同步后台任务状态丢失，请刷新后重试');
+            }
+            if (Date.now() > deadline) {
+              throw new Error('云同步等待超时（已超过 10 分钟），请检查网络连接后重试');
+            }
+            const elapsedSec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+            ui.syncStatusMsg =
+              elapsedSec >= 3 ? `${baseLabel}…（已用 ${elapsedSec} 秒）` : `${baseLabel}…`;
+            if (ui.data) renderSyncCard(res?.sync || ui.data.sync || null);
+            await new Promise((r) => setTimeout(r, 1000));
+            if (destroyed) return null;
+            try {
+              res = await apiPost('/api/sync/action', { op: 'jobStatus', jobId });
+              consecutiveErrors = 0;
+            } catch (pollErr) {
+              consecutiveErrors += 1;
+              if (consecutiveErrors >= 3) throw pollErr;
+            }
+          }
+          if (destroyed) return null;
+        }
+
         if (token === stateEpoch) {
           ui.data = res;
           if (res.etag) ui.etag = res.etag;

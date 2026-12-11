@@ -27,8 +27,29 @@ export function createSyncCoordinator({
     onKupaStateUpdated,
   });
 
+  let jobSeq = 0;
+  let activeJob = null;
+  const ASYNC_OPS = new Set(['push', 'pull', 'rollback', 'installMarketplace']);
+
+  function serializeJob(job) {
+    if (!job) return null;
+    return {
+      id: job.id,
+      op: job.op,
+      status: job.status,
+      startedAt: job.startedAt,
+      finishedAt: job.finishedAt,
+      result: job.result,
+      error: job.error,
+    };
+  }
+
   function getSummary() {
-    return engine.getStatus();
+    const base = engine.getStatus();
+    if (activeJob && activeJob.status === 'running') {
+      return { ...base, syncing: true };
+    }
+    return base;
   }
 
   function buildQuickSig(precomputed = null) {
@@ -95,18 +116,87 @@ export function createSyncCoordinator({
     return buildColdApplyHook({ installMarketplace: wantPlugins });
   }
 
+  async function executeLongOp(op, data = {}) {
+    switch (op) {
+      case 'push':
+        return await engine.push({
+          forceAsSecondary: Boolean(data?.forceAsSecondary),
+          note: typeof data?.note === 'string' ? data.note : '',
+        });
+      case 'pull':
+        return await engine.pull({
+          force: data?.force !== false,
+          applyColdImmediately: false,
+        });
+      case 'rollback': {
+        const snapshotId = String(data?.snapshotId || '').trim();
+        if (!snapshotId) throw new Error('缺少目标快照 ID');
+        return await engine.rollbackToSnapshot(snapshotId, { applyColdImmediately: false });
+      }
+      case 'installMarketplace': {
+        const cur = engine.getStatus();
+        const p = cur.pendingCold || {};
+        if (!p.hasPending || (p.missingMarketplace || []).length === 0) {
+          return { ok: true, applied: false, reason: 'no_missing_marketplace', status: cur };
+        }
+        if (p.hasColdConfig || p.lockedFileCount > 0 || (p.pendingPluginBlobsCount || 0) > 0) {
+          throw new Error('当前仍有待冷态合并的 config.json、锁定文件或二进制插件，请点击「重启并应用」一并安全完成');
+        }
+        return engine.applyPendingCold({
+          dryRun: false,
+          installMarketplace: true,
+        });
+      }
+      default:
+        throw new Error(`未知异步云同步操作: ${op}`);
+    }
+  }
+
   async function handleAction(data = {}) {
     const op = String(data?.op || 'status').trim();
+    if (op === 'jobStatus') {
+      const reqId = typeof data?.jobId === 'string' ? data.jobId.trim() : '';
+      const matched = activeJob && (!reqId || activeJob.id === reqId) ? serializeJob(activeJob) : null;
+      return { ok: true, job: matched, sync: getSummary() };
+    }
+    if (ASYNC_OPS.has(op) && data?.async === true) {
+      if (activeJob && activeJob.status === 'running') {
+        return { ok: true, async: true, reused: true, job: serializeJob(activeJob), sync: getSummary() };
+      }
+      const job = {
+        id: `sync_${Date.now()}_${++jobSeq}`,
+        op,
+        status: 'running',
+        startedAt: Date.now(),
+        finishedAt: 0,
+        result: null,
+        error: '',
+      };
+      activeJob = job;
+      void (async () => {
+        try {
+          const result = await executeLongOp(op, data);
+          job.status = 'done';
+          job.result = result;
+          job.finishedAt = Date.now();
+        } catch (err) {
+          job.status = 'error';
+          job.error = err?.message || '云同步操作失败';
+          job.finishedAt = Date.now();
+        }
+      })();
+      return { ok: true, async: true, job: serializeJob(job), sync: getSummary() };
+    }
     switch (op) {
       case 'status':
-        return { ok: true, sync: engine.getStatus() };
+        return { ok: true, sync: getSummary() };
       case 'configure': {
         const sync = engine.configure(data?.config || data);
         return { ok: true, sync };
       }
       case 'test': {
         const testResult = await engine.testConnection();
-        return { ok: true, testResult, sync: engine.getStatus() };
+        return { ok: true, testResult, sync: getSummary() };
       }
       case 'gdriveLogin': {
         const res = await engine.startGdriveLogin({
@@ -117,7 +207,7 @@ export function createSyncCoordinator({
         return { ok: true, authUrl: res.authUrl, browserOpened, sync: res.status };
       }
       case 'openAuthUrl': {
-        const cur = engine.getStatus();
+        const cur = getSummary();
         const url = cur.oauthAuthUrl || '';
         const browserOpened = url ? openExternalAuthUrl(url) : false;
         return { ok: Boolean(browserOpened), browserOpened, authUrl: url, sync: cur };
@@ -126,29 +216,16 @@ export function createSyncCoordinator({
         const sync = engine.logoutGdrive();
         return { ok: true, sync };
       }
-      case 'push': {
-        const result = await engine.push({
-          forceAsSecondary: Boolean(data?.forceAsSecondary),
-          note: typeof data?.note === 'string' ? data.note : '',
-        });
-        return { ok: true, result, sync: result.status };
-      }
-      case 'pull': {
-        const result = await engine.pull({
-          force: data?.force !== false,
-          applyColdImmediately: false,
-        });
-        return { ok: true, result, sync: result.status };
+      case 'push':
+      case 'pull':
+      case 'rollback':
+      case 'installMarketplace': {
+        const result = await executeLongOp(op, data);
+        return { ok: true, result, sync: result?.status || getSummary() };
       }
       case 'snapshots': {
         const list = await engine.listSnapshots();
-        return { ok: true, ...list, sync: engine.getStatus() };
-      }
-      case 'rollback': {
-        const snapshotId = String(data?.snapshotId || '').trim();
-        if (!snapshotId) throw new Error('缺少目标快照 ID');
-        const result = await engine.rollbackToSnapshot(snapshotId, { applyColdImmediately: false });
-        return { ok: true, result, sync: result.status };
+        return { ok: true, ...list, sync: getSummary() };
       }
       case 'applyCold': {
         const result = engine.applyPendingCold({
@@ -159,21 +236,6 @@ export function createSyncCoordinator({
       }
       case 'dismissPending': {
         const result = engine.dismissPendingCold();
-        return { ok: true, result, sync: result.status };
-      }
-      case 'installMarketplace': {
-        const cur = engine.getStatus();
-        const p = cur.pendingCold || {};
-        if (!p.hasPending || (p.missingMarketplace || []).length === 0) {
-          return { ok: true, result: { ok: true, applied: false, reason: 'no_missing_marketplace' }, sync: cur };
-        }
-        if (p.hasColdConfig || p.lockedFileCount > 0 || (p.pendingPluginBlobsCount || 0) > 0) {
-          throw new Error('当前仍有待冷态合并的 config.json、锁定文件或二进制插件，请点击「重启并应用」一并安全完成');
-        }
-        const result = engine.applyPendingCold({
-          dryRun: false,
-          installMarketplace: true,
-        });
         return { ok: true, result, sync: result.status };
       }
       default:

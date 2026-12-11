@@ -32,6 +32,7 @@ import {
   resolveSyncRoots,
 } from '../lib/sync-manifest.mjs';
 import {
+  applyPluginBlobArchive,
   buildZipBuffer,
   CURRENT_PLATFORM_TAG,
   extractZipBuffer,
@@ -1290,8 +1291,89 @@ try {
     assert.equal(downloaded.equals(bigBuf), true, '分片上传后回读字节流必须完全一致');
     assert.equal(await gd.pruneBlobs([]), 1);
     assert.equal(await gd.hasBlob(bigBlobId), false);
+
+    // 10f. Windows Defender EPERM retry on stageDir->targetDir + persistent EPERM rollback to locked:true
+    const epermHost = makeFakeHome('host-eperm-retry');
+    const epermZip = buildZipBuffer([
+      { name: 'plugin.json', data: Buffer.from('{"name":"win-bin"}\n') },
+      { name: 'bin/agyrs.exe', data: Buffer.from('MZ-NEW-EXE') },
+    ]);
+    let stageAttempts = 0;
+    const transientRes = applyPluginBlobArchive({
+      pluginId: 'win-bin',
+      zipBuf: epermZip,
+      configDir: epermHost.roots.configDir,
+      homeDir: epermHost.homeDir,
+      sleepFn: () => {},
+      renameFn: (src, dst) => {
+        if (src.includes('.kupa-blob-stage-')) {
+          stageAttempts += 1;
+          if (stageAttempts <= 2) {
+            throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+          }
+        }
+        fs.renameSync(src, dst);
+      },
+    });
+    assert.equal(transientRes.ok, true);
+    assert.equal(transientRes.applied, true);
+    assert.equal(stageAttempts, 3, '短时 Defender EPERM 锁应通过退避重试自动恢复成功');
+    assert.equal(fs.readFileSync(path.join(epermHost.roots.configDir, 'plugins', 'win-bin', 'bin', 'agyrs.exe'), 'utf8'), 'MZ-NEW-EXE');
+
+    // Persistent EPERM on stageDir->targetDir with existing dir must roll back backup & return locked:true (never throw)
+    const epermZipV2 = buildZipBuffer([
+      { name: 'plugin.json', data: Buffer.from('{"name":"win-bin"}\n') },
+      { name: 'bin/agyrs.exe', data: Buffer.from('MZ-V2-EXE') },
+    ]);
+    const persistLockedRes = applyPluginBlobArchive({
+      pluginId: 'win-bin',
+      zipBuf: epermZipV2,
+      configDir: epermHost.roots.configDir,
+      homeDir: epermHost.homeDir,
+      sleepFn: () => {},
+      renameFn: (src, dst) => {
+        if (src.includes('.kupa-blob-stage-')) {
+          throw Object.assign(new Error('EPERM: persistent AV lock'), { code: 'EPERM' });
+        }
+        fs.renameSync(src, dst);
+      },
+    });
+    assert.equal(persistLockedRes.ok, false);
+    assert.equal(persistLockedRes.locked, true, '持续 EPERM 锁应平滑降级为 locked:true 交由冷态重启替换，不得报同步异常');
+    assert.equal(
+      fs.readFileSync(path.join(epermHost.roots.configDir, 'plugins', 'win-bin', 'bin', 'agyrs.exe'), 'utf8'),
+      'MZ-NEW-EXE',
+      '降级失败后必须完整回滚原插件目录'
+    );
+
+    // 10g. Async sync.action job + fast jobStatus polling (avoids MCP host 60s -32001 timeout)
+    const asyncHost = makeFakeHome('host-async-job');
+    const asyncCloud = path.join(tmpRoot, 'cloud-async-job');
+    writeFile(path.join(asyncHost.roots.geminiDir, 'GEMINI.md'), '# async-test\n');
+    const asyncCoord = createSyncCoordinator({
+      homeDir: asyncHost.homeDir,
+      getDataDirFn: () => asyncHost.roots.dataDir,
+      credOpts: { useOsStore: false },
+    });
+    await asyncCoord.handleAction({
+      op: 'configure',
+      config: { enabled: true, backend: 'local', role: 'primary', localDir: asyncCloud, autoWatch: false },
+    });
+    const started = await asyncCoord.handleAction({ op: 'push', async: true });
+    assert.equal(started.ok, true);
+    assert.equal(started.async, true);
+    assert.ok(started.job?.id);
+    let polled = started;
+    for (let i = 0; i < 40 && polled.job?.status === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      polled = await asyncCoord.handleAction({ op: 'jobStatus', jobId: started.job.id });
+    }
+    assert.equal(polled.job?.status, 'done', '异步云同步后台任务应正常收敛为 done');
+    assert.equal(polled.job?.result?.ok, true);
+    assert.equal(polled.job?.result?.revision, 1);
+    asyncCoord.stop();
   }
-  console.log('Test 10 (二进制插件内容寻址 Blob 同步、0字节去重、孤儿清理、跨平台隔离、锁文件冷态暂存与 GDrive 9MiB 分片上传) PASSED');
+  console.log('Test 10 (二进制插件内容寻址 Blob 同步、0字节去重、孤儿清理、跨平台隔离、锁文件冷态暂存、EPERM重试降级、异步轮询与 GDrive 9MiB 分片上传) PASSED');
 
   console.log('\nALL CLOUD SYNC PHASE 1 + PHASE 2 + BINARY BLOB TESTS PASSED!');
 } finally {
