@@ -38,20 +38,26 @@
       toastTimer: null,
       toastBumpTimer: null,
       cnNeedsReload: false,
-      activeConfirm: '', // '' | 'mainRestart' | 'advRestart' | 'releaseRestart' | 'cleanBrain' | 'syncColdRestart'
+      activeConfirm: '',
+      confirmOpenerEl: null,
       confirmBrainToken: '',
       confirmArmTimer: null,
       confirmArmed: true,
+      pendingTranslateConfirm: '', // '' | 'removeLocalMt' | 'clearCustomKey'
+      pendingSyncConfirm: null, // { kind, snapshotId, label } | null
       releasePhase: 'idle', // 'idle' | 'checking' | 'applying'
       dismissedReleaseVersion: '',
+      connFailStreak: 0,
       usageData: null,
       usageLoadedAt: 0,
       usageRefreshing: false,
+      usageError: '',
       usageFailStreak: 0,
       usageNextRetryAt: 0,
       brainData: null,
       brainLoadedAt: 0,
       brainScanning: false,
+      brainError: '',
       exportingMd: false,
       lastExportedFile: null,
       activeConversationId: '',
@@ -62,17 +68,27 @@
       predictModels: null,
       predictModelsLoadedAt: 0,
       predictModelsLoading: false,
+      predictModelsError: '',
       openDrawer: '', // '' | 'translate' | 'titleEngine' | 'syncSnapshots'
+      previewTranslateEngine: '', // '' | 'google' | 'local' | 'agy' | 'custom'
+      previewSyncBackend: '', // '' | 'local' | 'gdrive'
       translateAgyModels: null,
       translateAgyLoadedAt: 0,
       translateAgyLoading: false,
       translateAgyError: '',
       customModels: [],
-      translateOp: 'idle', // 'idle' | 'fetchingCustom' | 'testingCustom' | 'testingAgy' | 'testingLocal' | 'removingLocal'
+      translateOp: 'idle', // 'idle' | 'fetchingCustom' | 'savingCustom' | 'testingCustom' | 'testingAgy' | 'testingLocal' | 'removingLocal'
+      localStartingDownload: false,
       localPollTimer: null,
+      localPollFailStreak: 0,
       localStatusMsg: '',
       syncBusy: false,
+      syncActiveOp: '',
+      syncSnapshotsPhase: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
+      syncSnapshotsError: '',
       syncSnapshots: [],
+      syncDirHints: null,
+      syncDirHintsLoaded: false,
       syncFormDirty: false,
       syncHydratedSig: '',
       syncStatusMsg: '',
@@ -84,6 +100,9 @@
       busyAction: '',
       revealedOnce: false,
     };
+    const pendingCnKeys = new Set();
+    let toastHoverPaused = false;
+    let toastHoldMs = 2600;
 
     const isConfirmOpen = (key) => ui.activeConfirm === key;
     const isMcpGlobal = Boolean(typeof document !== 'undefined' && document.documentElement?.dataset?.mcpGlobal === '1');
@@ -254,12 +273,65 @@
       }
     }
 
+    function formatUserError(err, fallback = '操作失败，请稍后重试') {
+      const raw = String((err && err.message) || err || '').trim();
+      if (!raw) return fallback;
+      if (/AbortError|timed?\s*out|-32001|超时/i.test(raw)) return '请求响应超时，请稍后重试';
+      if (/ECONNREFUSED|Failed to fetch|NetworkError|fetch failed/i.test(raw)) return '无法连接到后台服务，请稍后重试或重新打开面板';
+      if (/未知操作:\s*sync\.action/.test(raw)) return '后台服务尚未重载，请重启一次 Antigravity 后重试';
+      if (/HTTP\s*404\b/i.test(raw)) return '未找到对应更新文件，请稍后再试';
+      if (/HTTP\s*429\b|限流/i.test(raw)) return '免费在线翻译暂时较忙，请稍后重试或切换离线模型';
+      if (/HTTP\s*5\d\d\b/i.test(raw)) return '服务暂时不可用，请稍后重试';
+      return raw
+        .replace(/Sidecar\s*后端|后端\s*Sidecar|Sidecar/gi, '后台服务')
+        .replace(/\bPull-First\b/gi, '首次先拉取保护')
+        .replace(/\bappDataFolder\b/gi, '插件专用隐藏空间')
+        .replace(/\bsecrets\.enc\b/gi, '加密密钥库')
+        .replace(/\bconfig\.json\b/gi, '客户端设置文件')
+        .replace(/\bCDP\s*桥接/gi, '桌面通信');
+    }
+
+    function hideToastNow() {
+      const el = $('toast');
+      if (!el) return;
+      clearTimeout(ui.toastTimer);
+      el.classList.remove('show', 'bump');
+      el.setAttribute('aria-hidden', 'true');
+    }
+
+    function scheduleToastHide(delayMs) {
+      clearTimeout(ui.toastTimer);
+      ui.toastTimer = setTimeout(() => {
+        if (destroyed || toastHoverPaused) return;
+        hideToastNow();
+      }, delayMs);
+    }
+
+    const toastElInit = $('toast');
+    if (toastElInit) {
+      toastElInit.addEventListener('mouseenter', () => {
+        toastHoverPaused = true;
+        clearTimeout(ui.toastTimer);
+      });
+      toastElInit.addEventListener('mouseleave', () => {
+        toastHoverPaused = false;
+        if (toastElInit.classList.contains('show')) {
+          scheduleToastHide(Math.min(1800, toastHoldMs));
+        }
+      });
+      toastElInit.addEventListener('click', () => hideToastNow());
+    }
+
     function toast(msg, variant = 'info') {
       if (destroyed) return;
       const el = $('toast');
       if (!el) return;
+      const cleanMsg = String(msg || '').replace(/^\s*✓\s*/, '').trim();
+      if (!cleanMsg) return;
       const wasVisible = el.classList.contains('show');
-      el.textContent = msg;
+      el.textContent = cleanMsg;
+      el.setAttribute('role', variant === 'error' ? 'alert' : 'status');
+      el.setAttribute('aria-live', variant === 'error' ? 'assertive' : 'polite');
       el.classList.remove('toast--error', 'toast--warn', 'toast--success', 'bump');
       if (variant === 'error') el.classList.add('toast--error');
       else if (variant === 'warn') el.classList.add('toast--warn');
@@ -274,13 +346,9 @@
           if (!destroyed) el.classList.remove('bump');
         }, 180);
       }
-      clearTimeout(ui.toastTimer);
-      const holdMs = variant === 'error' ? 3600 : variant === 'warn' ? 3000 : 2400;
-      ui.toastTimer = setTimeout(() => {
-        if (destroyed) return;
-        el.classList.remove('show', 'bump');
-        el.setAttribute('aria-hidden', 'true');
-      }, holdMs);
+      const isLong = cleanMsg.length > 24;
+      toastHoldMs = variant === 'error' ? (isLong ? 5200 : 4000) : variant === 'warn' ? (isLong ? 4800 : 3400) : isLong ? 4500 : 2600;
+      if (!toastHoverPaused) scheduleToastHide(toastHoldMs);
     }
 
     function pulseSwitchError(inputEl) {
@@ -328,6 +396,29 @@
       '/api/sync/action': 'sync.action',
     };
 
+    function resolveHttpTimeoutMs(path) {
+      if (/\/api\/(?:release\/apply|sync\/action|translate\/local|cn\/translate-history-titles|export\/markdown)/.test(path)) {
+        return 60_000;
+      }
+      return 25_000;
+    }
+
+    async function fetchWithTimeout(path, init) {
+      const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), resolveHttpTimeoutMs(path)) : null;
+      try {
+        return await f(path, ctrl ? { ...init, signal: ctrl.signal } : init);
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          throw new Error('请求响应超时，请稍后重试');
+        }
+        throw err;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
     async function apiGet(path) {
       if (invokeFn) {
         const qIdx = path.indexOf('?');
@@ -347,8 +438,7 @@
         if (pathname === '/api/prompt/predict-models') return invokeFn('prompt.predictModels', { force: qs.get('force') === '1' });
         throw new Error(`未知接口: ${pathname}`);
       }
-      const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
-      const res = await f(path, { method: 'GET' });
+      const res = await fetchWithTimeout(path, { method: 'GET' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     }
@@ -361,8 +451,7 @@
         if (!mapped) throw new Error(`未知接口: ${pathname}`);
         return invokeFn(mapped, body || {});
       }
-      const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
-      const res = await f(path, {
+      const res = await fetchWithTimeout(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -402,18 +491,21 @@
         if (res && typeof res === 'object') {
           ui.usageData = res;
           ui.usageLoadedAt = Date.now();
+          ui.usageError = '';
           ui.usageFailStreak = 0;
           ui.usageNextRetryAt = 0;
           if (!silent) toast('用量统计已刷新', 'success');
         } else {
+          ui.usageError = '用量数据格式异常，请点击右上角重试';
           ui.usageFailStreak = Math.min(ui.usageFailStreak + 1, 4);
           ui.usageNextRetryAt = Date.now() + Math.min(USAGE_FRESH_MS, 15_000 * 2 ** (ui.usageFailStreak - 1));
         }
       } catch (err) {
         if (destroyed) return;
+        ui.usageError = formatUserError(err, '统计用量失败，请点击右上角重试');
         ui.usageFailStreak = Math.min(ui.usageFailStreak + 1, 4);
         ui.usageNextRetryAt = Date.now() + Math.min(USAGE_FRESH_MS, 15_000 * 2 ** (ui.usageFailStreak - 1));
-        if (!silent) toast(`刷新用量失败：${err.message}`, 'error');
+        if (!silent) toast(`刷新用量失败：${ui.usageError}`, 'error');
         if (throwOnError) throw err;
       } finally {
         ui.usageRefreshing = false;
@@ -421,15 +513,15 @@
       }
     }
 
-    async function loadBrainScan({ skipRender = false } = {}) {
+    async function loadBrainScan({ skipRender = false, silent = true } = {}) {
       if (destroyed || ui.brainScanning) return;
-      // 任何重扫立即撤销已打开的旧清理确认，防止确认清单 A 却提交清单 B（P1-1）
       if (isConfirmOpen('cleanBrain')) {
         resetConfirms();
       } else if (ui.confirmBrainToken) {
         ui.confirmBrainToken = '';
       }
       ui.brainScanning = true;
+      ui.brainError = '';
       if (!skipRender && ui.data) renderToolsTab();
       try {
         const res = await apiGet('/api/brain/scan');
@@ -437,9 +529,14 @@
         if (res && typeof res === 'object') {
           ui.brainData = res;
           ui.brainLoadedAt = Date.now();
+          ui.brainError = '';
+        } else {
+          ui.brainError = '未能读取脑区缓存状态，请点击「重扫」重试';
         }
-      } catch {
-        // 静默兜底
+      } catch (err) {
+        if (destroyed) return;
+        ui.brainError = formatUserError(err, '扫描脑区缓存失败，请点击「重扫」重试');
+        if (!silent) toast(`扫描失败：${ui.brainError}`, 'error');
       } finally {
         ui.brainScanning = false;
         if (!destroyed && ui.data) renderToolsTab();
@@ -592,15 +689,16 @@
           kDeskVal.classList.add('is-ok');
           kDeskVal.textContent = '已开启';
           const winCount = Number(cdp.attachedCount || 0);
-          kDeskSub.textContent = `${cdp.port ? `CDP :${cdp.port}` : 'CDP 已连'} · ${winCount > 0 ? `${winCount} 个窗口生效` : '免改原文件'} · 词库 v${dictVer}`;
+          kDeskSub.textContent = `${winCount > 0 ? `${winCount} 个窗口生效` : '免改原文件运行'} · 词库 v${dictVer}`;
+          kDeskSub.title = cdp.port ? `实时通信端口 :${cdp.port}` : '';
         } else if (hasInjectError) {
           kDeskVal.classList.add('is-warn');
           kDeskVal.textContent = '加载异常';
           kDeskSub.textContent = '点击前往维护页重新同步模块';
         } else {
           kDeskVal.classList.add('is-warn');
-          kDeskVal.textContent = '待重启启用';
-          kDeskSub.textContent = '点击前往维护页一键开启增强';
+          kDeskVal.textContent = '需重启开启';
+          kDeskSub.textContent = '点击前往开启桌面实时增强';
         }
       }
 
@@ -619,16 +717,16 @@
         kTrVal.textContent = engNames[eng] || '免费在线翻译';
         if (eng === 'local') {
           kTrSub.textContent = localMt.ready
-            ? 'Bergamot v2.2 就绪 · 零限流零外连'
+            ? '离线就绪 · 无限额免联网'
             : localMt.downloading
               ? `离线模型下载中 ${localMt.progressPct || 0}%`
-              : '点击下方展开按需下载离线模型';
+              : '点击展开下载本地离线小模型';
         } else if (eng === 'agy') {
-          kTrSub.textContent = `模型：${st.translateModel && st.translateModel !== 'auto' ? st.translateModel : '自动低消耗'}`;
+          kTrSub.textContent = `模型：${st.translateModel && st.translateModel !== 'auto' ? st.translateModel : '自动推荐'}`;
         } else if (eng === 'custom') {
-          kTrSub.textContent = st.customTranslateModel ? `模型：${st.customTranslateModel}` : '已接自定义 OpenAI / Ollama';
+          kTrSub.textContent = st.customTranslateModel ? `模型：${st.customTranslateModel}` : '点击配置自定义 API';
         } else {
-          kTrSub.textContent = '思考展开与侧边栏标题自动译中';
+          kTrSub.textContent = '点击展开切换离线模型或自备接口';
         }
       }
 
@@ -643,9 +741,13 @@
           const reqN = Number(u.today?.requests || 0);
           kUseVal.textContent = formatTokensCompact(u.today?.totalTokens);
           kUseSub.textContent = `${reqN > 0 ? `${reqN} 次调用 · ` : ''}缓存命中 ${hitRate.toFixed(1)}% · 7天 ${formatTokensCompact(u.last7d?.totalTokens)}`;
+        } else if (ui.usageError) {
+          kUseVal.classList.add('is-warn');
+          kUseVal.textContent = '读取失败';
+          kUseSub.textContent = '点击前往工具页重试统计';
         } else {
           kUseVal.textContent = ui.usageRefreshing ? '统计中…' : '--';
-          kUseSub.textContent = '本机 12 周 Token 与 Prompt Cache';
+          kUseSub.textContent = '本机 12 周用量与缓存节省';
         }
       }
 
@@ -655,18 +757,18 @@
         kSyncVal.className = 'mcp-kpi-val tabular-nums';
         const bName = sync.backend === 'gdrive' ? 'Google Drive' : '本地云盘';
         const rName = sync.role === 'secondary' ? '副机' : '主机';
-        const e2ee = sync.hasPassphrase ? ' · E2EE' : '';
+        const e2ee = sync.hasPassphrase ? ' · 已加密' : '';
         if (!sync.enabled) {
           kSyncVal.textContent = '未开启';
-          kSyncSub.textContent = '点击前往维护页配置跨机云同步';
+          kSyncSub.textContent = '点击配置跨机云同步';
         } else if (sync.lastError) {
           kSyncVal.classList.add('is-err');
           kSyncVal.textContent = '同步异常';
-          kSyncSub.textContent = sync.lastError;
+          kSyncSub.textContent = formatUserError(sync.lastError, '同步异常，点击查看详情');
         } else if (sync.pendingCold?.hasPending) {
           kSyncVal.classList.add('is-warn');
-          kSyncVal.textContent = '待冷态应用';
-          kSyncSub.textContent = `v${sync.pendingCold.sourceRevision || 0} 暂存就绪 · 点击前往重启应用`;
+          kSyncVal.textContent = '待重启应用';
+          kSyncSub.textContent = `v${sync.pendingCold.sourceRevision || 0} 变更已就绪 · 点击前往应用`;
         } else if (sync.lastRevision > 0) {
           kSyncVal.classList.add('is-ok');
           kSyncVal.textContent = `已同步 · v${sync.lastRevision}`;
@@ -678,10 +780,17 @@
         }
       }
 
-      $('mcp-kpi-translate')?.classList.toggle('is-current', ui.activeTab === 'features');
-      $('mcp-kpi-usage')?.classList.toggle('is-current', ui.activeTab === 'tools');
-      $('mcp-kpi-desktop')?.classList.toggle('is-current', ui.activeTab === 'maint');
-      $('mcp-kpi-sync')?.classList.toggle('is-current', ui.activeTab === 'maint');
+      const setKpiCurrent = (id, active) => {
+        const el = $(id);
+        if (!el) return;
+        el.classList.toggle('is-current', active);
+        if (active) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
+      };
+      setKpiCurrent('mcp-kpi-translate', ui.activeTab === 'features');
+      setKpiCurrent('mcp-kpi-usage', ui.activeTab === 'tools');
+      setKpiCurrent('mcp-kpi-desktop', ui.activeTab === 'maint');
+      setKpiCurrent('mcp-kpi-sync', false);
     }
 
     function renderToolsTab() {
@@ -693,14 +802,20 @@
       const exportSel = $('export-conv-select');
       if (exportSel) {
         const convList = Array.isArray(ui.data?.recentConversations) ? ui.data.recentConversations : [];
-        const sig = convList.map((c) => `${c.id}:${c.title}`).join('|');
+        const activeId = String(ui.activeConversationId || (getConversationIdFn ? getConversationIdFn() : '') || '').trim();
+        const activeConv = activeId ? convList.find((c) => c.id === activeId) : null;
+        const autoTarget = activeConv || convList[0] || null;
+        const autoLabel = autoTarget
+          ? `自动（${activeConv ? '当前' : '最近'}：${String(autoTarget.title || autoTarget.id.slice(0, 8)).slice(0, 14)}）`
+          : '自动（当前/最近）';
+        const sig = `${autoLabel}|${convList.map((c) => `${c.id}:${c.title}`).join('|')}`;
         if (exportSel.dataset.renderKey !== sig) {
           exportSel.dataset.renderKey = sig;
           const prevVal = ui.selectedExportConvId || exportSel.value || '';
           exportSel.innerHTML = '';
           const autoOpt = document.createElement('option');
           autoOpt.value = '';
-          autoOpt.textContent = '自动（当前/最近）';
+          autoOpt.textContent = autoLabel;
           exportSel.appendChild(autoOpt);
           for (const c of convList) {
             const opt = document.createElement('option');
@@ -793,12 +908,26 @@
           if (confText && reclaim >= 1024) {
             confText.textContent = `将清理 ${b.cleanableConversationCount || 0} 个历史会话的临时缓存（约 ${formatBytesCompact(reclaim)}），近 24 小时活跃会话、完整对话日志、Markdown 产物与上传附件均严格保留。`;
           }
+        } else if (ui.brainError) {
+          if (reclaimBadge) reclaimBadge.classList.add('hidden');
+          setHtmlIfChanged(catList, 'empty', '');
+          catList.classList.add('hidden');
+          const subEl = $('brain-clean-sub');
+          if (subEl) subEl.textContent = `扫描失败：${ui.brainError}`;
+          cleanBtn.disabled = false;
+          setHtmlIfChanged(cleanBtn, 'retry-scan', '重新扫描可释放空间');
         } else {
           if (reclaimBadge) reclaimBadge.classList.add('hidden');
           setHtmlIfChanged(catList, 'empty', '');
           catList.classList.add('hidden');
+          const subEl = $('brain-clean-sub');
+          if (subEl) subEl.textContent = '保留近 24 小时会话、对话日志与产物';
           cleanBtn.disabled = false;
           setHtmlIfChanged(cleanBtn, 'scan', '扫描可释放空间');
+        }
+        if (b) {
+          const subEl = $('brain-clean-sub');
+          if (subEl) subEl.textContent = ui.brainError ? `重扫失败：${ui.brainError}` : '保留近 24 小时会话、对话日志与产物';
         }
       }
       const tokenMatches = Boolean(ui.confirmBrainToken && ui.confirmBrainToken === (b?.scanToken || ''));
@@ -824,7 +953,7 @@
       const dropText = $('cache-drop-text');
       if (dropWrap && dropText) {
         if (drop) {
-          dropText.textContent = `近 30 分钟连续出现缓存掉命（${drop.prevPct}% → ${drop.currPct}%）`;
+          dropText.textContent = `近 30 分钟连续出现缓存命中骤降（${drop.prevPct}% → ${drop.currPct}%）`;
         }
         setCollapse(dropWrap, Boolean(drop));
       }
@@ -854,7 +983,9 @@
 
         const hmMeta = $('heatmap-meta');
         if (hmMeta) {
-          hmMeta.textContent = `本机累计 ${formatTokensCompact(u.total?.totalTokens)} Token · ${u.trackedConversations || 0} 个会话`;
+          hmMeta.textContent = ui.usageError
+            ? `刷新失败：${ui.usageError}（展示上次统计）`
+            : `本机累计 ${formatTokensCompact(u.total?.totalTokens)} Token · ${u.trackedConversations || 0} 个会话`;
         }
 
         if (hmEl && Array.isArray(u.heatmap)) {
@@ -867,12 +998,23 @@
                 const tip = c.future
                   ? c.date
                   : `${c.date}：${formatTokensCompact(c.totalTokens)} Token（${c.requests} 次调用）`;
-                return `<span class="${cls}" title="${esc(tip)}"></span>`;
+                return c.future
+                  ? `<span class="${cls}" title="${esc(tip)}" aria-hidden="true"></span>`
+                  : `<span class="${cls}" title="${esc(tip)}" tabindex="0" role="img" aria-label="${esc(tip)}"></span>`;
               })
               .join('');
           }
         }
+      } else if (ui.usageError && !ui.usageRefreshing) {
+        const hmMeta = $('heatmap-meta');
+        if (hmMeta) hmMeta.textContent = `统计失败：${ui.usageError}（点击右上角刷新重试）`;
+        if (hmEl && hmEl.dataset.hmKey !== 'error') {
+          hmEl.dataset.hmKey = 'error';
+          hmEl.innerHTML = '<span class="hm-cell lv-0"></span>'.repeat(84);
+        }
       } else if (hmEl && hmEl.dataset.hmKey !== 'skeleton') {
+        const hmMeta = $('heatmap-meta');
+        if (hmMeta) hmMeta.textContent = '正在统计本机 Token 消耗与缓存命中…';
         hmEl.dataset.hmKey = 'skeleton';
         hmEl.innerHTML = '<span class="hm-cell skel-cell"></span>'.repeat(84);
       }
@@ -978,6 +1120,7 @@
     function renderClientView() {
       if (destroyed || !ui.data) return;
       renderReleaseBanner();
+      setCollapse($('conn-lost-wrap'), ui.connFailStreak >= 3);
       const d = ui.data;
       const cdp = d.cdp || {};
       const shortcuts = d.shortcuts || {};
@@ -1092,6 +1235,8 @@
       $('maint-secondary-links').classList.toggle('hidden', !showRestoreSc);
       const restoreScBtn = $('cdp-restore-shortcuts-btn');
       restoreScBtn.disabled = Boolean(ui.busyAction);
+      setCollapse($('restore-shortcuts-confirm-wrap'), Boolean(showRestoreSc && isMaintTab && isConfirmOpen('restoreShortcuts')), restoreScBtn);
+      $('restore-shortcuts-confirm-btn').disabled = Boolean(ui.busyAction || !ui.confirmArmed);
       renderSyncCard(d.sync || null);
 
       const rel = d.release || null;
@@ -1101,18 +1246,22 @@
         ? `已更新 v${rel.installedVersion}（待重启）`
         : rel?.hasUpdate
           ? `可升级 v${rel.latestVersion}`
-          : rel?.checkedAt > 0 && !rel?.lastError
-            ? '已是最新'
-            : '';
+          : rel?.lastError
+            ? '更新检查失败'
+            : rel?.checkedAt > 0
+              ? '已是最新'
+              : '';
 
       $('info-client-ver').textContent = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
       $('info-plugin-ver').textContent = relSuffix ? `v${toolVer} · ${relSuffix}` : `v${toolVer}`;
+      $('info-plugin-ver').title = rel?.lastError ? formatUserError(rel.lastError) : '';
       $('info-dict-ver').textContent = `v${dictVer}`;
       const chParts = [];
-      if (cdpConnected && cdp.port) chParts.push(`CDP :${cdp.port}`);
-      else chParts.push('未连接');
+      if (cdpConnected) chParts.push('实时增强已连接');
+      else chParts.push('未开启');
       if (scConfigured) chParts.push('快捷方式已护航');
       $('info-runtime-ch').textContent = chParts.join(' · ');
+      $('info-runtime-ch').title = cdpConnected && cdp.port ? `本机通信端口 :${cdp.port}` : '';
 
       const diagParts = [
         cliVer ? `Antigravity v${cliVer}` : 'Antigravity',
@@ -1140,12 +1289,14 @@
 
       const titleInfoEl = $('cn-title-history-info');
       const titleBtnEl = $('cn-translate-history-btn');
+      const titleCancelBtn = $('cn-cancel-history-btn');
+      if (titleCancelBtn) titleCancelBtn.classList.toggle('hidden', !titleBusy);
       if (titleBusy) {
         titleInfoEl.textContent = ui.titleProgressText || '正在将英文历史标题译为中文…';
         setHtmlIfChanged(titleBtnEl, 'translating', `${SPINNER_HTML}<span>翻译中…</span>`);
         titleBtnEl.disabled = true;
       } else if (ui.titlePhase === 'justDone') {
-        titleInfoEl.textContent = '✓ 历史英文标题已全部译为中文';
+        titleInfoEl.textContent = '历史英文标题已全部译为中文';
         setHtmlIfChanged(titleBtnEl, 'done', '已完成');
         titleBtnEl.disabled = true;
       } else if (pendingTitleCount > 0) {
@@ -1169,24 +1320,24 @@
       if (engine === 'local') return '本地离线小模型';
       if (engine === 'agy') {
         const m = String(model || 'auto').trim();
-        return m && m !== 'auto' ? `官方 agy（${m}）` : '官方 agy（自动选模）';
+        return m && m !== 'auto' ? `官方 agy（${m}）` : '官方 agy（自动推荐）';
       }
       if (engine === 'custom') {
         const cm = String(customModel || '').trim();
-        return cm ? `自备 API（${cm}）` : '自备 API（待配置）';
+        return cm ? `自定义 API（${cm}）` : '自定义 API（待配置）';
       }
       return '免费在线翻译';
     }
 
     function formatEngineCompactLabel(engine, model, customModel) {
-      if (engine === 'local') return '离线小模型';
+      if (engine === 'local') return '本地离线小模型';
       if (engine === 'agy') {
         const m = String(model || 'auto').trim();
         return m && m !== 'auto' ? m : '官方 agy';
       }
       if (engine === 'custom') {
         const cm = String(customModel || '').trim();
-        return cm || '自备 API';
+        return cm || '自定义 API';
       }
       return '免费在线';
     }
@@ -1228,7 +1379,7 @@
       const customKeyMask = typeof st.customTranslateApiKeyMask === 'string' ? st.customTranslateApiKeyMask : '';
       const localMt = ui.data?.localMt || null;
 
-      // 思考译中摘要 & 展开区
+      // 思考译中摘要 & 展开区（预览分段与已生效引擎解耦，避免点看未就绪项破坏当前可用翻译）
       $('cn-translate-engine-summary').textContent = `当前：${formatEngineShortLabel(eng, agyModel, customModel)}`;
       const translateOpen = ui.openDrawer === 'translate';
       const cfgToggle = $('cn-translate-config-toggle');
@@ -1236,8 +1387,9 @@
       cfgToggle.textContent = translateOpen ? '收起设置' : '调整引擎';
       setCollapse($('cn-translate-opts-wrap'), translateOpen);
 
+      const viewEng = ui.previewTranslateEngine || eng;
       const seg = $('cn-translate-engine-seg');
-      if (seg) seg.dataset.active = eng;
+      if (seg) seg.dataset.active = viewEng;
       for (const [id, key] of [
         ['cn-eng-btn-google', 'google'],
         ['cn-eng-btn-local', 'local'],
@@ -1246,26 +1398,31 @@
       ]) {
         const btn = $(id);
         if (!btn) continue;
-        const on = eng === key;
+        const on = viewEng === key;
         btn.classList.toggle('on', on);
         btn.setAttribute('aria-checked', on ? 'true' : 'false');
+        btn.setAttribute('tabindex', on ? '0' : '-1');
       }
       const lmReady = Boolean(localMt?.ready);
-      const lmDownloading = Boolean(localMt?.downloading);
-      $('cn-translate-engine-hint').textContent =
-        eng === 'google'
+      const lmDownloading = Boolean(localMt?.downloading || ui.localStartingDownload);
+      const isPreviewOnly = Boolean(ui.previewTranslateEngine && ui.previewTranslateEngine !== eng);
+      $('cn-translate-engine-hint').textContent = isPreviewOnly
+        ? viewEng === 'local'
+          ? '预览配置：下载完成后自动启用，当前仍由原引擎翻译'
+          : '预览配置：点击「保存配置」后正式切换，当前仍由原引擎翻译'
+        : viewEng === 'google'
           ? lmReady
-            ? '免费接口易撞 429，建议切已就绪的「小模型」零限流'
-            : '免费接口易撞 429，推荐切换「小模型」（56 MB 离线无上限）'
-          : eng === 'local'
-            ? '纯本地 WASM 离线翻译，免 Key、零限流、零风控'
-            : eng === 'agy'
-              ? '使用官方 agy CLI，严格校验真实可用模型'
-              : '支持本机 Ollama 与任意 OpenAI 兼容接口';
+            ? '免费接口高峰期可能限额，建议切换已就绪的离线模型'
+            : '免费接口高峰期可能限额，推荐使用本地离线小模型（56 MB 无限额）'
+          : viewEng === 'local'
+            ? '纯本机离线翻译，免密钥、无限额、无需联网'
+            : viewEng === 'agy'
+              ? '使用官方 agy 实时校验可用模型'
+              : '支持本机 Ollama 与兼容 OpenAI 接口';
 
-      $('cn-translate-local-panel').classList.toggle('hidden', eng !== 'local');
-      $('cn-translate-agy-panel').classList.toggle('hidden', eng !== 'agy');
-      $('cn-translate-custom-panel').classList.toggle('hidden', eng !== 'custom');
+      $('cn-translate-local-panel').classList.toggle('hidden', viewEng !== 'local');
+      $('cn-translate-agy-panel').classList.toggle('hidden', viewEng !== 'agy');
+      $('cn-translate-custom-panel').classList.toggle('hidden', viewEng !== 'custom');
 
       // 本地离线小模型状态区
       const lmPct = Math.max(0, Math.min(100, Number(localMt?.progressPct || 0)));
@@ -1278,34 +1435,35 @@
       const lmDlBtn = $('cn-local-mt-download-btn');
       lmDlBtn.classList.toggle('hidden', lmReady && !lmDownloading);
       lmDlBtn.disabled = lmDownloading;
-      lmDlBtn.textContent = lmDownloading ? `下载中 ${lmPct}%…` : '下载小模型 (56 MB)';
+      lmDlBtn.textContent = lmDownloading ? `下载中 ${lmPct}%…` : '下载离线模型 (56 MB)';
+      const lmCancelBtn = $('cn-local-mt-cancel-btn');
+      lmCancelBtn.classList.toggle('hidden', !lmDownloading);
       const lmTestBtn = $('cn-local-mt-test-btn');
       lmTestBtn.classList.toggle('hidden', !lmReady || lmDownloading);
       const translateOpBusy = ui.translateOp !== 'idle';
       lmTestBtn.disabled = translateOpBusy;
-      lmTestBtn.textContent = ui.translateOp === 'testingLocal' ? '测试中…' : '测试';
+      lmTestBtn.textContent = ui.translateOp === 'testingLocal' ? '测试中…' : '测试翻译';
       const lmRmBtn = $('cn-local-mt-remove-btn');
       lmRmBtn.classList.toggle('hidden', !lmReady || lmDownloading);
       lmRmBtn.disabled = translateOpBusy;
-      lmRmBtn.textContent = ui.translateOp === 'removingLocal' ? '清理中…' : '清理';
+      lmRmBtn.textContent = ui.translateOp === 'removingLocal' ? '删除中…' : '删除模型';
       const lmStatusEl = $('cn-translate-local-status');
       if (ui.localStatusMsg) {
         lmStatusEl.textContent = ui.localStatusMsg;
       } else if (lmDownloading) {
-        const curFile = localMt?.currentFile ? `（${localMt.currentFile}）` : '';
-        lmStatusEl.textContent = `正在从 Mozilla 官方 CDN 下载并校验 SHA-256：${lmPct}% ${curFile}`;
+        lmStatusEl.textContent = `正在下载本地离线小模型并自动校验完整性：${lmPct}%`;
       } else if (localMt?.error) {
-        lmStatusEl.textContent = `异常：${localMt.error}`;
+        lmStatusEl.textContent = `异常：${formatUserError(localMt.error)}`;
       } else if (lmReady) {
         lmStatusEl.textContent = localMt?.workerRunning
-          ? '已就绪 · 独立 WASM 线程热运行中（空闲 5 分钟自动释放内存）'
-          : '已就绪 · 首次翻译约 0.2 秒热启，零限流免 Key';
+          ? '已就绪 · 离线翻译引擎运行中（空闲 5 分钟自动释放内存）'
+          : '已就绪 · 首次翻译约 0.2 秒热启，无限额免密钥';
       } else {
-        lmStatusEl.textContent = '按需下载 Mozilla 官方 en→zh-Hans v2.2 量化模型（约 56 MB，升级保留）';
+        lmStatusEl.textContent = '按需下载英译中离线小模型（约 56 MB，更新插件后保留）';
       }
-      if (lmDownloading && !ui.localPollTimer) {
+      if (localMt?.downloading && !ui.localPollTimer) {
         startLocalMtPolling();
-      } else if (!lmDownloading && ui.localPollTimer) {
+      } else if (!localMt?.downloading && ui.localPollTimer) {
         stopLocalMtPolling();
       }
 
@@ -1314,7 +1472,7 @@
       $('cn-translate-agy-refresh').disabled = ui.translateAgyLoading;
       $('cn-translate-agy-refresh').textContent = ui.translateAgyLoading ? '刷新中…' : '刷新模型';
       $('cn-translate-agy-test').disabled = translateOpBusy;
-      $('cn-translate-agy-test').textContent = ui.translateOp === 'testingAgy' ? '测试中…' : '测试';
+      $('cn-translate-agy-test').textContent = ui.translateOp === 'testingAgy' ? '测试中…' : '测试翻译';
 
       const agyStatusEl = $('cn-translate-agy-status');
       if (ui.agyStatusMsg) {
@@ -1324,11 +1482,11 @@
       } else if (Array.isArray(ui.translateAgyModels)) {
         const staleWarn =
           agyModel !== 'auto' && !agyList.some((m) => m.id === agyModel)
-            ? `（当前所选 ${agyModel} 已不在列表，将自动回退真实模型）`
+            ? `（当前所选 ${agyModel} 已不在列表，将自动回退可用模型）`
             : '';
-        agyStatusEl.textContent = `已校验 ${agyList.length} 个真实可用 agy 模型${staleWarn}`;
+        agyStatusEl.textContent = `已校验 ${agyList.length} 个可用模型${staleWarn}`;
       } else {
-        agyStatusEl.textContent = '实时校验 agy models，绝不调用不存在的模型';
+        agyStatusEl.textContent = '实时校验本机可用模型，避免调用已下线模型';
       }
 
       // 自定义 API 表单（用户正在编辑时不覆盖草稿）
@@ -1368,13 +1526,28 @@
       $('cn-custom-fetch-models').disabled = translateOpBusy;
       $('cn-custom-fetch-models').textContent = ui.translateOp === 'fetchingCustom' ? '拉取中…' : '拉取模型';
       $('cn-custom-save-btn').disabled = translateOpBusy;
+      $('cn-custom-save-btn').textContent = ui.translateOp === 'savingCustom' ? '保存中…' : '保存配置';
       $('cn-custom-test-btn').disabled = translateOpBusy;
       $('cn-custom-test-btn').textContent = ui.translateOp === 'testingCustom' ? '测试中…' : '保存并测试';
       $('cn-translate-custom-status').textContent =
         ui.customStatusMsg ||
         (customUrl && customModel
           ? `当前已保存：${customModel}（${customUrl}）`
-          : '先填接口地址并点击「拉取模型」，确认真实可用模型后再保存');
+          : '先填接口地址并点击「拉取模型」，选定模型后再保存');
+
+      const trConfirmOpen = Boolean(translateOpen && isConfirmOpen('translateDanger') && ui.pendingTranslateConfirm);
+      setCollapse($('translate-danger-confirm-wrap'), trConfirmOpen);
+      if (trConfirmOpen) {
+        const isRmModel = ui.pendingTranslateConfirm === 'removeLocalMt';
+        const willFallback = isRmModel && (eng === 'local' || titleEng === 'local');
+        $('translate-danger-confirm-text').textContent = isRmModel
+          ? willFallback
+            ? '将删除约 56 MB 的本地离线小模型文件，当前翻译引擎会自动切回「免费在线翻译」。'
+            : '将删除约 56 MB 的本地离线小模型文件，之后需要时可重新下载。'
+          : '将永久移除已保存的自定义 API 密钥（已隐藏无法找回），之后如需使用需要重新填写。';
+        $('translate-danger-confirm-btn').textContent = isRmModel ? '确认删除模型' : '确认移除密钥';
+        $('translate-danger-confirm-btn').disabled = Boolean(translateOpBusy || !ui.confirmArmed);
+      }
 
       // 对话标题引擎摘要 & 展开区
       const titleTagEl = $('cn-title-engine-tag');
@@ -1400,17 +1573,17 @@
           ? `当前跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel)}`
           : titleEng === 'local'
             ? lmReady
-              ? '使用本地离线小模型（免 Key、无上限、毫秒级译名）'
-              : '尚未下载本地离线小模型，请先在下方「调整引擎 → 小模型」下载（56 MB）'
+              ? '使用本地离线小模型（免密钥、无限额、毫秒级译名）'
+              : '尚未下载本地离线小模型，请在下方点击「下载离线模型」'
             : titleEng === 'agy'
-              ? '走官方 agy CLI 实时校验模型；常驻 Sidecar 自动译中标题'
+              ? '走官方 agy 实时校验模型，后台自动将英文标题译为中文'
               : titleEng === 'custom'
                 ? customUrl && customModel
                   ? `复用下方自定义 API：${customModel}`
-                  : '尚未配置自定义 API，请在下方「思考过程展开自动译中 → 调整引擎」中配置并拉取模型'
-                : '使用免费在线翻译（高频批量补译时可能触发 429 限流）';
+                  : '尚未配置自定义 API，请在下方「调整引擎 → 自定义 API」完成保存'
+                : '使用免费在线翻译（批量补译较多时可能触发限额）';
 
-      if ((translateOpen && eng === 'agy') || (titleEngineOpen && titleEng === 'agy')) {
+      if ((translateOpen && viewEng === 'agy') || (titleEngineOpen && titleEng === 'agy')) {
         void loadTranslateAgyModels();
       }
     }
@@ -1419,17 +1592,25 @@
       const s = sync || { enabled: false, backend: 'local', role: 'primary', pendingCold: { hasPending: false } };
       const enabled = Boolean(s.enabled);
       const backend = s.backend === 'gdrive' ? 'gdrive' : 'local';
+      const viewBackend = ui.previewSyncBackend || backend;
       const role = s.role === 'secondary' ? 'secondary' : 'primary';
       const pendingCold = s.pendingCold || {};
+      const busySync = Boolean(ui.syncBusy || s.syncing);
 
-      $('sync-enabled-toggle').checked = enabled;
+      const syncToggle = $('sync-enabled-toggle');
+      syncToggle.checked = enabled;
+      syncToggle.disabled = busySync;
       setCollapse($('sync-body-wrap'), enabled);
+      if (enabled && !ui.syncDirHintsLoaded) {
+        ui.syncDirHintsLoaded = true;
+        void loadCloudSyncDirHints();
+      }
 
       const badge = $('sync-status-badge');
       badge.className = 'inline-badge';
       if (!enabled) {
         badge.textContent = '未开启';
-      } else if (ui.syncBusy || s.syncing) {
+      } else if (busySync) {
         badge.classList.add('accent');
         badge.textContent = '同步中';
       } else if (s.lastError) {
@@ -1437,7 +1618,7 @@
         badge.textContent = '异常';
       } else if (pendingCold.hasPending) {
         badge.classList.add('warn');
-        badge.textContent = '待冷态应用';
+        badge.textContent = '待重启应用';
       } else if (s.pendingDirty) {
         badge.classList.add('accent');
         badge.textContent = '待收尾推送';
@@ -1454,7 +1635,7 @@
 
       const subEl = $('sync-card-sub');
       if (!enabled) {
-        subEl.textContent = '零私有云 · 本地云盘或 Google Drive 隐藏目录';
+        subEl.textContent = '零私有云 · 本地云盘或 Google Drive 隐藏空间';
       } else {
         const bName = backend === 'gdrive' ? 'Google Drive' : '本地云盘';
         const rName = role === 'secondary' ? '副机' : '主机';
@@ -1463,52 +1644,103 @@
       }
 
       const bSeg = $('sync-backend-seg');
-      bSeg.dataset.active = backend;
-      $('sync-backend-local-btn').classList.toggle('on', backend === 'local');
-      $('sync-backend-local-btn').setAttribute('aria-checked', backend === 'local' ? 'true' : 'false');
-      $('sync-backend-gdrive-btn').classList.toggle('on', backend === 'gdrive');
-      $('sync-backend-gdrive-btn').setAttribute('aria-checked', backend === 'gdrive' ? 'true' : 'false');
+      bSeg.dataset.active = viewBackend;
+      const bLocalBtn = $('sync-backend-local-btn');
+      const bGdriveBtn = $('sync-backend-gdrive-btn');
+      bLocalBtn.classList.toggle('on', viewBackend === 'local');
+      bLocalBtn.setAttribute('aria-checked', viewBackend === 'local' ? 'true' : 'false');
+      bLocalBtn.setAttribute('tabindex', viewBackend === 'local' ? '0' : '-1');
+      bLocalBtn.disabled = busySync;
+      bGdriveBtn.classList.toggle('on', viewBackend === 'gdrive');
+      bGdriveBtn.setAttribute('aria-checked', viewBackend === 'gdrive' ? 'true' : 'false');
+      bGdriveBtn.setAttribute('tabindex', viewBackend === 'gdrive' ? '0' : '-1');
+      bGdriveBtn.disabled = busySync;
 
       const rSeg = $('sync-role-seg');
       rSeg.dataset.active = role;
-      $('sync-role-primary-btn').classList.toggle('on', role === 'primary');
-      $('sync-role-primary-btn').setAttribute('aria-checked', role === 'primary' ? 'true' : 'false');
-      $('sync-role-secondary-btn').classList.toggle('on', role === 'secondary');
-      $('sync-role-secondary-btn').setAttribute('aria-checked', role === 'secondary' ? 'true' : 'false');
+      const rPrimBtn = $('sync-role-primary-btn');
+      const rSecBtn = $('sync-role-secondary-btn');
+      rPrimBtn.classList.toggle('on', role === 'primary');
+      rPrimBtn.setAttribute('aria-checked', role === 'primary' ? 'true' : 'false');
+      rPrimBtn.setAttribute('tabindex', role === 'primary' ? '0' : '-1');
+      rPrimBtn.disabled = busySync;
+      rSecBtn.classList.toggle('on', role === 'secondary');
+      rSecBtn.setAttribute('aria-checked', role === 'secondary' ? 'true' : 'false');
+      rSecBtn.setAttribute('tabindex', role === 'secondary' ? '0' : '-1');
+      rSecBtn.disabled = busySync;
 
-      $('sync-local-box').classList.toggle('hidden', backend !== 'local');
-      $('sync-gdrive-box').classList.toggle('hidden', backend !== 'gdrive');
+      $('sync-local-box').classList.toggle('hidden', viewBackend !== 'local');
+      $('sync-gdrive-box').classList.toggle('hidden', viewBackend !== 'gdrive');
 
+      const chipsEl = $('sync-dir-chips');
+      const hints = Array.isArray(ui.syncDirHints) ? ui.syncDirHints : [];
+      chipsEl.classList.toggle('hidden', hints.length === 0);
+      if (hints.length > 0) {
+        const chipKey = hints.map((h) => `${h.id}:${h.path}`).join('|');
+        setHtmlIfChanged(
+          chipsEl,
+          chipKey,
+          hints
+            .map(
+              (h) =>
+                `<button type="button" class="mini-chip" data-sync-dir-hint="${esc(h.path)}" title="${esc(h.path)}">${esc(h.label)}</button>`
+            )
+            .join('')
+        );
+      }
+
+      const activeEl = root.activeElement || document.activeElement;
+      const localDirInput = $('sync-local-dir-input');
+      const gdriveIdInput = $('sync-gdrive-client-id');
       const hydSig = `${s.localDir || ''}|${s.gdriveClientId || ''}`;
       if (!ui.syncFormDirty && ui.syncHydratedSig !== hydSig) {
-        $('sync-local-dir-input').value = s.localDir || '';
-        $('sync-gdrive-client-id').value = s.gdriveClientId || '';
+        if (activeEl !== localDirInput) localDirInput.value = s.localDir || '';
+        if (activeEl !== gdriveIdInput) gdriveIdInput.value = s.gdriveClientId || '';
         ui.syncHydratedSig = hydSig;
       }
+      $('sync-local-save-btn').disabled = busySync;
 
       const gdAuth = Boolean(s.gdriveAuthorized);
       const gdPending = Boolean(s.oauthPending);
-      $('sync-gdrive-auth-btn').disabled = ui.syncBusy;
+      $('sync-gdrive-auth-btn').disabled = busySync;
       $('sync-gdrive-auth-btn').textContent = gdPending ? '等待浏览器授权…' : gdAuth ? '重新授权' : '登录 Google Drive';
       $('sync-gdrive-open-url-btn').classList.toggle('hidden', !gdPending || !s.oauthAuthUrl);
+      $('sync-gdrive-cancel-btn').classList.toggle('hidden', !gdPending);
       $('sync-gdrive-logout-btn').classList.toggle('hidden', !gdAuth);
       $('sync-gdrive-status-line').textContent = gdAuth
-        ? '✓ 已授权 Google Drive 隐藏 appDataFolder（凭据经本机加密存储）'
+        ? '已授权 Google Drive 专用隐藏空间（凭据仅加密存在本机）'
         : gdPending
-          ? '已在浏览器打开授权页，完成后状态将自动刷新'
-          : '仅申请非敏感 drive.appdata 权限，不污染云盘根目录';
+          ? '已在浏览器打开授权页，完成后将自动更新状态；如需放弃可点「取消授权」'
+          : '仅存放在 Google Drive 专用隐藏空间，不会出现在你的网盘文件列表里';
 
       const hasPwd = Boolean(s.hasPassphrase);
       $('sync-e2ee-badge').textContent = hasPwd ? '已加密保护' : '未设置';
       $('sync-passphrase-clear-btn').classList.toggle('hidden', !hasPwd);
-      $('sync-passphrase-save-btn').disabled = ui.syncBusy;
+      $('sync-passphrase-save-btn').disabled = busySync;
 
-      const opDisabled = Boolean(ui.syncBusy || s.syncing || !s.configured);
-      $('sync-push-btn').disabled = opDisabled;
-      $('sync-pull-btn').disabled = opDisabled;
-      $('sync-snapshots-toggle-btn').disabled = opDisabled;
+      const opDisabled = Boolean(busySync || !s.configured);
+      const pushBtn = $('sync-push-btn');
+      const pullBtn = $('sync-pull-btn');
+      pushBtn.className = role === 'secondary' ? 'secondary-btn sm' : 'primary-btn sm';
+      pullBtn.className = role === 'secondary' ? 'primary-btn sm' : 'secondary-btn sm';
+      pushBtn.disabled = opDisabled;
+      pullBtn.disabled = opDisabled;
+      setHtmlIfChanged(
+        pushBtn,
+        ui.syncActiveOp === 'push' ? 'pushing' : 'idle',
+        ui.syncActiveOp === 'push' ? `${SPINNER_HTML}<span>推送中…</span>` : '立即推送'
+      );
+      setHtmlIfChanged(
+        pullBtn,
+        ui.syncActiveOp === 'pull' ? 'pulling' : 'idle',
+        ui.syncActiveOp === 'pull' ? `${SPINNER_HTML}<span>拉取中…</span>` : '立即拉取'
+      );
+
       const snapshotsOpen = ui.openDrawer === 'syncSnapshots';
-      $('sync-snapshots-toggle-btn').textContent = snapshotsOpen ? '收起快照' : '快照回滚';
+      const snapToggle = $('sync-snapshots-toggle-btn');
+      snapToggle.disabled = opDisabled;
+      snapToggle.setAttribute('aria-expanded', snapshotsOpen ? 'true' : 'false');
+      snapToggle.textContent = snapshotsOpen ? '收起快照' : '快照回滚';
 
       const pendingBlobCount = Number(pendingCold.pendingPluginBlobsCount || 0);
       const hasColdFileOrCfg = Boolean(pendingCold.hasColdConfig || pendingCold.lockedFileCount > 0 || pendingBlobCount > 0);
@@ -1517,46 +1749,66 @@
       setCollapse($('sync-pending-cold-wrap'), showCold);
       if (showCold) {
         const parts = [];
-        if (pendingCold.hasColdConfig) parts.push('config.json 白名单');
-        if (pendingCold.lockedFileCount > 0) parts.push(`${pendingCold.lockedFileCount} 个锁定文件`);
-        if (pendingBlobCount > 0) parts.push(`${pendingBlobCount} 个二进制插件待更新`);
-        if (missingMpCount > 0) parts.push(`${missingMpCount} 个市场插件待装`);
-        $('sync-pending-cold-text').textContent = `暂存待应用（v${pendingCold.sourceRevision}）：${parts.join('、') || '配置更新'}`;
+        if (pendingCold.hasColdConfig) parts.push('客户端设置白名单');
+        if (pendingCold.lockedFileCount > 0) parts.push(`${pendingCold.lockedFileCount} 个占用中文件`);
+        if (pendingBlobCount > 0) parts.push(`${pendingBlobCount} 个原生插件待更新`);
+        if (missingMpCount > 0) parts.push(`${missingMpCount} 个市场插件待补装`);
+        $('sync-pending-cold-text').textContent = `待重启应用（v${pendingCold.sourceRevision}）：${parts.join('、') || '配置更新'}`;
         $('sync-cold-restart-confirm-text').textContent = missingMpCount > 0
-          ? `将平滑关闭 Antigravity，在冷态备份并合并 config.json / 锁定文件 / 二进制插件并自动补装 ${missingMpCount} 个官方市场插件后重启；若有未保存提示不会强杀。`
-          : '将平滑关闭 Antigravity，在冷态备份并合并 config.json、锁定文件与二进制插件后自动重启；若有未保存提示不会强杀。';
+          ? `将平滑关闭 Antigravity，重启时自动备份并合并客户端设置与插件，并补装 ${missingMpCount} 个官方市场插件；有未保存内容不会强制关闭。`
+          : '将平滑关闭 Antigravity，重启时自动备份并合并客户端设置与插件文件；有未保存内容不会强制关闭。';
       }
-      const coldBtnBusy = Boolean(ui.syncBusy || ui.busyAction || s.syncing);
+      const coldBtnBusy = Boolean(busySync || ui.busyAction);
       const restartApplyBtn = $('sync-restart-apply-btn');
       restartApplyBtn.classList.toggle('hidden', !hasColdFileOrCfg);
       restartApplyBtn.disabled = coldBtnBusy;
       const applyColdBtn = $('sync-apply-cold-btn');
-      applyColdBtn.textContent = hasColdFileOrCfg ? '直接写入' : '立即补装插件';
+      applyColdBtn.textContent = hasColdFileOrCfg ? '立即覆盖写入' : '立即补装插件';
       applyColdBtn.disabled = coldBtnBusy;
       $('sync-dismiss-cold-btn').disabled = coldBtnBusy;
       const coldConfirmOpen = Boolean(showCold && hasColdFileOrCfg && ui.activeTab === 'maint' && isConfirmOpen('syncColdRestart'));
       setCollapse($('sync-cold-restart-confirm-wrap'), coldConfirmOpen, restartApplyBtn);
       $('sync-cold-restart-confirm-btn').disabled = Boolean(coldBtnBusy || !ui.confirmArmed);
 
+      const syncDangerOpen = Boolean(enabled && ui.activeTab === 'maint' && isConfirmOpen('syncDanger') && ui.pendingSyncConfirm);
+      setCollapse($('sync-danger-confirm-wrap'), syncDangerOpen);
+      if (syncDangerOpen) {
+        const cfg = describeSyncDangerConfirm(ui.pendingSyncConfirm);
+        $('sync-danger-confirm-text').textContent = cfg.text;
+        $('sync-danger-confirm-btn').textContent = cfg.confirmLabel;
+        $('sync-danger-confirm-btn').disabled = Boolean(coldBtnBusy || !ui.confirmArmed);
+      }
+
       setCollapse($('sync-snapshots-wrap'), Boolean(enabled && snapshotsOpen));
       const snapListEl = $('sync-snapshots-list');
       if (snapshotsOpen) {
-        const list = Array.isArray(ui.syncSnapshots) ? ui.syncSnapshots : [];
-        const renderKey = list.map((x) => `${x.snapshotId}:${x.revision}`).join('|') || 'empty';
-        if (list.length === 0) {
-          setHtmlIfChanged(snapListEl, renderKey, '<div class="diag-line">云端暂无历史快照</div>');
-        } else {
+        if (ui.syncSnapshotsPhase === 'loading') {
+          setHtmlIfChanged(snapListEl, 'loading', '<div class="diag-line">正在读取云端历史快照…</div>');
+        } else if (ui.syncSnapshotsPhase === 'error') {
+          const errKey = `err:${ui.syncSnapshotsError}`;
           setHtmlIfChanged(
             snapListEl,
-            renderKey,
-            list
-              .map((snap) => {
-                const when = snap.createdAt ? String(snap.createdAt).replace('T', ' ').slice(0, 16) : '';
-                const label = `v${snap.revision} · ${snap.deviceName || '设备'} · ${when}`;
-                return `<div class="sync-snap-item"><span class="sync-snap-meta" title="${esc(snap.snapshotId)}">${esc(label)}</span><button type="button" class="secondary-btn xs" data-sync-rollback="${esc(snap.snapshotId)}">回滚</button></div>`;
-              })
-              .join('')
+            errKey,
+            `<div class="sync-snap-item"><span class="sync-snap-meta">读取失败：${esc(ui.syncSnapshotsError || '请重试')}</span><button type="button" class="secondary-btn xs" data-sync-snapshots-retry="1">重试</button></div>`
           );
+        } else {
+          const list = Array.isArray(ui.syncSnapshots) ? ui.syncSnapshots : [];
+          const renderKey = list.map((x) => `${x.snapshotId}:${x.revision}`).join('|') || 'empty';
+          if (list.length === 0) {
+            setHtmlIfChanged(snapListEl, renderKey, '<div class="diag-line">云端暂无历史快照</div>');
+          } else {
+            setHtmlIfChanged(
+              snapListEl,
+              renderKey,
+              list
+                .map((snap) => {
+                  const when = snap.createdAt ? String(snap.createdAt).replace('T', ' ').slice(0, 16) : '';
+                  const label = `v${snap.revision} · ${snap.deviceName || '设备'} · ${when}`;
+                  return `<div class="sync-snap-item"><span class="sync-snap-meta" title="${esc(label)}">${esc(label)}</span><button type="button" class="secondary-btn xs" data-sync-rollback="${esc(snap.snapshotId)}" data-sync-rollback-label="${esc(label)}">回滚</button></div>`;
+                })
+                .join('')
+            );
+          }
         }
       }
 
@@ -1565,43 +1817,98 @@
       if (lr && lr.appliedAt) {
         const lrMs = Date.parse(lr.appliedAt) || 0;
         if (lr.ok === false) {
-          coldReceiptMsg = `上次冷态应用失败：${lr.error || '未知错误'}`;
+          coldReceiptMsg = `上次重启应用失败：${formatUserError(lr.error, '请重试')}`;
         } else if (!s.lastSyncAt || lrMs >= s.lastSyncAt - 5000) {
           const bits = [];
           const cfgCount = (lr.changedSettings?.length || 0) + (lr.changedPluginFlags?.length || 0);
           if (cfgCount > 0) bits.push(`合并 ${cfgCount} 项配置`);
-          if ((lr.appliedFiles?.length || 0) > 0) bits.push(`写入 ${lr.appliedFiles.length} 个锁定文件`);
-          if ((lr.appliedBinaryPlugins?.length || 0) > 0) bits.push(`更新 ${lr.appliedBinaryPlugins.length} 个二进制插件`);
+          if ((lr.appliedFiles?.length || 0) > 0) bits.push(`写入 ${lr.appliedFiles.length} 个占用文件`);
+          if ((lr.appliedBinaryPlugins?.length || 0) > 0) bits.push(`更新 ${lr.appliedBinaryPlugins.length} 个原生插件`);
           if ((lr.installedPlugins?.length || 0) > 0) bits.push(`补装 ${lr.installedPlugins.length} 个插件`);
           if ((lr.failedPlugins?.length || 0) > 0) {
             const firstFail = lr.failedPlugins[0];
-            bits.push(`${lr.failedPlugins.length} 个插件未装（${firstFail?.id || ''}${firstFail?.error ? `: ${firstFail.error}` : ''}）`);
+            bits.push(`${lr.failedPlugins.length} 个插件未装（${firstFail?.id || ''}）`);
           }
-          coldReceiptMsg = `✓ 已冷态应用 v${lr.sourceRevision || s.lastRevision}（${bits.join('、') || '配置已就绪'}）`;
+          coldReceiptMsg = `已应用 v${lr.sourceRevision || s.lastRevision}（${bits.join('、') || '配置已就绪'}）`;
         }
       }
 
       const binaryList = Array.isArray(s.binaryPlugins) ? s.binaryPlugins : [];
       const binaryNote =
         binaryList.length > 0
-          ? ` · 含 ${binaryList.length} 个原生插件包（${binaryList.map((x) => (x.runtimeHint ? `${x.id}·${x.runtimeHint}` : x.id)).join('、')}）`
+          ? ` · 含 ${binaryList.length} 个原生插件（${binaryList.map((x) => (x.runtimeHint ? `${x.id}·${x.runtimeHint}` : x.id)).join('、')}）`
           : '';
       const skippedList = Array.isArray(s.skippedPlugins) ? s.skippedPlugins : [];
       const skippedNote =
         skippedList.length > 0
           ? ` · 已跳过 ${skippedList.length} 个外部路径插件（${skippedList.map((x) => x.id).join('、')}）`
           : '';
+      const previewNote =
+        ui.previewSyncBackend && ui.previewSyncBackend !== backend
+          ? `预览「${ui.previewSyncBackend === 'gdrive' ? 'Google Drive' : '本地云盘目录'}」配置：完成保存或登录后才会切换，不影响当前同步。`
+          : '';
 
       $('sync-diag-line').textContent =
+        previewNote ||
         ui.syncStatusMsg ||
-        s.lastError ||
+        (s.lastError ? formatUserError(s.lastError) : '') ||
         (s.pendingDirty
-          ? '检测到本地变更，将在 15 秒后防抖推送（关闭客户端时也会自动收尾推送）'
+          ? '检测到本地变更，将在 15 秒后自动推送（关闭客户端时也会自动收尾）'
           : coldReceiptMsg
             ? `${coldReceiptMsg}${binaryNote}${skippedNote}`
             : s.lastSyncAt > 0
               ? `上次同步：${new Date(s.lastSyncAt).toLocaleString()} · 退出自动收尾 · 保留 20 代快照${binaryNote}${skippedNote}`
-              : '开启后自动同步规则、技能、预设与全部自研插件（含原生二进制分包），零模型 Token 消耗');
+              : '开启后自动同步规则、技能、提示词预设与自研插件，零额外额度消耗');
+    }
+
+    function describeSyncDangerConfirm(info) {
+      const kind = info?.kind || '';
+      if (kind === 'syncForcePush') {
+        return {
+          text: '当前设备角色为「副机」，强制推送将用本机内容覆盖云端最新版本，请确认本机配置是最新的。',
+          confirmLabel: '确认覆盖推送',
+        };
+      }
+      if (kind === 'syncRollback') {
+        return {
+          text: `将把本机规则、技能、提示词预设与同步配置恢复至「${info?.label || '该历史版本'}」，覆盖当前本地修改。`,
+          confirmLabel: '确认回滚',
+        };
+      }
+      if (kind === 'syncDirectApplyCold') {
+        return {
+          text: '客户端正在运行中，立即覆盖写入可能与正在打开的设置产生冲突（推荐优先使用「重启并应用」）。确认仍要直接写入？',
+          confirmLabel: '立即覆盖写入',
+        };
+      }
+      if (kind === 'syncDismissCold') {
+        return {
+          text: '将放弃本次已下载但未应用的设置与插件变更，稍后如需恢复请重新点击「立即拉取」。',
+          confirmLabel: '确认放弃暂存',
+        };
+      }
+      if (kind === 'syncLogoutGdrive') {
+        return {
+          text: '将解除 Google Drive 授权并清除本机保存的登录凭据，之后需要重新授权才能同步。',
+          confirmLabel: '确认解除授权',
+        };
+      }
+      return {
+        text: '将移除本机保存的加密同步主密码，后续同步将不再解密或上传敏感密钥。',
+        confirmLabel: '确认移除密码',
+      };
+    }
+
+    async function loadCloudSyncDirHints() {
+      try {
+        const res = await apiPost('/api/sync/action', { op: 'detectDirs' });
+        if (destroyed) return;
+        const dirs = Array.isArray(res?.syncResult?.dirs) ? res.syncResult.dirs : [];
+        ui.syncDirHints = dirs;
+        if (ui.data) renderSyncCard(ui.data.sync || null);
+      } catch {
+        ui.syncDirHints = [];
+      }
     }
 
     const LONG_SYNC_OP_LABELS = {
@@ -1613,18 +1920,22 @@
 
     async function runSyncAction(payload, okToast = '') {
       if (ui.syncBusy) return null;
+      const op = String(payload?.op || '');
       ui.syncBusy = true;
+      ui.syncActiveOp = op;
       ui.syncStatusMsg = '';
+      if (op === 'snapshots') {
+        ui.syncSnapshotsPhase = 'loading';
+        ui.syncSnapshotsError = '';
+      }
       if (ui.data) renderSyncCard(ui.data.sync || null);
       const token = beginStateMutation();
       try {
-        const op = String(payload?.op || '');
         const isLongOp = Object.prototype.hasOwnProperty.call(LONG_SYNC_OP_LABELS, op);
         const reqPayload = isLongOp ? { ...payload, async: true } : payload;
         let res = await apiPost('/api/sync/action', reqPayload);
         if (destroyed) return null;
 
-        // 规避 MCP Host 60s 单次 RPC 硬超时 (-32001)：长耗时大包上传/下载改用后台任务 + 秒级轮询
         if (res?.syncResult?.async && res?.syncResult?.job?.id) {
           const jobId = res.syncResult.job.id;
           const baseLabel = LONG_SYNC_OP_LABELS[op] || '正在执行云同步';
@@ -1673,22 +1984,32 @@
           if (res.etag) ui.etag = res.etag;
         }
         const sr = res?.syncResult || {};
-        if (Array.isArray(sr.snapshots)) ui.syncSnapshots = sr.snapshots;
+        if (op === 'snapshots') {
+          ui.syncSnapshots = Array.isArray(sr.snapshots) ? sr.snapshots : [];
+          ui.syncSnapshotsPhase = 'ready';
+          ui.syncSnapshotsError = '';
+        } else if (Array.isArray(sr.snapshots)) {
+          ui.syncSnapshots = sr.snapshots;
+        }
         if (okToast) toast(okToast, 'success');
         renderClientView();
         return res;
       } catch (err) {
         if (!destroyed) {
-          const rawMsg = err?.message || '云同步操作失败';
-          ui.syncStatusMsg = /未知操作:\s*sync\.action/.test(rawMsg)
-            ? '后端 Sidecar 尚未重载，请重启一次 Antigravity 生效'
-            : rawMsg;
-          toast(ui.syncStatusMsg, 'error');
+          const cleanErr = formatUserError(err, '云同步操作失败，请稍后重试');
+          if (op === 'snapshots') {
+            ui.syncSnapshotsPhase = 'error';
+            ui.syncSnapshotsError = cleanErr;
+          } else {
+            ui.syncStatusMsg = cleanErr;
+            toast(cleanErr, 'error');
+          }
           if (ui.data) renderSyncCard(ui.data.sync || null);
         }
         return null;
       } finally {
         ui.syncBusy = false;
+        ui.syncActiveOp = '';
         if (!destroyed && ui.data) renderSyncCard(ui.data.sync || null);
       }
     }
@@ -1702,6 +2023,7 @@
 
     function startLocalMtPolling() {
       if (ui.localPollTimer || destroyed) return;
+      ui.localPollFailStreak = 0;
       ui.localPollTimer = setInterval(async () => {
         if (destroyed) {
           stopLocalMtPolling();
@@ -1712,20 +2034,32 @@
         try {
           const st = await apiPost('/api/translate/local', { op: 'status' });
           if (destroyed) return;
+          ui.localPollFailStreak = 0;
           if (ui.data) ui.data.localMt = st;
           if (!st?.downloading) {
             stopLocalMtPolling();
             if (st?.ready) {
-              ui.localStatusMsg = '✓ 离线小模型下载并校验完成，可立即使用';
-              toast('本地离线小模型已就绪', 'success');
+              ui.localStatusMsg = '本地离线小模型已下载并校验完成';
+              if (ui.previewTranslateEngine === 'local') {
+                ui.previewTranslateEngine = '';
+                void saveCnSetting({ translateEngine: 'local' }, '本地离线小模型已就绪并自动启用');
+              } else {
+                toast('本地离线小模型已就绪', 'success');
+              }
             } else if (st?.error) {
-              ui.localStatusMsg = `下载失败：${st.error}`;
-              toast(`下载失败：${st.error}`, 'error');
+              const cleanErr = formatUserError(st.error, '下载失败，请稍后重试');
+              ui.localStatusMsg = `下载失败：${cleanErr}`;
+              toast(`下载失败：${cleanErr}`, 'error');
             }
           }
           if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
         } catch {
-          stopLocalMtPolling();
+          ui.localPollFailStreak += 1;
+          if (ui.localPollFailStreak >= 3) {
+            stopLocalMtPolling();
+            ui.localStatusMsg = '进度获取中断，请刷新状态确认是否下载完成';
+            if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+          }
         } finally {
           localMtPollInFlight = false;
         }
@@ -1733,23 +2067,50 @@
     }
 
     async function startLocalMtDownload() {
-      if (destroyed) return;
-      ui.localStatusMsg = '';
+      if (destroyed || ui.localStartingDownload) return;
+      ui.localStartingDownload = true;
+      ui.localStatusMsg = '正在准备下载本地离线小模型…';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
         const st = await apiPost('/api/translate/local', { op: 'download', background: true });
         if (destroyed) return;
         if (ui.data) ui.data.localMt = st;
         if (st?.ready) {
-          ui.localStatusMsg = '✓ 本地离线小模型已就绪';
-          toast('本地离线小模型已就绪', 'success');
+          ui.localStatusMsg = '本地离线小模型已就绪';
+          if (ui.previewTranslateEngine === 'local') {
+            ui.previewTranslateEngine = '';
+            void saveCnSetting({ translateEngine: 'local' }, '本地离线小模型已就绪并自动启用');
+          } else {
+            toast('本地离线小模型已就绪', 'success');
+          }
         } else {
+          ui.localStatusMsg = '';
           startLocalMtPolling();
         }
-        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       } catch (err) {
         if (destroyed) return;
-        ui.localStatusMsg = `下载失败：${err.message}`;
-        toast(`离线小模型下载失败：${err.message}`, 'error');
+        const cleanErr = formatUserError(err, '下载失败，请检查网络后重试');
+        ui.localStatusMsg = `下载失败：${cleanErr}`;
+        toast(`离线模型下载失败：${cleanErr}`, 'error');
+      } finally {
+        ui.localStartingDownload = false;
+        if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      }
+    }
+
+    async function cancelLocalMtDownloadAction() {
+      if (destroyed) return;
+      stopLocalMtPolling();
+      try {
+        const st = await apiPost('/api/translate/local', { op: 'cancel' });
+        if (destroyed) return;
+        if (ui.data) ui.data.localMt = st;
+        ui.localStatusMsg = '已取消本地离线小模型下载';
+        toast('已取消离线模型下载', 'info');
+      } catch (err) {
+        if (destroyed) return;
+        toast(`取消下载失败：${formatUserError(err)}`, 'error');
+      } finally {
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
@@ -1777,18 +2138,29 @@
     async function removeLocalMtFiles() {
       if (destroyed || ui.translateOp !== 'idle') return;
       ui.translateOp = 'removingLocal';
-      ui.localStatusMsg = '正在清理本地模型文件…';
+      ui.localStatusMsg = '正在删除本地离线小模型…';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
         const st = await apiPost('/api/translate/local', { op: 'remove' });
         if (destroyed) return;
         if (ui.data) ui.data.localMt = st;
-        ui.localStatusMsg = '已清理本地离线小模型，释放约 56 MB 磁盘空间';
-        toast('已清理本地离线小模型', 'info');
+        const curSt = ui.data?.cnToolkit?.state || {};
+        const fallbackPatch = {};
+        if (curSt.translateEngine === 'local') fallbackPatch.translateEngine = 'google';
+        if (curSt.titleTranslateEngine === 'local') fallbackPatch.titleTranslateEngine = 'inherit';
+        if (Object.keys(fallbackPatch).length > 0) {
+          await saveCnSetting(fallbackPatch, '');
+          ui.localStatusMsg = '已删除本地离线小模型，翻译引擎已自动切回免费在线';
+          toast('已删除离线模型并自动切回免费在线翻译', 'info');
+        } else {
+          ui.localStatusMsg = '已删除本地离线小模型，释放约 56 MB 磁盘空间';
+          toast('已删除本地离线小模型', 'info');
+        }
       } catch (err) {
         if (destroyed) return;
-        ui.localStatusMsg = `清理失败：${err.message}`;
-        toast(`清理失败：${err.message}`, 'error');
+        const cleanErr = formatUserError(err, '删除失败，请稍后重试');
+        ui.localStatusMsg = `删除失败：${cleanErr}`;
+        toast(`删除模型失败：${cleanErr}`, 'error');
       } finally {
         if (ui.translateOp === 'removingLocal') ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
@@ -1867,10 +2239,12 @@
         return;
       }
       if (!customModel) {
-        toast('请先点击「拉取模型」并选择真实可用模型', 'warn');
+        toast('请先点击「拉取模型」并选择可用模型', 'warn');
+        $('cn-custom-model-input')?.focus();
         return;
       }
-      ui.translateOp = 'testingCustom';
+      const nextOp = runTest ? 'testingCustom' : 'savingCustom';
+      ui.translateOp = nextOp;
       ui.customStatusMsg = runTest ? '正在保存并测试连通…' : '正在保存配置…';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
@@ -1880,25 +2254,27 @@
           customTranslateModel: customModel,
         };
         if (apiKey) patch.customTranslateApiKey = apiKey;
-        const ok = await saveCnSetting(patch, runTest ? '' : `已保存自定义翻译模型：${customModel}`);
+        const ok = await saveCnSetting(patch, runTest ? '' : `已保存自定义 API 模型：${customModel}`);
         if (!ok || destroyed) return;
+        ui.previewTranslateEngine = '';
         $('cn-custom-api-key').value = '';
         ui.customFormDirty = false;
         ui.customHydratedSig = `${baseUrl}|${customModel}`;
         if (!runTest) {
-          ui.customStatusMsg = `✓ 已保存：${customModel}`;
+          ui.customStatusMsg = `已保存：${customModel}`;
           return;
         }
         const testRes = await apiPost('/api/translate/test', { engine: 'custom' });
         if (destroyed) return;
-        ui.customStatusMsg = `✓ 连通正常（${testRes.latencyMs || 0}ms）：${testRes.translated || 'OK'}`;
-        toast(`自定义翻译测试通过：${testRes.translated || 'OK'}`, 'success');
+        ui.customStatusMsg = `连通正常（${testRes.latencyMs || 0}ms）：${testRes.translated || 'OK'}`;
+        toast(`自定义 API 测试通过：${testRes.translated || 'OK'}`, 'success');
       } catch (err) {
         if (destroyed) return;
-        ui.customStatusMsg = `测试失败：${err.message}`;
-        toast(`自定义翻译测试失败：${err.message}`, 'error');
+        const cleanErr = formatUserError(err, '测试失败，请检查接口地址与密钥');
+        ui.customStatusMsg = `测试失败：${cleanErr}`;
+        toast(`自定义 API 测试失败：${cleanErr}`, 'error');
       } finally {
-        if (ui.translateOp === 'testingCustom') ui.translateOp = 'idle';
+        if (ui.translateOp === nextOp) ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
@@ -1945,38 +2321,54 @@
       }
       if (statusEl) {
         if (!pp || st?.enablePromptPredict !== true) {
-          statusEl.textContent = '走官方 agy CLI 常驻流，关闭开关即停止后台进程';
+          statusEl.textContent = '通过官方 agy 后台常驻生成，关闭开关立即停止';
+        } else if (ui.predictModelsError) {
+          statusEl.textContent = `模型列表刷新失败：${ui.predictModelsError}（点击上方「刷新模型」重试）`;
         } else if (!pp.available) {
-          statusEl.textContent = '未检测到官方 agy CLI（请安装 agy 或设置环境变量 AGY_BIN）';
+          statusEl.textContent = '未检测到官方 agy 命令行工具，请先完成安装并登录';
         } else if (pp.lastError) {
-          statusEl.textContent = `异常：${pp.lastError}`;
+          statusEl.textContent = `异常：${formatUserError(pp.lastError)}`;
         } else if (pp.warmed) {
           const modelLabel = pp.activeModel || curModel;
           statusEl.textContent = `已就绪 · ${modelLabel}${pp.cacheSize > 0 ? `（已缓存 ${pp.cacheSize} 条）` : ''}`;
         } else if (pp.running || pp.starting) {
-          statusEl.textContent = `后台 agy 预热中…（${pp.activeModel || '自动选模'}）`;
+          statusEl.textContent = `后台预热中…（${pp.activeModel || '自动推荐'}）`;
         } else {
-          statusEl.textContent = '待命 · 回复结束后将通过官方 agy CLI 生成下一句建议';
+          statusEl.textContent = '待命 · 回复结束后将自动生成下一句建议';
         }
+      }
+      const predRefBtn = $('cn-prompt-predict-refresh');
+      if (predRefBtn) {
+        predRefBtn.disabled = ui.predictModelsLoading;
+        predRefBtn.textContent = ui.predictModelsLoading ? '刷新中…' : '刷新模型';
       }
     }
 
-    async function loadPredictModels({ force = false } = {}) {
+    async function loadPredictModels({ force = false, silent = true } = {}) {
       if (destroyed || ui.predictModelsLoading) return;
       if (!force && ui.predictModels && Date.now() - ui.predictModelsLoadedAt < 5 * 60_000) return;
       ui.predictModelsLoading = true;
+      ui.predictModelsError = '';
+      if (ui.data) renderPromptPredictControls(ui.data?.cnToolkit?.state || {}, ui.data?.promptPredict || null);
       try {
         const res = await apiGet(`/api/prompt/predict-models${force ? '?force=1' : ''}`);
         if (destroyed) return;
         if (Array.isArray(res?.models)) {
           ui.predictModels = res.models;
           ui.predictModelsLoadedAt = Date.now();
-          if (ui.data) renderPromptPredictControls(ui.data?.cnToolkit?.state || {}, ui.data?.promptPredict || null);
+          ui.predictModelsError = '';
+          if (!silent) toast(`已刷新 ${res.models.length} 个可用预知模型`, 'success');
+        } else {
+          ui.predictModelsError = res?.error ? formatUserError(res.error) : '未能获取模型列表';
+          if (!silent) toast(ui.predictModelsError, 'warn');
         }
-      } catch (_e) {
-        // 静默兜底保留默认选项
+      } catch (err) {
+        if (destroyed) return;
+        ui.predictModelsError = formatUserError(err, '获取模型列表失败');
+        if (!silent) toast(`刷新预知模型失败：${ui.predictModelsError}`, 'error');
       } finally {
         ui.predictModelsLoading = false;
+        if (ui.data) renderPromptPredictControls(ui.data?.cnToolkit?.state || {}, ui.data?.promptPredict || null);
       }
     }
 
@@ -2008,10 +2400,43 @@
       }
     }
 
+    function showInitialLoadFailure(errMsg) {
+      const loadEl = $('loading');
+      if (!loadEl) return;
+      loadEl.setAttribute('aria-busy', 'false');
+      loadEl.classList.add('loading-failed');
+      const cap = loadEl.querySelector('.loading-caption');
+      if (cap) cap.textContent = `连接失败：${errMsg}`;
+      $('loading-retry-btn')?.classList.remove('hidden');
+    }
+
+    function clearInitialLoadFailure() {
+      const loadEl = $('loading');
+      if (!loadEl) return;
+      loadEl.setAttribute('aria-busy', 'true');
+      loadEl.classList.remove('loading-failed');
+      const cap = loadEl.querySelector('.loading-caption');
+      if (cap) cap.textContent = '正在检查桌面环境…';
+      $('loading-retry-btn')?.classList.add('hidden');
+    }
+
+    $('loading-retry-btn')?.addEventListener('click', () => {
+      clearInitialLoadFailure();
+      void loadState({ force: true });
+    });
+
+    $('conn-retry-btn')?.addEventListener('click', async () => {
+      try {
+        await loadState({ force: true, refreshEnv: true, throwOnError: true });
+        if (!destroyed) toast('已重新连接到后台服务', 'success');
+      } catch (err) {
+        if (!destroyed) toast(`重连失败：${formatUserError(err)}`, 'error');
+      }
+    });
+
     async function loadState({ force = false, refreshEnv = false, throwOnError = false } = {}) {
       if (destroyed) return;
       if (stateLoadPending && !force && !refreshEnv) return stateLoadPending;
-      // 读操作只推进 stateLoadSeq，绝不推进写纪元 stateEpoch（避免 2.5s 轮询吞掉耗时写操作的权威快照）
       const baseMutEpoch = stateEpoch;
       const myLoadSeq = ++stateLoadSeq;
       const run = (async () => {
@@ -2022,13 +2447,24 @@
           if (refreshEnv) qs.set('refreshEnv', '1');
           const res = await apiGet(`/api/state?${qs.toString()}`);
           if (destroyed || myLoadSeq !== stateLoadSeq || baseMutEpoch !== stateEpoch) return;
-          if (res.unchanged) return;
+          const hadConnWarn = ui.connFailStreak >= 3;
+          ui.connFailStreak = 0;
+          if (res.unchanged) {
+            if (hadConnWarn && ui.data) renderClientView();
+            return;
+          }
           ui.etag = res.etag || '';
           ui.data = res;
           renderAll();
         } catch (err) {
-          if (!destroyed && myLoadSeq === stateLoadSeq && !ui.data) {
-            $('loading').querySelector('.loading-caption').textContent = `加载失败：${err.message}`;
+          if (!destroyed && myLoadSeq === stateLoadSeq) {
+            const cleanErr = formatUserError(err, '后台服务暂未响应');
+            if (!ui.data) {
+              showInitialLoadFailure(cleanErr);
+            } else {
+              ui.connFailStreak = Math.min(ui.connFailStreak + 1, 10);
+              if (ui.connFailStreak === 3) renderClientView();
+            }
           }
           if (throwOnError) throw err;
         } finally {
@@ -2082,6 +2518,10 @@
 
     async function saveCnSetting(patch, msg, inputEl = null) {
       if (destroyed) return false;
+      const keys = Object.keys(patch || {});
+      if (keys.some((k) => pendingCnKeys.has(k))) return false;
+      for (const k of keys) pendingCnKeys.add(k);
+      if (inputEl) inputEl.disabled = true;
       const mutEpoch = beginStateMutation();
       try {
         const res = await apiPost('/api/cn/settings', patch);
@@ -2107,24 +2547,104 @@
         if (destroyed) return false;
         if (ui.data) renderClientView();
         pulseSwitchError(inputEl);
-        toast(`保存失败：${err.message}`, 'error');
+        toast(`保存失败：${formatUserError(err)}`, 'error');
         void loadState({ force: true });
         return false;
+      } finally {
+        for (const k of keys) pendingCnKeys.delete(k);
+        if (inputEl && !destroyed) inputEl.disabled = false;
       }
     }
 
-    function resetConfirms(keepKey = '') {
+    const CONFIRM_CANCEL_BTN_MAP = {
+      mainRestart: 'cdp-cancel-restart-btn',
+      advRestart: 'cdp-adv-cancel-restart-btn',
+      releaseRestart: 'release-cancel-restart-btn',
+      cleanBrain: 'brain-clean-cancel-btn',
+      syncColdRestart: 'sync-cold-restart-cancel-btn',
+      restoreShortcuts: 'restore-shortcuts-cancel-btn',
+      translateDanger: 'translate-danger-cancel-btn',
+      syncDanger: 'sync-danger-cancel-btn',
+    };
+
+    function resetConfirms(keepKey = '', { openerEl = null, restoreFocus = false } = {}) {
+      const prevOpener = ui.confirmOpenerEl;
       ui.activeConfirm = keepKey || '';
-      if (keepKey !== 'cleanBrain') {
-        ui.confirmBrainToken = '';
-      }
+      ui.confirmOpenerEl = keepKey ? openerEl || (root.activeElement || document.activeElement) : null;
+      if (keepKey !== 'cleanBrain') ui.confirmBrainToken = '';
+      if (keepKey !== 'translateDanger') ui.pendingTranslateConfirm = '';
+      if (keepKey !== 'syncDanger') ui.pendingSyncConfirm = null;
       if (keepKey) {
         armConfirmProtection();
+        const cancelId = CONFIRM_CANCEL_BTN_MAP[keepKey];
+        if (cancelId && typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            if (!destroyed && ui.activeConfirm === keepKey) {
+              try { $(cancelId)?.focus?.({ preventScroll: true }); } catch {}
+            }
+          });
+        }
       } else {
         clearTimeout(ui.confirmArmTimer);
         ui.confirmArmed = true;
+        if (restoreFocus && prevOpener && typeof prevOpener.focus === 'function') {
+          try { prevOpener.focus({ preventScroll: true }); } catch {}
+        }
       }
     }
+
+    function bindRadioGroupKeys(groupEl) {
+      if (!groupEl) return;
+      groupEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+        const radios = Array.from(groupEl.querySelectorAll('[role="radio"]:not(:disabled)'));
+        if (radios.length < 2) return;
+        e.preventDefault();
+        const curIdx = Math.max(0, radios.indexOf(e.target.closest('[role="radio"]')));
+        let nextIdx = curIdx;
+        if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = radios.length - 1;
+        else if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % radios.length;
+        else nextIdx = (curIdx - 1 + radios.length) % radios.length;
+        radios[nextIdx].focus();
+        radios[nextIdx].click();
+      });
+    }
+    bindRadioGroupKeys($('cn-translate-engine-seg'));
+    bindRadioGroupKeys($('sync-backend-seg'));
+    bindRadioGroupKeys($('sync-role-seg'));
+
+    const DRAWER_TOGGLE_BTN_MAP = {
+      translate: 'cn-translate-config-toggle',
+      titleEngine: 'cn-title-engine-toggle',
+      syncSnapshots: 'sync-snapshots-toggle-btn',
+    };
+    const rootKeydownHandler = (e) => {
+      if (destroyed || e.key !== 'Escape') return;
+      if (ui.activeConfirm) {
+        e.preventDefault();
+        e.stopPropagation();
+        resetConfirms('', { restoreFocus: true });
+        if (ui.data) {
+          renderToolsTab();
+          renderClientView();
+        }
+        return;
+      }
+      if (ui.openDrawer) {
+        e.preventDefault();
+        e.stopPropagation();
+        const prevDrawer = ui.openDrawer;
+        ui.openDrawer = '';
+        ui.previewTranslateEngine = '';
+        if (ui.data) renderClientView();
+        const toggleId = DRAWER_TOGGLE_BTN_MAP[prevDrawer];
+        if (toggleId) {
+          try { $(toggleId)?.focus?.({ preventScroll: true }); } catch {}
+        }
+      }
+    };
+    if (typeof root.addEventListener === 'function') root.addEventListener('keydown', rootKeydownHandler);
 
     // ---------- 版本更新横幅事件 ----------
     $('release-check-btn').addEventListener('click', async () => {
@@ -2177,11 +2697,41 @@
       renderClientView();
       const mutEpoch = beginStateMutation();
       try {
-        const res = await apiPost('/api/release/apply', {});
+        let res = await apiPost('/api/release/apply', { async: true });
+        if (destroyed) return;
+        let ar = res?.applyResult || null;
+        if (res?.async && res?.job?.id) {
+          const jobId = res.job.id;
+          const deadline = Date.now() + 5 * 60 * 1000;
+          let pollErrs = 0;
+          while (!destroyed) {
+            const job = res?.job;
+            if (job?.status === 'done') {
+              ar = job.result || {};
+              break;
+            }
+            if (job?.status === 'error') {
+              throw new Error(job.error || '自动更新失败');
+            }
+            if (!job || Date.now() > deadline) {
+              throw new Error('更新安装等待超时，请稍后刷新确认版本');
+            }
+            await new Promise((r) => setTimeout(r, 1000));
+            if (destroyed) return;
+            try {
+              res = await apiPost('/api/release/apply', { op: 'status', jobId });
+              pollErrs = 0;
+            } catch (pollErr) {
+              pollErrs += 1;
+              if (pollErrs >= 3) throw pollErr;
+            }
+          }
+          if (destroyed) return;
+        }
         if (res && typeof res === 'object' && 'cdp' in res) commitStateSnapshot(res, mutEpoch);
         else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         ui.dismissedReleaseVersion = '';
-        const ar = res?.applyResult || {};
+        ar = ar || {};
         if (ar.alreadyLatest) {
           toast(`当前已是最新版本 v${ar.version || ui.data?.pluginVersion || PANEL_CTRL_VERSION}`, 'success');
         } else {
@@ -2189,7 +2739,7 @@
           toast(`已更新至 v${ver}，重启客户端即可生效`, 'success');
         }
       } catch (err) {
-        toast(`自动更新失败：${err.message}`, 'error');
+        toast(`自动更新失败：${formatUserError(err)}`, 'error');
       } finally {
         if (ui.releasePhase === 'applying') ui.releasePhase = 'idle';
         ui.busyAction = '';
@@ -2302,8 +2852,19 @@
     $('cdp-reload-pages-btn').addEventListener('click', () => void executeReloadPages());
     $('cdp-cn-reload-btn').addEventListener('click', () => void executeReloadPages());
 
-    $('cdp-restore-shortcuts-btn').addEventListener('click', async () => {
+    $('cdp-restore-shortcuts-btn').addEventListener('click', () => {
       if (ui.busyAction) return;
+      if (isConfirmOpen('restoreShortcuts')) resetConfirms();
+      else resetConfirms('restoreShortcuts', { openerEl: $('cdp-restore-shortcuts-btn') });
+      renderClientView();
+    });
+    $('restore-shortcuts-cancel-btn').addEventListener('click', () => {
+      resetConfirms('', { restoreFocus: true });
+      renderClientView();
+    });
+    $('restore-shortcuts-confirm-btn').addEventListener('click', async () => {
+      if (ui.busyAction || !ui.confirmArmed || !isConfirmOpen('restoreShortcuts')) return;
+      resetConfirms();
       ui.busyAction = 'restoreShortcuts';
       renderClientView();
       const mutEpoch = beginStateMutation();
@@ -2313,7 +2874,7 @@
         else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
         toast('已恢复默认快捷方式', 'success');
       } catch (err) {
-        toast(`恢复快捷方式失败：${err.message}`, 'error');
+        toast(`恢复快捷方式失败：${formatUserError(err)}`, 'error');
       } finally {
         ui.busyAction = '';
         renderAll();
@@ -2326,7 +2887,7 @@
     $('cdp-enable-ctx').addEventListener('change', (e) =>
       saveCnSetting(
         { enableContextMonitor: e.target.checked },
-        e.target.checked ? '已开启上下文占用与生成速率' : '已关闭上下文占用与生成速率',
+        e.target.checked ? '已开启上下文与生成速率' : '已关闭上下文与生成速率',
         e.target
       )
     );
@@ -2354,19 +2915,25 @@
     $('cdp-enable-topbar').addEventListener('change', (e) =>
       saveCnSetting(
         { enableTopbarWidget: e.target.checked },
-        e.target.checked ? '已开启标题栏快捷入口' : '已隐藏标题栏快捷入口，仍可通过官方侧边面板打开',
+        e.target.checked ? '已开启标题栏悬浮入口' : '已隐藏标题栏悬浮入口，仍可通过左侧栏打开',
         e.target
       )
     );
 
     // ---------- 卡片 2 事件 ----------
-    $('cn-auto-title').addEventListener('change', (e) =>
-      saveCnSetting(
-        { autoChineseTitle: e.target.checked },
-        e.target.checked ? '已开启对话标题自动转中文' : '已关闭对话标题自动转中文',
+    $('cn-auto-title').addEventListener('change', (e) => {
+      const checked = e.target.checked;
+      if (!checked && ui.openDrawer === 'titleEngine') ui.openDrawer = '';
+      if (!checked && !$('cn-auto-translate-thinking')?.checked && ui.openDrawer === 'translate') {
+        ui.openDrawer = '';
+        ui.previewTranslateEngine = '';
+      }
+      void saveCnSetting(
+        { autoChineseTitle: checked },
+        checked ? '已开启对话标题自动转中文' : '已关闭对话标题自动转中文',
         e.target
-      )
-    );
+      );
+    });
 
     async function runHistoryTitleRescanOnly() {
       if (ui.titlePhase === 'translating' || ui.titlePhase === 'scanning') return;
@@ -2438,8 +3005,10 @@
         hr = hr || {};
         if (hr.busy) {
           toast(hr.message || '历史标题翻译正在进行中', 'warn');
+        } else if (hr.canceled) {
+          toast(`已停止翻译（已完成 ${hr.translated || 0} 条）`, 'info');
         } else if (hr.total === 0) {
-          toast('✓ 所有历史标题均已为中文', 'success');
+          toast('所有历史标题均已为中文', 'success');
         } else {
           const parts = [`已将 ${hr.translated || 0} 条历史标题译为中文`];
           if (hr.skipped > 0) parts.push(`${hr.skipped} 条无需翻译`);
@@ -2465,6 +3034,15 @@
     }
 
     $('cn-translate-history-btn').addEventListener('click', () => void runHistoryTitleTranslate());
+    $('cn-cancel-history-btn').addEventListener('click', async () => {
+      try {
+        await apiPost('/api/cn/translate-history-titles', { op: 'cancel' });
+        ui.titleProgressText = '正在停止历史标题翻译…';
+        if (ui.data) renderClientView();
+      } catch (err) {
+        toast(`停止失败：${formatUserError(err)}`, 'error');
+      }
+    });
     $('cn-rescan-titles-link').addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -2495,23 +3073,33 @@
         e.target
       );
     });
+    $('cn-prompt-predict-refresh').addEventListener('click', () => void loadPredictModels({ force: true, silent: false }));
     $('cn-prompt-predict-model').addEventListener('change', (e) => {
       const val = String(e.target.value || 'auto').trim() || 'auto';
       void saveCnSetting({ promptPredictModel: val }, `已切换预知模型：${val === 'auto' ? '自动推荐' : val}`);
     });
-    $('cn-auto-translate-thinking').addEventListener('change', (e) =>
-      saveCnSetting(
-        { autoTranslateThinking: e.target.checked },
-        e.target.checked ? '已开启思考过程展开自动译中' : '已关闭思考过程展开自动译中',
+    $('cn-auto-translate-thinking').addEventListener('change', (e) => {
+      const checked = e.target.checked;
+      if (!checked && !$('cn-auto-title')?.checked && ui.openDrawer === 'translate') {
+        ui.openDrawer = '';
+        ui.previewTranslateEngine = '';
+      }
+      void saveCnSetting(
+        { autoTranslateThinking: checked },
+        checked ? '已开启思考过程展开自动译中' : '已关闭思考过程展开自动译中',
         e.target
-      )
-    );
+      );
+    });
 
     // 思考译中与对话标题引擎自定义事件
     $('cn-translate-config-toggle').addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       ui.openDrawer = ui.openDrawer === 'translate' ? '' : 'translate';
+      if (ui.openDrawer !== 'translate') {
+        ui.previewTranslateEngine = '';
+        if (isConfirmOpen('translateDanger')) resetConfirms();
+      }
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
     });
     for (const [id, eng, label] of [
@@ -2524,24 +3112,78 @@
         ui.agyStatusMsg = '';
         ui.customStatusMsg = '';
         ui.localStatusMsg = '';
+        if (isConfirmOpen('translateDanger')) resetConfirms();
+        const st = ui.data?.cnToolkit?.state || {};
+        if (eng === 'local' && !ui.data?.localMt?.ready) {
+          ui.previewTranslateEngine = 'local';
+          if (ui.data) renderTranslateControls(st);
+          return;
+        }
+        if (eng === 'custom' && (!st.customTranslateBaseUrl || !st.customTranslateModel)) {
+          ui.previewTranslateEngine = 'custom';
+          if (ui.data) renderTranslateControls(st);
+          return;
+        }
+        ui.previewTranslateEngine = '';
         if (eng === 'agy') void loadTranslateAgyModels();
         void saveCnSetting({ translateEngine: eng }, `已切换翻译引擎：${label}`);
       });
     }
     $('cn-local-mt-download-btn').addEventListener('click', () => void startLocalMtDownload());
+    $('cn-local-mt-cancel-btn').addEventListener('click', () => void cancelLocalMtDownloadAction());
     $('cn-local-mt-test-btn').addEventListener('click', () => void testLocalMtTranslate());
-    $('cn-local-mt-remove-btn').addEventListener('click', () => void removeLocalMtFiles());
+    $('cn-local-mt-remove-btn').addEventListener('click', () => {
+      if (ui.translateOp !== 'idle') return;
+      ui.pendingTranslateConfirm = 'removeLocalMt';
+      resetConfirms('translateDanger', { openerEl: $('cn-local-mt-remove-btn') });
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+    });
+    $('translate-danger-cancel-btn').addEventListener('click', () => {
+      resetConfirms('', { restoreFocus: true });
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+    });
+    $('translate-danger-confirm-btn').addEventListener('click', async () => {
+      if (!ui.confirmArmed || !isConfirmOpen('translateDanger')) return;
+      const action = ui.pendingTranslateConfirm;
+      resetConfirms();
+      if (action === 'removeLocalMt') {
+        await removeLocalMtFiles();
+      } else if (action === 'clearCustomKey') {
+        $('cn-custom-api-key').value = '';
+        ui.customStatusMsg = '';
+        await saveCnSetting({ clearCustomTranslateApiKey: true }, '已移除已保存的自定义 API 密钥');
+      }
+    });
 
     // 云同步卡片交互
-    $('sync-enabled-toggle').addEventListener('change', (e) => {
+    $('sync-enabled-toggle').addEventListener('change', async (e) => {
       const next = e.target.checked;
-      void runSyncAction({ op: 'configure', enabled: next }, next ? '已开启跨机云同步' : '已关闭跨机云同步');
+      const res = await runSyncAction({ op: 'configure', enabled: next }, next ? '已开启跨机云同步' : '已关闭跨机云同步');
+      if (!res && !destroyed) {
+        pulseSwitchError(e.target);
+        if (ui.data) renderSyncCard(ui.data.sync || null);
+      }
     });
     $('sync-backend-local-btn').addEventListener('click', () => {
-      void runSyncAction({ op: 'configure', backend: 'local' }, '已切换同步后端：本地云盘目录');
+      if (ui.syncBusy) return;
+      const curBackend = ui.data?.sync?.backend === 'gdrive' ? 'gdrive' : 'local';
+      ui.previewSyncBackend = curBackend === 'local' ? '' : 'local';
+      if (ui.data) renderSyncCard(ui.data.sync || null);
     });
     $('sync-backend-gdrive-btn').addEventListener('click', () => {
-      void runSyncAction({ op: 'configure', backend: 'gdrive' }, '已切换同步后端：Google Drive');
+      if (ui.syncBusy) return;
+      const curBackend = ui.data?.sync?.backend === 'gdrive' ? 'gdrive' : 'local';
+      ui.previewSyncBackend = curBackend === 'gdrive' ? '' : 'gdrive';
+      if (ui.data) renderSyncCard(ui.data.sync || null);
+    });
+    $('sync-dir-chips').addEventListener('click', (e) => {
+      const chip = e.target?.closest?.('[data-sync-dir-hint]');
+      if (!chip) return;
+      const val = chip.getAttribute('data-sync-dir-hint') || '';
+      if (!val) return;
+      $('sync-local-dir-input').value = val;
+      ui.syncFormDirty = true;
+      $('sync-local-dir-input').focus();
     });
     $('sync-role-primary-btn').addEventListener('click', () => {
       void runSyncAction({ op: 'configure', role: 'primary' }, '已设为同步主机（自动推送）');
@@ -2551,28 +3193,46 @@
     });
     $('sync-local-dir-input').addEventListener('input', () => { ui.syncFormDirty = true; });
     $('sync-gdrive-client-id').addEventListener('input', () => { ui.syncFormDirty = true; });
-    $('sync-local-save-btn').addEventListener('click', async () => {
+    const saveLocalSyncDir = async () => {
       const localDir = String($('sync-local-dir-input').value || '').trim();
       if (!localDir) {
         toast('请先填写云盘同步目录路径', 'warn');
+        $('sync-local-dir-input')?.focus();
         return;
       }
-      ui.syncFormDirty = false;
+      const probe = await runSyncAction({ op: 'probeLocalDir', localDir });
+      if (!probe?.syncResult?.probeResult?.ok) return;
+      const rev = Number(probe.syncResult.probeResult.revision || 0);
       const res = await runSyncAction({ op: 'configure', backend: 'local', localDir });
       if (res) {
-        await runSyncAction({ op: 'test' }, '本地同步目录连通正常');
+        ui.syncFormDirty = false;
+        ui.previewSyncBackend = '';
+        ui.syncHydratedSig = `${localDir}|${ui.data?.sync?.gdriveClientId || ''}`;
+        toast(
+          rev > 0 ? `同步目录已保存；检测到云端已有 v${rev} 快照，建议先点击「立即拉取」` : '本地云盘同步目录已保存且可读写',
+          'success'
+        );
+      }
+    };
+    $('sync-local-save-btn').addEventListener('click', () => void saveLocalSyncDir());
+    $('sync-local-dir-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void saveLocalSyncDir();
       }
     });
     $('sync-gdrive-auth-btn').addEventListener('click', async () => {
       const clientId = String($('sync-gdrive-client-id').value || '').trim();
       const clientSecret = String($('sync-gdrive-client-secret').value || '').trim();
       if (!clientId) {
-        toast('请先填写 GCP Desktop OAuth Client ID', 'warn');
+        toast('请先填写 Google 应用客户端 ID', 'warn');
+        $('sync-gdrive-client-id')?.focus();
         return;
       }
-      ui.syncFormDirty = false;
       const res = await runSyncAction({ op: 'gdriveLogin', clientId, clientSecret });
       if (res?.syncResult?.authUrl) {
+        ui.syncFormDirty = false;
+        ui.previewSyncBackend = '';
         $('sync-gdrive-client-secret').value = '';
         toast(res.syncResult.browserOpened ? '已打开浏览器，请完成 Google 授权' : '请点击「重新打开授权页」完成登录', 'info');
       }
@@ -2580,29 +3240,53 @@
     $('sync-gdrive-open-url-btn').addEventListener('click', () => {
       void runSyncAction({ op: 'openAuthUrl' }, '已重新打开 Google 授权页');
     });
-    $('sync-gdrive-logout-btn').addEventListener('click', () => {
-      void runSyncAction({ op: 'gdriveLogout' }, '已退出 Google Drive 登录');
+    $('sync-gdrive-cancel-btn').addEventListener('click', () => {
+      void runSyncAction({ op: 'cancelAuth' }, '已取消 Google Drive 授权');
     });
-    $('sync-passphrase-save-btn').addEventListener('click', async () => {
+    $('sync-gdrive-logout-btn').addEventListener('click', () => {
+      ui.pendingSyncConfirm = { kind: 'syncLogoutGdrive' };
+      resetConfirms('syncDanger', { openerEl: $('sync-gdrive-logout-btn') });
+      if (ui.data) renderSyncCard(ui.data.sync || null);
+    });
+    const saveSyncPassphrase = async () => {
       const passphrase = String($('sync-passphrase-input').value || '');
       if (passphrase.length < 6) {
-        toast('同步加密主密码至少需要 6 个字符', 'warn');
+        toast('加密同步主密码至少需要 6 个字符', 'warn');
+        $('sync-passphrase-input')?.focus();
         return;
       }
-      const res = await runSyncAction({ op: 'configure', passphrase }, '已设置端到端加密主密码（本机加密存储）');
+      const res = await runSyncAction({ op: 'configure', passphrase }, '已保存加密同步主密码（仅本机加密存储）');
       if (res) $('sync-passphrase-input').value = '';
+    };
+    $('sync-passphrase-save-btn').addEventListener('click', () => void saveSyncPassphrase());
+    $('sync-passphrase-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void saveSyncPassphrase();
+      }
     });
     $('sync-passphrase-clear-btn').addEventListener('click', () => {
-      void runSyncAction({ op: 'configure', clearPassphrase: true }, '已清除端到端加密主密码');
+      ui.pendingSyncConfirm = { kind: 'syncClearPassphrase' };
+      resetConfirms('syncDanger', { openerEl: $('sync-passphrase-clear-btn') });
+      if (ui.data) renderSyncCard(ui.data.sync || null);
     });
-    $('sync-push-btn').addEventListener('click', async () => {
-      const isSecondary = ui.data?.sync?.role === 'secondary';
-      const res = await runSyncAction({ op: 'push', forceAsSecondary: isSecondary });
+    const executeSyncPush = async (forceAsSecondary = false) => {
+      const res = await runSyncAction({ op: 'push', forceAsSecondary });
       if (res?.syncResult?.result) {
         const r = res.syncResult.result;
-        const binPart = r.binaryPluginCount > 0 ? ` + ${r.binaryPluginCount} 个原生插件包` : '';
+        const binPart = r.binaryPluginCount > 0 ? ` + ${r.binaryPluginCount} 个原生插件` : '';
         toast(r.skipped ? `已是最新 (v${r.revision})，无需重复推送` : `推送成功：v${r.revision}（${r.fileCount} 个文件${binPart}）`, 'success');
       }
+    };
+    $('sync-push-btn').addEventListener('click', () => {
+      const isSecondary = ui.data?.sync?.role === 'secondary';
+      if (isSecondary) {
+        ui.pendingSyncConfirm = { kind: 'syncForcePush' };
+        resetConfirms('syncDanger', { openerEl: $('sync-push-btn') });
+        if (ui.data) renderSyncCard(ui.data.sync || null);
+        return;
+      }
+      void executeSyncPush(false);
     });
     $('sync-pull-btn').addEventListener('click', async () => {
       const res = await runSyncAction({ op: 'pull', force: true });
@@ -2612,8 +3296,8 @@
         else if (r.skipped) toast(`本机已是最新 (v${r.revision})`, 'success');
         else {
           const binOk = r.appliedBinaryPlugins?.length ? `、原生插件 ${r.appliedBinaryPlugins.length} 个` : '';
-          const extra = r.secretsVaultLocked ? '（含加密密钥，请填主密码后重拉）' : r.stagedPending ? '（冷配置/锁定插件已暂存待应用）' : '';
-          toast(`已拉取 v${r.revision}（热应用 ${r.appliedHot?.length || 0} 项${binOk}）${extra}`, 'success');
+          const extra = r.secretsVaultLocked ? '（含加密密钥，请填主密码后重拉）' : r.stagedPending ? '（部分配置待重启应用）' : '';
+          toast(`已拉取 v${r.revision}（已生效 ${r.appliedHot?.length || 0} 项${binOk}）${extra}`, 'success');
         }
       }
     });
@@ -2626,21 +3310,53 @@
       }
     });
     $('sync-snapshots-list').addEventListener('click', (e) => {
+      const retryBtn = e.target?.closest?.('[data-sync-snapshots-retry]');
+      if (retryBtn) {
+        void runSyncAction({ op: 'snapshots' });
+        return;
+      }
       const btn = e.target?.closest?.('[data-sync-rollback]');
       if (!btn) return;
       const snapshotId = btn.getAttribute('data-sync-rollback');
+      const label = btn.getAttribute('data-sync-rollback-label') || snapshotId;
       if (!snapshotId) return;
-      void runSyncAction({ op: 'rollback', snapshotId }, `已回滚至快照 ${snapshotId}`);
+      ui.pendingSyncConfirm = { kind: 'syncRollback', snapshotId, label };
+      resetConfirms('syncDanger', { openerEl: btn });
+      if (ui.data) renderSyncCard(ui.data.sync || null);
+    });
+    $('sync-danger-cancel-btn').addEventListener('click', () => {
+      resetConfirms('', { restoreFocus: true });
+      if (ui.data) renderSyncCard(ui.data.sync || null);
+    });
+    $('sync-danger-confirm-btn').addEventListener('click', async () => {
+      if (ui.syncBusy || ui.busyAction || !ui.confirmArmed || !isConfirmOpen('syncDanger') || !ui.pendingSyncConfirm) return;
+      const info = ui.pendingSyncConfirm;
+      resetConfirms();
+      if (info.kind === 'syncForcePush') {
+        await executeSyncPush(true);
+      } else if (info.kind === 'syncRollback') {
+        await runSyncAction({ op: 'rollback', snapshotId: info.snapshotId }, `已回滚至 ${info.label}`);
+      } else if (info.kind === 'syncDirectApplyCold') {
+        const res = await runSyncAction({ op: 'applyCold' }, '已备份客户端设置并写入变更');
+        if (res?.syncResult?.result?.missingMarketplace?.length > 0) {
+          toast(`尚有 ${res.syncResult.result.missingMarketplace.length} 个官方插件可点击「立即补装插件」补齐`, 'info');
+        }
+      } else if (info.kind === 'syncDismissCold') {
+        await runSyncAction({ op: 'dismissPending' }, '已放弃本次待应用变更');
+      } else if (info.kind === 'syncLogoutGdrive') {
+        await runSyncAction({ op: 'gdriveLogout' }, '已解除 Google Drive 授权');
+      } else if (info.kind === 'syncClearPassphrase') {
+        await runSyncAction({ op: 'configure', clearPassphrase: true }, '已移除加密同步主密码');
+      }
     });
     $('sync-restart-apply-btn').addEventListener('click', () => {
       if (isConfirmOpen('syncColdRestart')) resetConfirms();
-      else resetConfirms('syncColdRestart');
+      else resetConfirms('syncColdRestart', { openerEl: $('sync-restart-apply-btn') });
       renderClientView();
     });
     $('sync-cold-restart-cancel-btn').addEventListener('click', () => {
-      resetConfirms();
+      resetConfirms('', { restoreFocus: true });
       renderClientView();
-      $('sync-restart-apply-btn')?.focus();
     });
     $('sync-cold-restart-confirm-btn').addEventListener('click', async () => {
       if (ui.syncBusy || ui.busyAction || !ui.confirmArmed || ui.activeTab !== 'maint' || !isConfirmOpen('syncColdRestart')) {
@@ -2650,7 +3366,7 @@
       if (res?.syncResult?.ok) {
         resetConfirms();
         renderClientView();
-        toast(res.syncResult?.restartResult?.message || '已调度冷态应用重启，请稍候…', 'success');
+        toast(res.syncResult?.restartResult?.message || '已安排重启并应用同步变更，请稍候…', 'success');
       }
     });
     $('sync-apply-cold-btn').addEventListener('click', async () => {
@@ -2671,14 +3387,14 @@
         }
         return;
       }
-      const res = await runSyncAction({ op: 'applyCold' }, '已备份 config.json 并应用暂存变更');
-      if (res?.syncResult?.result?.missingMarketplace?.length > 0) {
-        toast(`尚有 ${res.syncResult.result.missingMarketplace.length} 个官方插件可点击「立即补装插件」补齐`, 'info');
-      }
+      ui.pendingSyncConfirm = { kind: 'syncDirectApplyCold' };
+      resetConfirms('syncDanger', { openerEl: $('sync-apply-cold-btn') });
+      if (ui.data) renderSyncCard(ui.data.sync || null);
     });
     $('sync-dismiss-cold-btn').addEventListener('click', () => {
-      resetConfirms();
-      void runSyncAction({ op: 'dismissPending' }, '已忽略本次冷态暂存提醒');
+      ui.pendingSyncConfirm = { kind: 'syncDismissCold' };
+      resetConfirms('syncDanger', { openerEl: $('sync-dismiss-cold-btn') });
+      if (ui.data) renderSyncCard(ui.data.sync || null);
     });
     $('cn-translate-agy-refresh').addEventListener('click', () => {
       ui.agyStatusMsg = '';
@@ -2731,12 +3447,20 @@
     $('cn-custom-fetch-models').addEventListener('click', () => void fetchCustomTranslateModels());
     $('cn-custom-save-btn').addEventListener('click', () => void saveCustomTranslateSettings({ runTest: false }));
     $('cn-custom-test-btn').addEventListener('click', () => void saveCustomTranslateSettings({ runTest: true }));
+    for (const inputId of ['cn-custom-base-url', 'cn-custom-api-key', 'cn-custom-model-input']) {
+      $(inputId).addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          void saveCustomTranslateSettings({ runTest: false });
+        }
+      });
+    }
     $('cn-custom-key-clear').addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      $('cn-custom-api-key').value = '';
-      ui.customStatusMsg = '';
-      void saveCnSetting({ clearCustomTranslateApiKey: true }, '已清除已保存的自定义 API Key');
+      ui.pendingTranslateConfirm = 'clearCustomKey';
+      resetConfirms('translateDanger', { openerEl: $('cn-custom-key-clear') });
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
     });
 
     $('cn-title-engine-toggle').addEventListener('click', (e) => {
@@ -2754,16 +3478,22 @@
         agy: '官方 agy CLI',
         custom: '自定义 API',
       };
-      if (val === 'agy') void loadTranslateAgyModels();
+      const st = ui.data?.cnToolkit?.state || {};
       if (val === 'local' && !ui.data?.localMt?.ready) {
+        ui.previewTranslateEngine = 'local';
         ui.openDrawer = 'translate';
+        if (ui.data) renderTranslateControls(st);
+        toast('请先在下方下载本地离线小模型，完成后再启用', 'info');
+        return;
       }
-      if (val === 'custom') {
-        const st = ui.data?.cnToolkit?.state || {};
-        if (!st.customTranslateBaseUrl || !st.customTranslateModel) {
-          ui.openDrawer = 'translate';
-        }
+      if (val === 'custom' && (!st.customTranslateBaseUrl || !st.customTranslateModel)) {
+        ui.previewTranslateEngine = 'custom';
+        ui.openDrawer = 'translate';
+        if (ui.data) renderTranslateControls(st);
+        toast('请先在下方完成自定义 API 配置并保存', 'info');
+        return;
       }
+      if (val === 'agy') void loadTranslateAgyModels();
       void saveCnSetting({ titleTranslateEngine: val }, `已切换对话标题引擎：${labels[val] || val}`);
     });
     $('cn-title-agy-model-select').addEventListener('change', (e) => {
@@ -2787,7 +3517,8 @@
         ui.lastExportedFile = res;
         toast(`已导出至下载目录：${res.fileName}`, 'success');
       } catch (err) {
-        toast(`导出失败：${err.message}`, 'error');
+        ui.lastExportedFile = null;
+        toast(`导出失败：${formatUserError(err)}`, 'error');
       } finally {
         ui.exportingMd = false;
         renderToolsTab();
@@ -2806,7 +3537,7 @@
 
     $('brain-rescan-btn').addEventListener('click', () => {
       if (isConfirmOpen('cleanBrain')) resetConfirms();
-      void loadBrainScan();
+      void loadBrainScan({ silent: false });
     });
 
     $('brain-clean-btn').addEventListener('click', () => {
@@ -2869,10 +3600,25 @@
     });
 
     // 全屏 MCP App 总览快捷卡片与刷新按钮事件
-    $('mcp-kpi-desktop')?.addEventListener('click', () => setActiveTab('maint'));
-    $('mcp-kpi-translate')?.addEventListener('click', () => setActiveTab('features'));
+    $('mcp-kpi-desktop')?.addEventListener('click', () => {
+      if (!ui.data?.cdp?.connected) {
+        setActiveTab('maint');
+        try { $('cdp-primary-btn')?.focus?.(); } catch {}
+      } else {
+        setActiveTab('maint');
+      }
+    });
+    $('mcp-kpi-translate')?.addEventListener('click', () => {
+      setActiveTab('features');
+      ui.openDrawer = 'translate';
+      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      try { $('card-group-translate')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } catch {}
+    });
     $('mcp-kpi-usage')?.addEventListener('click', () => setActiveTab('tools'));
-    $('mcp-kpi-sync')?.addEventListener('click', () => setActiveTab('maint'));
+    $('mcp-kpi-sync')?.addEventListener('click', () => {
+      setActiveTab('maint');
+      try { $('card-cloud-sync')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } catch {}
+    });
     $('mcp-quick-refresh-btn')?.addEventListener('click', async () => {
       if (ui.refreshing || ui.usageRefreshing) return;
       ui.refreshing = true;
@@ -2883,9 +3629,9 @@
           loadUsageStats({ force: true, throwOnError: true }),
         ]);
         if (stRes.status === 'rejected') {
-          toast(`刷新状态失败：${stRes.reason?.message || '后端不可达'}`, 'error');
+          toast(`刷新状态失败：${formatUserError(stRes.reason, '后台暂不可达')}`, 'error');
         } else if (usRes.status === 'rejected') {
-          toast(`状态已刷新，用量统计获取失败：${usRes.reason?.message || ''}`, 'warn');
+          toast(`状态已刷新，用量统计获取失败：${formatUserError(usRes.reason)}`, 'warn');
         } else {
           toast('状态与本机用量已刷新', 'success');
         }
@@ -2895,8 +3641,20 @@
       }
     });
 
+    function hydrateState(snapshot) {
+      if (destroyed || !snapshot || typeof snapshot !== 'object') return;
+      ui.connFailStreak = 0;
+      ui.etag = snapshot.etag || '';
+      ui.data = snapshot;
+      renderAll();
+    }
+
     // ---------- 生命周期与控制器 ----------
-    void loadState({ force: true });
+    if (opts.initialState && typeof opts.initialState === 'object') {
+      hydrateState(opts.initialState);
+    } else {
+      void loadState({ force: true });
+    }
     if (isMcpGlobal) void loadUsageStats();
 
     const pollTimer = setInterval(() => {
@@ -2947,6 +3705,7 @@
       setTheme(theme) {
         if (!destroyed && theme && themeEl) themeEl.dataset.theme = theme;
       },
+      hydrateState,
       reload(force = true, refreshEnv = false) {
         if (destroyed) return;
         if ((ui.activeTab === 'tools' || isMcpGlobal) && (force || Date.now() >= ui.usageNextRetryAt)) {
@@ -2973,6 +3732,7 @@
         colorProbeCtx = null;
         document.removeEventListener('visibilitychange', visHandler);
         window.removeEventListener('focus', focusHandler);
+        if (typeof root.removeEventListener === 'function') root.removeEventListener('keydown', rootKeydownHandler);
       },
     };
   }

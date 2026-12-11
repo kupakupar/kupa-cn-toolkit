@@ -18,6 +18,7 @@
       <div class="skel-card" style="height: 184px"></div>
     </div>
     <p class="loading-caption">正在检查桌面环境…</p>
+    <button type="button" id="loading-retry-btn" class="primary-btn sm hidden">重试连接</button>
   </div>
 
   <div id="app" class="app hidden">
@@ -74,6 +75,15 @@
       </section>
       <!-- 全局顶部条件横幅区（健康且最新时占 0px，异常或有更新时跨分页置顶提醒） -->
       <div class="global-top-stack">
+        <!-- 后台连接中断局部提醒 -->
+        <div id="conn-lost-wrap" class="collapse-wrap" aria-hidden="true">
+          <div class="collapse-inner">
+            <div class="inline-action-bar" role="alert">
+              <span id="conn-lost-text" class="inline-action-text">后台服务连接暂时中断，可点击重试</span>
+              <button type="button" id="conn-retry-btn" class="secondary-btn sm">重新连接</button>
+            </div>
+          </div>
+        </div>
         <!-- 版本更新横幅 -->
         <div id="release-banner-wrap" class="collapse-wrap" aria-hidden="true">
           <div class="collapse-inner">
@@ -188,8 +198,8 @@
                     <label class="option-title option-title-label" for="cn-auto-title">对话标题自动转中文</label>
                     <div class="option-desc">
                       <label class="option-desc-label" for="cn-auto-title">不覆盖手改</label>
-                      · <span id="cn-title-engine-tag" class="quiet-meta">离线小模型</span>
-                      · <button type="button" id="cn-title-engine-toggle" class="inline-link-btn" aria-expanded="false">调整</button>
+                      · <span id="cn-title-engine-tag" class="quiet-meta">本地离线小模型</span>
+                      · <button type="button" id="cn-title-engine-toggle" class="inline-link-btn" aria-expanded="false" aria-controls="cn-title-engine-wrap">调整</button>
                       <span id="cn-title-quiet-meta" class="quiet-meta hidden">
                         · <span id="cn-title-quiet-text" class="sr-only">均已中文</span><button type="button" id="cn-rescan-titles-link" class="inline-link-btn" title="当前对话标题均已中文，点击重新检查">重检</button>
                       </span>
@@ -230,7 +240,10 @@
                     <div id="cn-title-history-box" class="sub-option-box accent-box">
                       <div class="sub-option-row">
                         <span id="cn-title-history-info" class="sub-option-label tabular-nums">正在检查历史英文标题…</span>
-                        <button type="button" id="cn-translate-history-btn" class="primary-btn sm">全部译为中文</button>
+                        <div class="title-history-actions">
+                          <button type="button" id="cn-cancel-history-btn" class="ghost-btn sm hidden">停止</button>
+                          <button type="button" id="cn-translate-history-btn" class="primary-btn sm">全部译为中文</button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -243,7 +256,7 @@
                     <label class="option-title option-title-label" for="cn-auto-translate-thinking">思考过程展开自动译中</label>
                     <div class="option-desc">
                       <span id="cn-translate-engine-summary">当前：免费在线翻译</span>
-                      · <button type="button" id="cn-translate-config-toggle" class="inline-link-btn" aria-expanded="false">调整引擎</button>
+                      · <button type="button" id="cn-translate-config-toggle" class="inline-link-btn" aria-expanded="false" aria-controls="cn-translate-opts-wrap">调整引擎</button>
                     </div>
                   </div>
                   <label class="switch" for="cn-auto-translate-thinking">
@@ -258,45 +271,46 @@
                       <div class="sub-option-row sub-option-stack">
                         <div class="sub-option-head">
                           <span class="sub-option-label">翻译引擎</span>
-                          <span id="cn-translate-engine-hint" class="diag-inline">免费在线易限流，可切官方 agy 或自备 API</span>
+                          <span id="cn-translate-engine-hint" class="diag-inline">免费在线易限额，推荐离线模型或自定义 API</span>
                         </div>
                         <div id="cn-translate-engine-seg" class="segmented segmented-4" data-active="google" role="radiogroup" aria-label="翻译引擎选择">
                           <span class="seg-thumb" aria-hidden="true"></span>
-                          <button type="button" id="cn-eng-btn-google" class="seg-btn on" role="radio" aria-checked="true" data-eng="google">免费在线</button>
-                          <button type="button" id="cn-eng-btn-local" class="seg-btn" role="radio" aria-checked="false" data-eng="local">小模型</button>
-                          <button type="button" id="cn-eng-btn-agy" class="seg-btn" role="radio" aria-checked="false" data-eng="agy">官方 agy</button>
-                          <button type="button" id="cn-eng-btn-custom" class="seg-btn" role="radio" aria-checked="false" data-eng="custom">自备 API</button>
+                          <button type="button" id="cn-eng-btn-google" class="seg-btn on" role="radio" aria-checked="true" tabindex="0" data-eng="google">免费在线</button>
+                          <button type="button" id="cn-eng-btn-local" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-eng="local">离线模型</button>
+                          <button type="button" id="cn-eng-btn-agy" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-eng="agy">官方 agy</button>
+                          <button type="button" id="cn-eng-btn-custom" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-eng="custom">自定义 API</button>
                         </div>
                       </div>
 
                       <div id="cn-translate-local-panel" class="sub-option-row sub-option-row-model hidden">
                         <div class="sub-option-head">
-                          <span class="sub-option-label">离线英译中（Mozilla v2.2）</span>
+                          <span class="sub-option-label">本地离线小模型（英译中）</span>
                           <span id="cn-local-mt-badge" class="field-badge">未下载</span>
                         </div>
                         <div id="cn-local-mt-progress-wrap" class="local-mt-progress-track hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                           <div id="cn-local-mt-progress-fill" class="local-mt-progress-fill" style="width: 0%"></div>
                         </div>
                         <div class="translate-action-row translate-action-row-start">
-                          <button type="button" id="cn-local-mt-download-btn" class="primary-btn sm">下载小模型 (56 MB)</button>
-                          <button type="button" id="cn-local-mt-test-btn" class="secondary-btn sm hidden">测试</button>
-                          <button type="button" id="cn-local-mt-remove-btn" class="ghost-btn sm hidden">清理</button>
+                          <button type="button" id="cn-local-mt-download-btn" class="primary-btn sm">下载离线模型 (56 MB)</button>
+                          <button type="button" id="cn-local-mt-cancel-btn" class="ghost-btn sm hidden">取消下载</button>
+                          <button type="button" id="cn-local-mt-test-btn" class="secondary-btn sm hidden">测试翻译</button>
+                          <button type="button" id="cn-local-mt-remove-btn" class="ghost-btn sm hidden">删除模型</button>
                         </div>
-                        <div id="cn-translate-local-status" class="diag-line">纯本地 WASM 运行，免 Key、零限流、空闲 5 分钟自动释放内存</div>
+                        <div id="cn-translate-local-status" class="diag-line">纯本机离线运行，免密钥、无限额、空闲自动释放内存</div>
                       </div>
 
                       <div id="cn-translate-agy-panel" class="sub-option-row sub-option-row-model hidden">
                         <div class="sub-option-head">
-                          <span class="sub-option-label">agy 真实模型</span>
+                          <span class="sub-option-label">官方 agy 可用模型</span>
                           <button type="button" id="cn-translate-agy-refresh" class="inline-link-btn">刷新模型</button>
                         </div>
                         <div class="translate-inline-row">
                           <select id="cn-translate-agy-model" class="native-select native-select-full" aria-label="官方 agy 翻译模型">
                             <option value="auto">自动推荐（真实低消耗模型）</option>
                           </select>
-                          <button type="button" id="cn-translate-agy-test" class="secondary-btn sm">测试</button>
+                          <button type="button" id="cn-translate-agy-test" class="secondary-btn sm">测试翻译</button>
                         </div>
-                        <div id="cn-translate-agy-status" class="diag-line">实时校验 agy models，绝不调用不存在的模型</div>
+                        <div id="cn-translate-agy-status" class="diag-line">实时校验本机可用模型，避免调用已下线模型</div>
                       </div>
 
                       <div id="cn-translate-custom-panel" class="sub-option-row sub-option-row-model hidden">
@@ -309,30 +323,42 @@
                           </div>
                         </div>
                         <label class="field-stack">
-                          <span class="field-label">接口地址（OpenAI 兼容 Base URL）</span>
+                          <span class="field-label">接口地址（兼容 OpenAI 格式）</span>
                           <input type="url" id="cn-custom-base-url" class="text-input" placeholder="https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false">
                         </label>
                         <label class="field-stack">
                           <span class="field-label">
-                            <span>API Key</span>
+                            <span>API 密钥</span>
                             <span id="cn-custom-key-badge" class="field-badge hidden"></span>
-                            <button type="button" id="cn-custom-key-clear" class="inline-link-btn hidden">清除</button>
+                            <button type="button" id="cn-custom-key-clear" class="inline-link-btn hidden">移除密钥</button>
                           </span>
                           <input type="password" id="cn-custom-api-key" class="text-input" placeholder="本机 Ollama 可留空；留空保存不覆盖已存密钥" autocomplete="off" spellcheck="false">
                         </label>
                         <div class="field-stack">
                           <div class="sub-option-head">
-                            <span class="field-label">真实可用模型</span>
+                            <span class="field-label">可用模型</span>
                             <button type="button" id="cn-custom-fetch-models" class="inline-link-btn">拉取模型</button>
                           </div>
                           <select id="cn-custom-model-select" class="native-select native-select-full hidden" aria-label="自定义 API 可用模型列表"></select>
-                          <input type="text" id="cn-custom-model-input" class="text-input" placeholder="先点击「拉取模型」获取真实模型名" autocomplete="off" spellcheck="false">
+                          <input type="text" id="cn-custom-model-input" class="text-input" aria-label="自定义 API 模型名称" placeholder="先点击「拉取模型」获取真实模型名" autocomplete="off" spellcheck="false">
                         </div>
                         <div class="translate-action-row">
                           <button type="button" id="cn-custom-save-btn" class="secondary-btn sm">保存配置</button>
                           <button type="button" id="cn-custom-test-btn" class="primary-btn sm">保存并测试</button>
                         </div>
-                        <div id="cn-translate-custom-status" class="diag-line">支持本机 Ollama 与任意 OpenAI 兼容 API（密钥仅存本机）</div>
+                        <div id="cn-translate-custom-status" class="diag-line">支持本机 Ollama 与兼容 OpenAI 接口，密钥仅存本机</div>
+                      </div>
+
+                      <div id="translate-danger-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                        <div class="collapse-inner">
+                          <div class="confirm-sheet warn-sheet" role="alertdialog" aria-label="确认删除或移除翻译配置">
+                            <p id="translate-danger-confirm-text" class="confirm-text"></p>
+                            <div class="confirm-actions">
+                              <button type="button" id="translate-danger-cancel-btn" class="ghost-btn sm">取消</button>
+                              <button type="button" id="translate-danger-confirm-btn" class="warn-btn sm">确认操作</button>
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -417,13 +443,16 @@
                 <div id="cn-prompt-predict-opts-wrap" class="collapse-wrap" aria-hidden="true">
                   <div class="collapse-inner">
                     <div class="sub-option-box">
-                      <div class="sub-option-row">
+                      <div class="sub-option-head">
                         <span class="sub-option-label">预知模型</span>
-                        <select id="cn-prompt-predict-model" class="native-select" aria-label="下一句预知模型">
+                        <button type="button" id="cn-prompt-predict-refresh" class="inline-link-btn">刷新模型</button>
+                      </div>
+                      <div class="sub-option-row">
+                        <select id="cn-prompt-predict-model" class="native-select native-select-full" aria-label="下一句预知模型">
                           <option value="auto">自动推荐（低消耗）</option>
                         </select>
                       </div>
-                      <div id="cn-prompt-predict-status" class="diag-line">走官方 agy CLI 常驻流，关闭开关即停止后台进程</div>
+                      <div id="cn-prompt-predict-status" class="diag-line">通过官方 agy 后台常驻生成，关闭开关立即停止</div>
                     </div>
                   </div>
                 </div>
@@ -633,6 +662,17 @@
             <div id="maint-secondary-links" class="maint-links-row hidden">
               <button type="button" id="cdp-restore-shortcuts-btn" class="ghost-btn xs">恢复默认快捷方式</button>
             </div>
+            <div id="restore-shortcuts-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+              <div class="collapse-inner">
+                <div class="confirm-sheet warn-sheet" role="alertdialog" aria-label="确认恢复默认快捷方式">
+                  <p class="confirm-text">将移除专属增强快捷方式；下次直接从原快捷方式启动后，桌面实时增强不会自动开启。</p>
+                  <div class="confirm-actions">
+                    <button type="button" id="restore-shortcuts-cancel-btn" class="ghost-btn sm">取消</button>
+                    <button type="button" id="restore-shortcuts-confirm-btn" class="warn-btn sm">确认恢复</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -656,66 +696,68 @@
             <div class="collapse-inner">
               <div class="sub-option-box sync-config-box">
                 <div class="sub-option-row sub-option-stack">
-                  <span class="sub-option-label">同步后端</span>
-                  <div id="sync-backend-seg" class="segmented segmented-full" data-active="local" role="radiogroup" aria-label="云同步后端选择">
+                  <span class="sub-option-label">同步方式</span>
+                  <div id="sync-backend-seg" class="segmented segmented-full" data-active="local" role="radiogroup" aria-label="云同步方式选择">
                     <span class="seg-thumb" aria-hidden="true"></span>
-                    <button type="button" id="sync-backend-local-btn" class="seg-btn on" role="radio" aria-checked="true">本地云盘目录</button>
-                    <button type="button" id="sync-backend-gdrive-btn" class="seg-btn" role="radio" aria-checked="false">Google Drive</button>
+                    <button type="button" id="sync-backend-local-btn" class="seg-btn on" role="radio" aria-checked="true" tabindex="0">本地云盘目录</button>
+                    <button type="button" id="sync-backend-gdrive-btn" class="seg-btn" role="radio" aria-checked="false" tabindex="-1">Google Drive</button>
                   </div>
                 </div>
 
                 <div class="sub-option-row sub-option-stack">
-                  <span class="sub-option-label">设备角色（新机首次绑定自动 Pull-First）</span>
+                  <span class="sub-option-label">本机角色（新设备首次绑定先拉取防覆盖）</span>
                   <div id="sync-role-seg" class="segmented segmented-full" data-active="primary" role="radiogroup" aria-label="同步角色选择">
                     <span class="seg-thumb" aria-hidden="true"></span>
-                    <button type="button" id="sync-role-primary-btn" class="seg-btn on" role="radio" aria-checked="true">主机 · 自动推送</button>
-                    <button type="button" id="sync-role-secondary-btn" class="seg-btn" role="radio" aria-checked="false">副机 · 自动拉取</button>
+                    <button type="button" id="sync-role-primary-btn" class="seg-btn on" role="radio" aria-checked="true" tabindex="0">主机 · 自动推送</button>
+                    <button type="button" id="sync-role-secondary-btn" class="seg-btn" role="radio" aria-checked="false" tabindex="-1">副机 · 自动拉取</button>
                   </div>
                 </div>
 
                 <div id="sync-local-box" class="sub-option-row sub-option-row-model">
                   <label class="field-stack">
                     <span class="field-label">云盘同步目录（Google Drive 桌面版 / OneDrive / iCloud）</span>
+                    <div id="sync-dir-chips" class="preset-chip-row hidden"></div>
                     <div class="translate-inline-row">
                       <input type="text" id="sync-local-dir-input" class="text-input" placeholder="如 G:\我的云端硬盘\AntigravitySync" autocomplete="off" spellcheck="false">
-                      <button type="button" id="sync-local-save-btn" class="secondary-btn sm">保存</button>
+                      <button type="button" id="sync-local-save-btn" class="secondary-btn sm">保存目录</button>
                     </div>
                   </label>
                 </div>
 
                 <div id="sync-gdrive-box" class="sub-option-row sub-option-row-model hidden">
                   <label class="field-stack">
-                    <span class="field-label">GCP Desktop OAuth Client ID（仅申请 drive.appdata 隐藏目录）</span>
+                    <span class="field-label">Google 应用客户端 ID（仅访问插件专用隐藏空间）</span>
                     <input type="text" id="sync-gdrive-client-id" class="text-input" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
                   </label>
                   <label class="field-stack">
-                    <span class="field-label">Client Secret（桌面端可选，DPAPI/Keychain 本机加密存）</span>
+                    <span class="field-label">客户端密钥（可选，仅加密存在本机）</span>
                     <input type="password" id="sync-gdrive-client-secret" class="text-input" placeholder="可选；留空不覆盖已存密钥" autocomplete="off" spellcheck="false">
                   </label>
                   <div class="translate-action-row translate-action-row-start">
                     <button type="button" id="sync-gdrive-auth-btn" class="primary-btn sm">登录 Google Drive</button>
                     <button type="button" id="sync-gdrive-open-url-btn" class="secondary-btn sm hidden">重新打开授权页</button>
-                    <button type="button" id="sync-gdrive-logout-btn" class="ghost-btn sm hidden">退出</button>
+                    <button type="button" id="sync-gdrive-cancel-btn" class="ghost-btn sm hidden">取消授权</button>
+                    <button type="button" id="sync-gdrive-logout-btn" class="ghost-btn sm hidden">解除授权</button>
                   </div>
-                  <div id="sync-gdrive-status-line" class="diag-line">仅写入隐藏 appDataFolder，不污染云盘根目录</div>
+                  <div id="sync-gdrive-status-line" class="diag-line">仅存放在 Google Drive 专用隐藏空间，不干扰你的网盘文件</div>
                 </div>
 
                 <div class="sub-option-row sub-option-row-model">
                   <div class="sub-option-head">
-                    <span class="field-label">端到端加密主密码（secrets.enc）</span>
+                    <span class="field-label">加密同步主密码</span>
                     <span id="sync-e2ee-badge" class="field-badge">未设置</span>
                   </div>
                   <div class="translate-inline-row">
-                    <input type="password" id="sync-passphrase-input" class="text-input" placeholder="可选，≥6 位；加密同步 MCP 与自备 API Key" autocomplete="off" spellcheck="false">
-                    <button type="button" id="sync-passphrase-save-btn" class="secondary-btn sm">设置</button>
-                    <button type="button" id="sync-passphrase-clear-btn" class="ghost-btn sm hidden">清除</button>
+                    <input type="password" id="sync-passphrase-input" class="text-input" aria-label="加密同步主密码" placeholder="可选，≥6 位；加密同步插件密钥与自定义 API Key" autocomplete="off" spellcheck="false">
+                    <button type="button" id="sync-passphrase-save-btn" class="secondary-btn sm">保存密码</button>
+                    <button type="button" id="sync-passphrase-clear-btn" class="ghost-btn sm hidden">移除密码</button>
                   </div>
                 </div>
 
                 <div class="translate-action-row translate-action-row-start sync-ops-row">
                   <button type="button" id="sync-push-btn" class="primary-btn sm">立即推送</button>
                   <button type="button" id="sync-pull-btn" class="secondary-btn sm">立即拉取</button>
-                  <button type="button" id="sync-snapshots-toggle-btn" class="ghost-btn sm">快照回滚</button>
+                  <button type="button" id="sync-snapshots-toggle-btn" class="ghost-btn sm" aria-expanded="false" aria-controls="sync-snapshots-wrap">快照回滚</button>
                 </div>
 
                 <div id="sync-pending-cold-wrap" class="collapse-wrap" aria-hidden="true">
@@ -724,19 +766,31 @@
                       <span id="sync-pending-cold-text" class="inline-action-text"></span>
                       <div class="sync-cold-actions">
                         <button type="button" id="sync-restart-apply-btn" class="primary-btn xs">重启并应用</button>
-                        <button type="button" id="sync-apply-cold-btn" class="secondary-btn xs">直接写入</button>
-                        <button type="button" id="sync-dismiss-cold-btn" class="ghost-btn xs" title="忽略本次暂存，不再提示">忽略</button>
+                        <button type="button" id="sync-apply-cold-btn" class="secondary-btn xs">立即覆盖写入</button>
+                        <button type="button" id="sync-dismiss-cold-btn" class="ghost-btn xs" title="放弃本次待应用变更">忽略</button>
                       </div>
                     </div>
                     <div id="sync-cold-restart-confirm-wrap" class="collapse-wrap" aria-hidden="true">
                       <div class="collapse-inner">
-                        <div class="confirm-sheet warn-sheet sync-cold-confirm" role="alertdialog" aria-label="确认重启并应用冷态同步变更">
-                          <p id="sync-cold-restart-confirm-text" class="confirm-text">将平滑关闭 Antigravity，在冷态备份并合并 config.json 与锁定文件后自动重启；若有未保存提示不会强杀。</p>
+                        <div class="confirm-sheet warn-sheet sync-cold-confirm" role="alertdialog" aria-label="确认重启并应用同步变更">
+                          <p id="sync-cold-restart-confirm-text" class="confirm-text">将平滑关闭 Antigravity，重启时自动备份并合并客户端设置与插件文件，有未保存内容不会强制关闭。</p>
                           <div class="confirm-actions">
                             <button type="button" id="sync-cold-restart-cancel-btn" class="ghost-btn sm">取消</button>
                             <button type="button" id="sync-cold-restart-confirm-btn" class="warn-btn sm">确认重启应用</button>
                           </div>
                         </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="sync-danger-confirm-wrap" class="collapse-wrap" aria-hidden="true">
+                  <div class="collapse-inner">
+                    <div class="confirm-sheet warn-sheet" role="alertdialog" aria-label="确认敏感同步操作">
+                      <p id="sync-danger-confirm-text" class="confirm-text"></p>
+                      <div class="confirm-actions">
+                        <button type="button" id="sync-danger-cancel-btn" class="ghost-btn sm">取消</button>
+                        <button type="button" id="sync-danger-confirm-btn" class="warn-btn sm">确认操作</button>
                       </div>
                     </div>
                   </div>
@@ -748,7 +802,7 @@
                   </div>
                 </div>
 
-                <div id="sync-diag-line" class="diag-line">开启后自动同步规则、技能、预设与自研插件，零模型 Token 消耗</div>
+                <div id="sync-diag-line" class="diag-line">开启后自动同步规则、技能、提示词预设与自研插件，零额外额度消耗</div>
               </div>
             </div>
           </div>

@@ -182,6 +182,10 @@ button { cursor: pointer; }
 .skel-line { height: 10px; }
 .skel-card { height: 76px; border-radius: var(--r-lg); }
 .loading-caption { margin: 0; font-size: var(--text-xs); color: var(--pi-fg-muted); }
+.loading.loading-failed .skel::after,
+.loading.loading-failed .skel-card::after { animation: none; }
+#loading-retry-btn { align-self: flex-start; }
+.title-history-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 @keyframes shimmer {
   100% { transform: translateX(100%); }
 }
@@ -1163,6 +1167,8 @@ button { cursor: pointer; }
 }
 .toast.show {
   opacity: 1;
+  pointer-events: auto;
+  cursor: pointer;
   transform: translate3d(-50%, 0, 0) scale(1);
   transition:
     opacity 220ms var(--ease-spring),
