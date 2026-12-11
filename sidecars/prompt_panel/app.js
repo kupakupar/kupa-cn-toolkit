@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.5.1';
+  const PANEL_CTRL_VERSION = '2.6.0';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -56,7 +56,9 @@
       exportingMd: false,
       lastExportedFile: null,
       activeConversationId: '',
+      selectedExportConvId: '',
       translatingHistoryTitles: false,
+      titleProgressText: '',
       titleJustDone: false,
       titleDoneTimer: null,
       rescanningTitles: false,
@@ -96,7 +98,9 @@
     const isMcpGlobal = Boolean(typeof document !== 'undefined' && document.documentElement?.dataset?.mcpGlobal === '1');
     let destroyed = false;
     let stateEpoch = 0;
+    let stateLoadSeq = 0;
     let stateLoadPending = null;
+    let localMtPollInFlight = false;
     let colorProbeCanvas = null;
     let colorProbeCtx = null;
 
@@ -111,6 +115,7 @@
 
     function beginStateMutation() {
       stateLoadPending = null;
+      stateLoadSeq += 1;
       return ++stateEpoch;
     }
 
@@ -122,6 +127,7 @@
       if (expectedEpoch === null) {
         stateEpoch += 1;
       }
+      stateLoadSeq += 1;
       stateLoadPending = null;
       if (res.etag) ui.etag = res.etag;
       ui.data = res;
@@ -393,7 +399,7 @@
       return `${b} B`;
     }
 
-    async function loadUsageStats({ force = false, silent = true, skipRender = false } = {}) {
+    async function loadUsageStats({ force = false, silent = true, skipRender = false, throwOnError = false } = {}) {
       if (destroyed) return;
       if (ui.usageRefreshing && !force) return;
       if (!force && ui.usageNextRetryAt > Date.now()) return;
@@ -417,6 +423,7 @@
         ui.usageFailStreak = Math.min(ui.usageFailStreak + 1, 4);
         ui.usageNextRetryAt = Date.now() + Math.min(USAGE_FRESH_MS, 15_000 * 2 ** (ui.usageFailStreak - 1));
         if (!silent) toast(`刷新用量失败：${err.message}`, 'error');
+        if (throwOnError) throw err;
       } finally {
         ui.usageRefreshing = false;
         if (!destroyed && ui.data) renderToolsTab();
@@ -460,8 +467,9 @@
       if (ui.activeTab !== target) {
         ui.activeTab = target;
         resetConfirms();
-        if (opts.scrollEl && typeof opts.scrollEl.scrollTo === 'function') {
-          opts.scrollEl.scrollTo({ top: 0, behavior: 'auto' });
+        const scrollTarget = opts.scrollEl || (typeof document !== 'undefined' ? document.scrollingElement || document.documentElement : null);
+        if (scrollTarget && typeof scrollTarget.scrollTo === 'function') {
+          scrollTarget.scrollTo({ top: 0, behavior: 'auto' });
         }
       }
       const now = Date.now();
@@ -539,7 +547,7 @@
       }
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
-      const dictVer = cn.bundledCnVersion || '2.37.0';
+      const dictVer = cn.bundledCnVersion || '2.39.0';
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
@@ -690,7 +698,34 @@
       const u = ui.usageData;
       const b = ui.brainData;
 
-      // 导出 Markdown
+      // 导出 Markdown（同步下拉最近对话列表）
+      const exportSel = $('export-conv-select');
+      if (exportSel) {
+        const convList = Array.isArray(ui.data?.recentConversations) ? ui.data.recentConversations : [];
+        const sig = convList.map((c) => `${c.id}:${c.title}`).join('|');
+        if (exportSel.dataset.renderKey !== sig) {
+          exportSel.dataset.renderKey = sig;
+          const prevVal = ui.selectedExportConvId || exportSel.value || '';
+          exportSel.innerHTML = '';
+          const autoOpt = document.createElement('option');
+          autoOpt.value = '';
+          autoOpt.textContent = '自动（当前/最近）';
+          exportSel.appendChild(autoOpt);
+          for (const c of convList) {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.title || c.id.slice(0, 8);
+            exportSel.appendChild(opt);
+          }
+          if (prevVal && convList.some((c) => c.id === prevVal)) {
+            exportSel.value = prevVal;
+          } else {
+            exportSel.value = '';
+            ui.selectedExportConvId = '';
+          }
+        }
+        exportSel.disabled = Boolean(ui.exportingMd || ui.busyAction);
+      }
       const exportBtn = $('export-md-btn');
       if (exportBtn) {
         exportBtn.disabled = Boolean(ui.exportingMd || ui.busyAction);
@@ -1070,7 +1105,7 @@
 
       const rel = d.release || null;
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
-      const dictVer = cn.bundledCnVersion || '2.37.0';
+      const dictVer = cn.bundledCnVersion || '2.39.0';
       const relSuffix = rel?.pendingRestart
         ? `已更新 v${rel.installedVersion}（待重启）`
         : rel?.hasUpdate
@@ -1115,7 +1150,7 @@
       const titleInfoEl = $('cn-title-history-info');
       const titleBtnEl = $('cn-translate-history-btn');
       if (titleBusy) {
-        titleInfoEl.textContent = '正在将英文历史标题译为中文…';
+        titleInfoEl.textContent = ui.titleProgressText || '正在将英文历史标题译为中文…';
         setHtmlIfChanged(titleBtnEl, 'translating', `${SPINNER_HTML}<span>翻译中…</span>`);
         titleBtnEl.disabled = true;
       } else if (ui.titleJustDone) {
@@ -1554,7 +1589,7 @@
       const binaryList = Array.isArray(s.binaryPlugins) ? s.binaryPlugins : [];
       const binaryNote =
         binaryList.length > 0
-          ? ` · 含 ${binaryList.length} 个原生插件包（${binaryList.map((x) => x.id).join('、')}）`
+          ? ` · 含 ${binaryList.length} 个原生插件包（${binaryList.map((x) => (x.runtimeHint ? `${x.id}·${x.runtimeHint}` : x.id)).join('、')}）`
           : '';
       const skippedList = Array.isArray(s.skippedPlugins) ? s.skippedPlugins : [];
       const skippedNote =
@@ -1677,6 +1712,8 @@
           stopLocalMtPolling();
           return;
         }
+        if (localMtPollInFlight) return;
+        localMtPollInFlight = true;
         try {
           const st = await apiPost('/api/translate/local', { op: 'status' });
           if (destroyed) return;
@@ -1694,6 +1731,8 @@
           if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
         } catch {
           stopLocalMtPolling();
+        } finally {
+          localMtPollInFlight = false;
         }
       }, 650);
     }
@@ -1974,10 +2013,12 @@
       }
     }
 
-    async function loadState({ force = false, refreshEnv = false } = {}) {
+    async function loadState({ force = false, refreshEnv = false, throwOnError = false } = {}) {
       if (destroyed) return;
       if (stateLoadPending && !force && !refreshEnv) return stateLoadPending;
-      const reqEpoch = ++stateEpoch;
+      // 读操作只推进 stateLoadSeq，绝不推进写纪元 stateEpoch（避免 2.5s 轮询吞掉耗时写操作的权威快照）
+      const baseMutEpoch = stateEpoch;
+      const myLoadSeq = ++stateLoadSeq;
       const run = (async () => {
         try {
           const qs = new URLSearchParams();
@@ -1985,15 +2026,16 @@
           if (force) qs.set('force', '1');
           if (refreshEnv) qs.set('refreshEnv', '1');
           const res = await apiGet(`/api/state?${qs.toString()}`);
-          if (destroyed || reqEpoch !== stateEpoch) return;
+          if (destroyed || myLoadSeq !== stateLoadSeq || baseMutEpoch !== stateEpoch) return;
           if (res.unchanged) return;
           ui.etag = res.etag || '';
           ui.data = res;
           renderAll();
         } catch (err) {
-          if (!destroyed && reqEpoch === stateEpoch && !ui.data) {
+          if (!destroyed && myLoadSeq === stateLoadSeq && !ui.data) {
             $('loading').querySelector('.loading-caption').textContent = `加载失败：${err.message}`;
           }
+          if (throwOnError) throw err;
         } finally {
           if (stateLoadPending === run) {
             stateLoadPending = null;
@@ -2033,7 +2075,7 @@
       ui.refreshing = true;
       renderHeader();
       try {
-        await loadState({ force: true, refreshEnv: true });
+        await loadState({ force: true, refreshEnv: true, throwOnError: true });
         if (!destroyed) toast('状态已更新', 'success');
       } catch (err) {
         if (!destroyed) toast(`刷新失败：${err.message}`, 'error');
@@ -2354,14 +2396,49 @@
     async function runHistoryTitleTranslate() {
       if (ui.translatingHistoryTitles || ui.rescanningTitles) return;
       ui.translatingHistoryTitles = true;
+      ui.titleProgressText = '正在启动历史标题批量翻译…';
       if (ui.data) renderClientView();
       const mutEpoch = beginStateMutation();
       try {
-        const res = await apiPost('/api/cn/translate-history-titles', {});
+        let res = await apiPost('/api/cn/translate-history-titles', { async: true });
         if (destroyed) return;
+        let hr = res?.historyTitleResult || null;
+        if (res?.async && res?.job?.id) {
+          const jobId = res.job.id;
+          const deadline = Date.now() + 8 * 60 * 1000;
+          let pollErrs = 0;
+          while (!destroyed) {
+            const job = res?.job;
+            if (job?.status === 'done') {
+              hr = job.result || {};
+              break;
+            }
+            if (job?.status === 'error') {
+              throw new Error(job.error || '历史标题翻译失败');
+            }
+            if (!job || Date.now() > deadline) {
+              throw new Error('历史标题翻译等待超时，请稍后重试');
+            }
+            const tot = Number(job.total || 0);
+            const proc = Number(job.processed || 0);
+            ui.titleProgressText =
+              tot > 0 ? `正在将英文历史标题译为中文（${proc}/${tot}）…` : '正在扫描并翻译英文历史标题…';
+            if (ui.data) renderClientView();
+            await new Promise((r) => setTimeout(r, 900));
+            if (destroyed) return;
+            try {
+              res = await apiPost('/api/cn/translate-history-titles', { op: 'status', jobId });
+              pollErrs = 0;
+            } catch (e) {
+              pollErrs += 1;
+              if (pollErrs >= 3) throw e;
+            }
+          }
+          if (destroyed) return;
+        }
         if (res && typeof res === 'object' && 'cnToolkit' in res) commitStateSnapshot(res, mutEpoch);
         else if (res?.etag && mutEpoch === stateEpoch) ui.etag = res.etag;
-        const hr = res?.historyTitleResult || {};
+        hr = hr || {};
         if (hr.busy) {
           toast(hr.message || '历史标题翻译正在进行中', 'warn');
         } else if (hr.total === 0) {
@@ -2385,6 +2462,7 @@
         toast(`历史标题翻译失败：${err.message}`, 'error');
       } finally {
         ui.translatingHistoryTitles = false;
+        ui.titleProgressText = '';
         if (ui.data) renderAll();
       }
     }
@@ -2697,12 +2775,17 @@
     });
 
     // ---------- 分页 2：工具事件 ----------
+    $('export-conv-select')?.addEventListener('change', (e) => {
+      ui.selectedExportConvId = String(e.target.value || '').trim();
+    });
     $('export-md-btn').addEventListener('click', async () => {
       if (ui.exportingMd || ui.busyAction) return;
       ui.exportingMd = true;
       renderToolsTab();
       try {
-        const currentConvId = String(ui.activeConversationId || (getConversationIdFn ? getConversationIdFn() : '') || '').trim();
+        const pickedId = String(ui.selectedExportConvId || $('export-conv-select')?.value || '').trim();
+        const currentConvId =
+          pickedId || String(ui.activeConversationId || (getConversationIdFn ? getConversationIdFn() : '') || '').trim();
         const res = await apiPost('/api/export/markdown', currentConvId ? { conversationId: currentConvId } : {});
         ui.lastExportedFile = res;
         toast(`已导出至下载目录：${res.fileName}`, 'success');
@@ -2798,11 +2881,17 @@
       ui.refreshing = true;
       renderMcpGlobalOverview();
       try {
-        await Promise.allSettled([
-          loadState({ force: true, refreshEnv: true }),
-          loadUsageStats({ force: true }),
+        const [stRes, usRes] = await Promise.allSettled([
+          loadState({ force: true, refreshEnv: true, throwOnError: true }),
+          loadUsageStats({ force: true, throwOnError: true }),
         ]);
-        toast('状态与本机用量已刷新', 'success');
+        if (stRes.status === 'rejected') {
+          toast(`刷新状态失败：${stRes.reason?.message || '后端不可达'}`, 'error');
+        } else if (usRes.status === 'rejected') {
+          toast(`状态已刷新，用量统计获取失败：${usRes.reason?.message || ''}`, 'warn');
+        } else {
+          toast('状态与本机用量已刷新', 'success');
+        }
       } finally {
         ui.refreshing = false;
         renderMcpGlobalOverview();
@@ -2838,7 +2927,7 @@
         resetTransients();
       } else {
         void loadState({ force: true });
-        if (ui.activeTab === 'tools' && Date.now() >= ui.usageNextRetryAt) void loadUsageStats();
+        if ((ui.activeTab === 'tools' || isMcpGlobal) && Date.now() >= ui.usageNextRetryAt) void loadUsageStats();
       }
     };
     const focusHandler = () => {
@@ -2863,13 +2952,12 @@
       },
       reload(force = true, refreshEnv = false) {
         if (destroyed) return;
-        if (ui.activeTab === 'tools' && (force || Date.now() >= ui.usageNextRetryAt)) {
+        if ((ui.activeTab === 'tools' || isMcpGlobal) && (force || Date.now() >= ui.usageNextRetryAt)) {
           void loadUsageStats({ force });
         }
         return loadState({ force, refreshEnv });
       },
       resetTransients,
-      closeOpenDropdowns: () => false,
       destroy() {
         if (destroyed) return;
         destroyed = true;

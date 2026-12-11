@@ -15,8 +15,7 @@ trap cleanup EXIT
 echo "[1/4] 正在获取 Kupa CN Toolkit 最新发布清单 ($BASE_URL)..."
 curl -fsSL "$BASE_URL/manifest.json" -o "$TMP_ROOT/manifest.json"
 
-read -r VERSION EXPECTED_SHA EXPECTED_SIZE ZIP_URL <<EOF
-$(python3 - "$TMP_ROOT/manifest.json" "$BASE_URL" <<'PY'
+MANIFEST_FIELDS="$(python3 - "$TMP_ROOT/manifest.json" "$BASE_URL" <<'PY'
 import json, sys, urllib.parse
 m = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 base_url = sys.argv[2]
@@ -35,8 +34,8 @@ if not (same_origin or official_release):
     raise SystemExit(f"拒绝非官方下载地址: {zip_url}")
 print(m["version"], str(m["sha256"]).lower(), int(m.get("size") or 0), zip_url)
 PY
-)
-EOF
+)"
+read -r VERSION EXPECTED_SHA EXPECTED_SIZE ZIP_URL <<< "$MANIFEST_FIELDS"
 
 ZIP_PATH="$TMP_ROOT/kupa-cn-toolkit-v${VERSION}.zip"
 echo "[2/4] 正在下载 Kupa CN Toolkit v${VERSION}..."
@@ -96,7 +95,9 @@ fi
 echo "Kupa CN Toolkit v${VERSION} 已安装到: $TARGET_DIR（全程不修改 app.asar）"
 if [ "$SKIP_SHORTCUT" != "1" ] && [ "$(uname -s)" = "Linux" ] && command -v node >/dev/null 2>&1 && [ -f "$TARGET_DIR/lib/cdp-launcher.cjs" ]; then
   echo "[4/4] 正在创建 Linux 桌面免改原包启动项..."
-  node "$TARGET_DIR/lib/cdp-launcher.cjs" configure-shortcuts >/dev/null 2>&1 || true
+  if ! node "$TARGET_DIR/lib/cdp-launcher.cjs" configure-shortcuts >/dev/null 2>&1; then
+    echo "提示：未自动探测到 Antigravity 安装目录，打开软件后在左侧栏点击 Kupa CN Toolkit 即可一键启用。"
+  fi
 elif [ "$(uname -s)" = "Darwin" ]; then
   echo "[4/4] macOS 可执行以下命令开启实时增强，或打开 Antigravity 输入 /cn 一键启用："
   echo "      open -a Antigravity --args --remote-debugging-port=0"

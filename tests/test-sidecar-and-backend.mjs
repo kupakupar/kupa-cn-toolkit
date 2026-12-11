@@ -17,7 +17,6 @@ const { probeTcpEndpoint } = await import(toFileUrl(path.join(PLUGIN_ROOT, 'side
 const quotaUsage = await import(toFileUrl(path.join(PLUGIN_ROOT, 'lib/quota-usage.mjs')));
 const quotaParser = await import(toFileUrl(path.join(PLUGIN_ROOT, 'lib/quota-parser.mjs')));
 const usageAggregator = await import(toFileUrl(path.join(PLUGIN_ROOT, 'lib/usage-aggregator.mjs')));
-const workspaceTools = await import(toFileUrl(path.join(PLUGIN_ROOT, 'lib/workspace-tools.mjs')));
 const brainCleaner = await import(toFileUrl(path.join(PLUGIN_ROOT, 'lib/brain-cleaner.mjs')));
 const convExporter = await import(toFileUrl(path.join(PLUGIN_ROOT, 'lib/conversation-exporter.mjs')));
 
@@ -181,11 +180,9 @@ try {
     assert.equal(quotaUsage.detectCacheDrops, usageAggregator.detectCacheDrops);
     assert.equal(quotaUsage.aggregateConversationUsage, usageAggregator.aggregateConversationUsage);
     assert.equal(quotaUsage.parseTranscriptJsonlUsage, usageAggregator.parseTranscriptJsonlUsage);
-
-    assert.equal(workspaceTools.scanBrainCache, brainCleaner.scanBrainCache);
-    assert.equal(workspaceTools.cleanBrainCache, brainCleaner.cleanBrainCache);
-    assert.equal(workspaceTools.renderConversationMarkdown, convExporter.renderConversationMarkdown);
-    assert.equal(workspaceTools.exportConversationToFile, convExporter.exportConversationToFile);
+    assert.equal(typeof brainCleaner.scanBrainCacheAsync, 'function');
+    assert.equal(typeof brainCleaner.cleanBrainCacheAsync, 'function');
+    assert.equal(typeof convExporter.exportConversationToFile, 'function');
 
     const tc = createTitleCoordinator({
       getLsConfigFn: () => ({ addr: '127.0.0.1:42000', csrf: 'tok' }),
@@ -444,6 +441,29 @@ try {
       const healedState = await healCtrl.handlePanelAction('state', {});
       assert.equal(healedState.shortcuts.anyConfigured, true, '自愈后 status 应直接回填缓存');
       assert.equal(healInspectCalls, 1, '自愈回填缓存后不应再重复触发 inspectShortcutsAsync');
+
+      // 当独立快捷方式已配置（dedicatedConfigured=true）时，即使无官方快捷方式（Linux 或用户删掉官方图标）也不得反复写盘重建
+      let skipHealCalls = 0;
+      const skipHealCtrl = createSidecarController({
+        pluginRoot: PLUGIN_ROOT,
+        cdpLauncher: {
+          inspectShortcutsAsync: async () => ({
+            supported: true,
+            exeExists: true,
+            officialConfigured: false,
+            dedicatedConfigured: true,
+            anyConfigured: true,
+            shortcuts: [],
+          }),
+          configureShortcutsAsync: async () => {
+            skipHealCalls++;
+            return { ok: true };
+          },
+        },
+      });
+      skipHealCtrl.autoHealShortcutsOnCdpConnect();
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(skipHealCalls, 0, '独立快捷方式已存在时不得因 officialConfigured=false 重复写盘');
     }
 
     // Concurrent brain.scan single-flight coalescing + async brain.clean

@@ -13,11 +13,13 @@ import {
 import {
   cleanBrainCache,
   cleanBrainCacheAsync,
-  exportConversationToFile,
-  renderConversationMarkdown,
   scanBrainCache,
   scanBrainCacheAsync,
-} from '../lib/workspace-tools.mjs';
+} from '../lib/brain-cleaner.mjs';
+import {
+  exportConversationToFile,
+  renderConversationMarkdown,
+} from '../lib/conversation-exporter.mjs';
 
 const results = [];
 async function run(name, fn) {

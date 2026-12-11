@@ -342,7 +342,40 @@ export function createTitleCoordinator({
     }
   }
 
-  async function translateHistoryEnglishTitles() {
+  let historyJobSeq = 0;
+  let activeHistoryJob = null;
+
+  function serializeHistoryJob(job) {
+    if (!job) return null;
+    return {
+      id: job.id,
+      status: job.status,
+      total: job.total,
+      processed: job.processed,
+      translated: job.translated,
+      startedAt: job.startedAt,
+      finishedAt: job.finishedAt,
+      result: job.result,
+      error: job.error,
+    };
+  }
+
+  function getRecentConversations(limit = 20) {
+    const summaries = cache.summaries;
+    if (!summaries || typeof summaries !== 'object') return [];
+    const items = [];
+    for (const [id, item] of Object.entries(summaries)) {
+      if (!id || !item || typeof item !== 'object') continue;
+      const title = String(item?.annotations?.title || item?.summary || '').trim() || id.slice(0, 8);
+      const rawTs = item?.lastModifiedTime || item?.updatedAt || item?.createdTime || item?.createdAt || 0;
+      const ts = typeof rawTs === 'number' ? rawTs : Date.parse(String(rawTs || '')) || 0;
+      items.push({ id, title: title.slice(0, 80), updatedAt: ts });
+    }
+    items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return items.slice(0, Math.max(1, Number(limit) || 20)).map(({ id, title }) => ({ id, title }));
+  }
+
+  async function translateHistoryEnglishTitles({ onProgress = null } = {}) {
     if (historyTitleTranslating) {
       return {
         ok: true,
@@ -390,48 +423,79 @@ export function createTitleCoordinator({
 
         const invokeRpc = (method, bodyObj, rpcOpts) => callRpcFn(addr, csrf, method, bodyObj, rpcOpts);
         const metaOut = {};
-        let translated = [];
-        try {
-          translated = await translateTitlesBatch(
-            pending.map((it) => ({ title: it.effectiveTitle })),
-            { state: cnState, metaOut }
-          );
-        } catch (err) {
-          throw makeActionError(502, err?.message || '历史标题批量翻译失败', 'title_translate_failed');
+        const CHUNK_SIZE = 20;
+        let totalApplied = 0;
+        let totalFailed = 0;
+        let totalUntranslated = 0;
+        let processed = 0;
+        let source = resolveEffectiveTitleEngine(cnState).engine || 'google';
+        const allAppliedRecords = [];
+
+        if (typeof onProgress === 'function') {
+          try { onProgress({ total: pending.length, processed: 0, translated: 0 }); } catch {}
         }
 
-        const source = metaOut.engine || resolveEffectiveTitleEngine(cnState).engine || 'google';
-        const pairs = [];
-        let untranslated = 0;
-        for (let i = 0; i < pending.length; i++) {
-          if (translated[i]) {
-            pairs.push({
-              convId: pending[i].convId,
-              title: translated[i],
-              originalTitle: pending[i].effectiveTitle,
-              source,
-            });
-          } else {
-            untranslated++;
+        for (let offset = 0; offset < pending.length; offset += CHUNK_SIZE) {
+          const slice = pending.slice(offset, offset + CHUNK_SIZE);
+          let translated = [];
+          try {
+            translated = await translateTitlesBatch(
+              slice.map((it) => ({ title: it.effectiveTitle })),
+              { state: cnState, metaOut }
+            );
+          } catch (err) {
+            if (offset === 0) {
+              throw makeActionError(502, err?.message || '历史标题批量翻译失败', 'title_translate_failed');
+            }
+            totalFailed += slice.length;
+            processed += slice.length;
+            if (typeof onProgress === 'function') {
+              try { onProgress({ total: pending.length, processed, translated: totalApplied }); } catch {}
+            }
+            continue;
+          }
+
+          source = metaOut.engine || source;
+          const pairs = [];
+          for (let i = 0; i < slice.length; i++) {
+            if (translated[i]) {
+              pairs.push({
+                convId: slice[i].convId,
+                title: translated[i],
+                originalTitle: slice[i].effectiveTitle,
+                source,
+              });
+            } else {
+              totalUntranslated++;
+            }
+          }
+          if (pairs.length > 0) {
+            const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
+            totalApplied += applyRes.applied;
+            totalFailed += applyRes.failed;
+            if (applyRes.records.length) {
+              allAppliedRecords.push(...applyRes.records);
+              invalidateProcessedTitlesCache();
+              syncTranslatedRecordsIntoCache(applyRes.records);
+            }
+          }
+          processed += slice.length;
+          if (typeof onProgress === 'function') {
+            try { onProgress({ total: pending.length, processed, translated: totalApplied }); } catch {}
           }
         }
-        if (pairs.length === 0 && metaOut.lastError) {
-          throw makeActionError(502, `历史标题翻译失败：${metaOut.lastError}`, 'title_translate_failed');
-        }
 
-        const applyRes = await applyTranslatedTitles(pairs, { invokeRpc, source });
-        if (applyRes.records.length) {
-          invalidateProcessedTitlesCache();
-          syncTranslatedRecordsIntoCache(applyRes.records);
+        if (allAppliedRecords.length === 0 && totalApplied === 0 && metaOut.lastError) {
+          throw makeActionError(502, `历史标题翻译失败：${metaOut.lastError}`, 'title_translate_failed');
         }
         await fetchFreshSummaries(addr, csrf, 2500).catch(() => null);
 
         return {
           ok: true,
           total: pending.length,
-          translated: applyRes.applied,
-          skipped: untranslated,
-          failed: applyRes.failed,
+          translated: totalApplied,
+          skipped: totalUntranslated,
+          failed: totalFailed,
           remaining: cache.pendingEnglishCount,
           engine: source,
           modelLabel: metaOut.modelLabel || '',
@@ -442,15 +506,63 @@ export function createTitleCoordinator({
     }
   }
 
+  function startHistoryTitleTranslateJob() {
+    if (activeHistoryJob && activeHistoryJob.status === 'running') {
+      return serializeHistoryJob(activeHistoryJob);
+    }
+    const job = {
+      id: `ht_${Date.now()}_${++historyJobSeq}`,
+      status: 'running',
+      total: Number(cache.pendingEnglishCount || 0),
+      processed: 0,
+      translated: 0,
+      startedAt: Date.now(),
+      finishedAt: 0,
+      result: null,
+      error: '',
+    };
+    activeHistoryJob = job;
+    void translateHistoryEnglishTitles({
+      onProgress: ({ total, processed, translated }) => {
+        job.total = total;
+        job.processed = processed;
+        job.translated = translated;
+      },
+    })
+      .then((res) => {
+        job.status = 'done';
+        job.result = res;
+        job.total = Number(res?.total ?? job.total);
+        job.processed = job.total;
+        job.translated = Number(res?.translated ?? job.translated);
+        job.finishedAt = Date.now();
+      })
+      .catch((err) => {
+        job.status = 'error';
+        job.error = err?.message || '历史标题翻译失败';
+        job.finishedAt = Date.now();
+      });
+    return serializeHistoryJob(job);
+  }
+
+  function getHistoryTitleJobStatus(jobId = '') {
+    if (!activeHistoryJob) return null;
+    if (jobId && activeHistoryJob.id !== String(jobId)) return null;
+    return serializeHistoryJob(activeHistoryJob);
+  }
+
   return {
     refreshTrajectoryMeta,
     ensureInitialMetaRefresh,
     fetchFreshSummaries,
     autoTranslateRecentTitles,
     translateHistoryEnglishTitles,
+    startHistoryTitleTranslateJob,
+    getHistoryTitleJobStatus,
+    getRecentConversations,
     getStats: () => ({
       pendingEnglishCount: cache.pendingEnglishCount,
-      translating: historyTitleTranslating,
+      translating: Boolean(historyTitleTranslating || activeHistoryJob?.status === 'running'),
       metaReady: cache.ok,
     }),
     getRunningSet: () => cache.running,

@@ -1223,8 +1223,6 @@
       clearTimeout(floatCloseTimer);
       if (floatPanelCtrl && typeof floatPanelCtrl.resetTransients === 'function') {
         floatPanelCtrl.resetTransients();
-      } else if (floatPanelCtrl && typeof floatPanelCtrl.closeOpenDropdowns === 'function') {
-        floatPanelCtrl.closeOpenDropdowns();
       }
       if (floatRoot) {
         const win = floatRoot.getElementById('kd-fw-win');
@@ -1504,9 +1502,6 @@
 
     const onDocKeyDown = (e) => {
       if (e.key === 'Escape' && floatOpen) {
-        if (floatPanelCtrl && typeof floatPanelCtrl.closeOpenDropdowns === 'function' && floatPanelCtrl.closeOpenDropdowns()) {
-          return;
-        }
         closeFloatingPanel();
       }
     };

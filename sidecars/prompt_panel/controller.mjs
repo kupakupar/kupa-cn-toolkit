@@ -6,7 +6,8 @@
  */
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import * as workspaceTools from '../../lib/workspace-tools.mjs';
+import { cleanBrainCacheAsync, scanBrainCacheAsync } from '../../lib/brain-cleaner.mjs';
+import { exportConversationToFile } from '../../lib/conversation-exporter.mjs';
 import {
   deletePromptPreset,
   listPromptPresets,
@@ -14,6 +15,17 @@ import {
   reorderPromptPresets,
   savePromptPreset,
 } from '../../lib/prompt-presets.mjs';
+
+function urlsShareOrigin(urlA, urlB) {
+  const a = String(urlA || '').trim();
+  const b = String(urlB || '').trim();
+  if (!a || !b) return false;
+  try {
+    return new URL(a).origin.toLowerCase() === new URL(b).origin.toLowerCase();
+  } catch {
+    return a.replace(/\/+$/, '').toLowerCase() === b.replace(/\/+$/, '').toLowerCase();
+  }
+}
 
 const require = createRequire(import.meta.url);
 const { getPluginVersion, getLsConfigFromEnv, CDP_BUNDLE_SETTING_KEYS } = require('../../lib/runtime-config.cjs');
@@ -137,7 +149,7 @@ export function createSidecarController({
   getLsConfigFn = getLsConfigFromEnv,
   scanBrainCacheFn = null,
   cleanBrainCacheFn = null,
-  exportConversationFn = workspaceTools.exportConversationToFile,
+  exportConversationFn = exportConversationToFile,
   listPromptPresetsFn = listPromptPresets,
   savePromptPresetFn = savePromptPreset,
   deletePromptPresetFn = deletePromptPreset,
@@ -296,6 +308,10 @@ export function createSidecarController({
       allowStale: !shouldRefreshEnv,
     });
     const cnTitleStats = titleCoordinator ? titleCoordinator.getStats() : DEFAULT_TITLE_STATS;
+    const recentConversations =
+      titleCoordinator && typeof titleCoordinator.getRecentConversations === 'function'
+        ? titleCoordinator.getRecentConversations(20)
+        : [];
     const release = selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: pluginVersion };
     const promptPredict = promptPredictor && typeof promptPredictor.getStatus === 'function' ? promptPredictor.getStatus() : null;
     const localMt = typeof llmTranslation?.getLocalMtStatus === 'function' ? llmTranslation.getLocalMtStatus() : null;
@@ -306,6 +322,7 @@ export function createSidecarController({
       cnStatusCache.value ? String(cnStatusRev) : `err:${cnToolkit?.detectError || ''}`,
       shortcutsStatusCache.value ? String(shortcutsRev) : `err:${shortcuts?.error || ''}`,
       `${cnTitleStats.pendingEnglishCount || 0}:${cnTitleStats.translating ? 1 : 0}:${cnTitleStats.metaReady ? 1 : 0}`,
+      recentConversations.map((c) => `${c.id}:${c.title}`).join(','),
       buildReleaseQuickSig(release),
       promptPredict
         ? `${promptPredict.enabled ? 1 : 0}:${promptPredict.available ? 1 : 0}:${promptPredict.running ? 1 : 0}:${promptPredict.warmed ? 1 : 0}:${promptPredict.activeModel || ''}:${promptPredict.cacheSize || 0}:${promptPredict.lastError || ''}`
@@ -337,6 +354,7 @@ export function createSidecarController({
       desktop: desktopSummary,
       cnToolkit: sanitizeCnToolkitForClient(cnCore, cnToolkit),
       cnTitleStats,
+      recentConversations,
       release,
       ...(promptPredict ? { promptPredict } : {}),
       ...(localMt ? { localMt } : {}),
@@ -355,7 +373,7 @@ export function createSidecarController({
     shortcutAutoHealAttempted = true;
     void refreshShortcutsAsync()
       .then(async (st) => {
-        if (st && st.supported && st.exeExists && (!st.officialConfigured || !st.dedicatedConfigured)) {
+        if (st && st.supported && st.exeExists && !st.dedicatedConfigured) {
           const configureFn = cdpLauncher.configureShortcutsAsync || cdpLauncher.configureShortcuts;
           if (typeof configureFn !== 'function') return;
           const res = await configureFn.call(cdpLauncher, { createDedicated: true });
@@ -406,16 +424,17 @@ export function createSidecarController({
         const engine = String(data?.engine || 'agy').trim();
         if (engine === 'custom') {
           const fullState = (typeof cnCore?.readState === 'function' ? cnCore.readState() : null) || getCachedCnState() || {};
-          const baseUrl =
-            typeof data?.baseUrl === 'string' && data.baseUrl.trim()
-              ? data.baseUrl.trim()
-              : fullState.customTranslateBaseUrl || '';
+          const incomingBaseUrl = typeof data?.baseUrl === 'string' ? data.baseUrl.trim() : '';
+          const baseUrl = incomingBaseUrl || fullState.customTranslateBaseUrl || '';
+          const canReuseSavedKey = !incomingBaseUrl || urlsShareOrigin(incomingBaseUrl, fullState.customTranslateBaseUrl);
           const apiKey =
             data?.clearApiKey === true
               ? ''
               : typeof data?.apiKey === 'string' && data.apiKey.trim()
                 ? data.apiKey.trim()
-                : fullState.customTranslateApiKey || '';
+                : canReuseSavedKey
+                  ? fullState.customTranslateApiKey || ''
+                  : '';
           try {
             return await llmTranslation.listCustomTranslateModels({ baseUrl, apiKey });
           } catch (err) {
@@ -465,6 +484,7 @@ export function createSidecarController({
             : typeof data?.customBaseUrl === 'string' && data.customBaseUrl.trim()
               ? data.customBaseUrl.trim()
               : undefined;
+        const canReuseSavedKey = !customBaseUrl || urlsShareOrigin(customBaseUrl, fullState.customTranslateBaseUrl);
         const customApiKey =
           data?.clearApiKey === true
             ? ''
@@ -472,7 +492,9 @@ export function createSidecarController({
               ? data.apiKey.trim()
               : typeof data?.customApiKey === 'string' && data.customApiKey.trim()
                 ? data.customApiKey.trim()
-                : undefined;
+                : canReuseSavedKey
+                  ? undefined
+                  : '';
         const customModel =
           typeof data?.customModel === 'string' && data.customModel.trim()
             ? data.customModel.trim()
@@ -694,6 +716,14 @@ export function createSidecarController({
         if (!titleCoordinator) {
           throw actionError(500, '标题翻译协调器未就绪', 'title_coordinator_unavailable');
         }
+        if (data?.op === 'status' && typeof titleCoordinator.getHistoryTitleJobStatus === 'function') {
+          const job = titleCoordinator.getHistoryTitleJobStatus(data?.jobId || '');
+          return { ...(await buildStateResponse('')), job };
+        }
+        if (data?.async === true && typeof titleCoordinator.startHistoryTitleTranslateJob === 'function') {
+          const job = titleCoordinator.startHistoryTitleTranslateJob();
+          return { ...(await buildStateResponse('')), async: true, job };
+        }
         const historyTitleResult = await titleCoordinator.translateHistoryEnglishTitles();
         return { ...(await buildStateResponse('')), historyTitleResult };
       }
@@ -715,7 +745,7 @@ export function createSidecarController({
       }
       case 'brain.scan': {
         const minAgeHours = parseOptionalPositiveNum(data?.minAgeHours, 24);
-        const scanFn = scanBrainCacheFn || workspaceTools.scanBrainCacheAsync || workspaceTools.scanBrainCache;
+        const scanFn = scanBrainCacheFn || scanBrainCacheAsync;
         const inflightKey = String(minAgeHours);
         if (brainScanInFlight.has(inflightKey)) {
           return await brainScanInFlight.get(inflightKey);
@@ -742,7 +772,7 @@ export function createSidecarController({
         }
         const minAgeHours = parseOptionalPositiveNum(data?.minAgeHours, 24);
         const categories = Array.isArray(data?.categories) ? data.categories : undefined;
-        const cleanFn = cleanBrainCacheFn || workspaceTools.cleanBrainCacheAsync || workspaceTools.cleanBrainCache;
+        const cleanFn = cleanBrainCacheFn || cleanBrainCacheAsync;
         try {
           return await cleanFn({
             activeConvIds: titleCoordinator?.getRunningSet?.() || new Set(),

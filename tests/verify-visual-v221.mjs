@@ -89,9 +89,9 @@ const MOCK_BRAIN = {
   cleanableConversationCount: 18,
   scanToken: 'tok-visual',
   categories: [
-    { key: 'media', label: '浏览器截图与录屏', bytes: 512 * 1024 * 1024 },
-    { key: 'scratch', label: '历史暂存脚本', bytes: 148.2 * 1024 * 1024 },
-    { key: 'logs', label: '旧工具日志', bytes: 71.3 * 1024 * 1024 },
+    { id: 'media', label: '浏览器截图与录屏', bytes: 512 * 1024 * 1024 },
+    { id: 'scratch', label: '历史暂存脚本', bytes: 148.2 * 1024 * 1024 },
+    { id: 'stepLogs', label: '旧工具日志', bytes: 71.3 * 1024 * 1024 },
   ],
 };
 
@@ -378,11 +378,6 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/state') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(MOCK_STATE));
-    return;
-  }
-  if (url.pathname === '/api/cn/models') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ models: [{ id: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', label: 'Gemini 2.5 Flash', group: 'fast' }] }));
     return;
   }
   if (url.pathname === '/api/usage/stats') {

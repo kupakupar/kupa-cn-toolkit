@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kupa CN Toolkit</title>
   <script src="/preload.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -511,14 +508,19 @@
           </div>
         </section>
 
-        <!-- 工具卡 2：对话一键导出 Markdown（单行紧凑动作条） -->
+        <!-- 工具卡 2：对话一键导出 Markdown（单行紧凑动作条 + 最近对话选择器） -->
         <section id="card-export-md" class="card card-compact">
-          <div class="card-head status-head">
+          <div class="card-head status-head export-head">
             <div class="status-head-main">
-              <h2 class="card-title">导出当前对话</h2>
-              <p class="card-sub">保存纯净 Markdown 到下载目录</p>
+              <h2 class="card-title">导出对话</h2>
+              <p class="card-sub">纯净 Markdown · 下载目录</p>
             </div>
-            <button type="button" id="export-md-btn" class="primary-btn sm">导出 .md</button>
+            <div class="export-actions">
+              <select id="export-conv-select" class="native-select sm export-conv-select" aria-label="选择要导出的对话">
+                <option value="">自动（当前/最近）</option>
+              </select>
+              <button type="button" id="export-md-btn" class="primary-btn sm">导出 .md</button>
+            </div>
           </div>
           <div id="export-result-wrap" class="collapse-wrap" aria-hidden="true">
             <div class="collapse-inner">

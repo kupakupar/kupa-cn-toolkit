@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PLUGIN_ROOT } from './_helpers.mjs';
 import { extractZipSafe } from '../lib/self-updater.mjs';
-import { cleanBrainCache } from '../lib/workspace-tools.mjs';
+import { cleanBrainCache } from '../lib/brain-cleaner.mjs';
 
 const require = createRequire(import.meta.url);
 const winProcess = require(path.join(PLUGIN_ROOT, 'lib/win-process.cjs'));

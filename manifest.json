@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.5.1",
-  "tag": "v2.5.1",
-  "publishedAt": "2026-12-11T08:33:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.5.1/kupa-cn-toolkit-v2.5.1.zip",
-  "sha256": "050abc4e4a7c840182840d46ce0f5c7ed86ddc615e6fe88663ea41c277a55f79",
-  "size": 828655,
+  "version": "2.6.0",
+  "tag": "v2.6.0",
+  "publishedAt": "2026-12-11T13:35:55.321Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.6.0/kupa-cn-toolkit-v2.6.0.zip",
+  "sha256": "acf580a45bbd9b7691c1e402f27a687eefc6578420352bd472d3144dc3f886c9",
+  "size": 835820,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.5.1：① 修复大体积二进制插件同步（push/pull/rollback/补装插件）在慢速网络下超过 60 秒触发 MCP Host 硬超时（MCP error -32001: Request timed out）的问题：长时同步操作改为后台异步任务 + 秒级 jobStatus 轮询并实时显示已用秒数，彻底杜绝 MCP RPC 超时；② 修复 Windows 解压大型原生二进制插件（如 agyrs.exe）后因 Windows Defender 实时扫描短时加锁导致目录重命名报 EPERM 同步异常的问题：新增最长 ~6 秒指数退避重命名重试，若持续被运行中进程占用则自动回滚旧目录并平滑降级至冷态重启暂存替换。"
+  "changelog": "Kupa CN Toolkit v2.6.0（体检全量止血与顺手升级）：① 跨机云同步 P0/P1 全量加固：修复退出收尾跳传新二进制包污染云端 contentHash/误删旧 Blob、修复副机「先拉取→再填主密码重拉」及锁定二进制插件冷态应用丢失 E2EE 密钥、Google Drive 全链路补齐 AbortController 超时/分页/429·5xx 退避重试/Token 复用/invalid_grant 中文引导、修复新机 bootstrap 落盘路径对齐 antigravity/plugin_data、防主机待冷态期间 15s 自动回推、副机拉取失败不推进水位自动重试、二进制 Blob 保留近 3 代以支持快照回滚并提示外部 .NET 运行时依赖、保留 Unix +x 权限并清理忽略暂存 ZIP；② 翻译/面板/启动器/安装器全量修复：自定义 API 换 Base URL 不再泄漏旧服务商 API Key、思考翻译 429 一键切小模型改后台下载不再撞 45s 超时、修复 2.5s 轮询与写操作 stateEpoch 竞态及刷新吞错、本地小模型 Hook 交常驻 Sidecar 热进程、移除侧边栏外网 Google Fonts、修复 Linux 重启脚本 pkill 自杀、install.ps1 停止改写官方 Antigravity.lnk 并加固覆盖回滚；③ 两项高频新能力：工具页「导出 Markdown」新增最近对话标题下拉选择、历史英文标题批量翻译改为后台分批异步任务并实时显示进度；④ 清理过时架构文档与 ~220 行死 CSS/死代码、新建极简 AGENTS.md，升级架构守卫与 tools/release.mjs 6 资产发布闭环。"
 }

@@ -149,6 +149,11 @@ export function runArchitectureGuard() {
   
     const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'manifest.json'), 'utf8'));
     assert.equal(manifest.version, ver, `manifest.json (${manifest.version}) 与 plugin.json (${ver}) 不一致`);
+    assert.equal(manifest.tag, `v${ver}`, `manifest.json tag (${manifest.tag}) 与 v${ver} 不一致`);
+    assert.ok(
+      String(manifest.downloadUrl || '').endsWith(`/releases/download/v${ver}/kupa-cn-toolkit-v${ver}.zip`),
+      `manifest.json downloadUrl (${manifest.downloadUrl}) 与 v${ver} 不一致`
+    );
   
     const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
     assert.ok(readme.includes(`v${ver}`), `README.md 未同步至 v${ver}`);
@@ -192,10 +197,12 @@ export function runArchitectureGuard() {
     }
 
     // Batch 3 architectural & security boundaries
-    for (const psRel of ['lib/cdp-launcher.cjs', 'lib/cn-core.cjs']) {
+    for (const psRel of ['lib/cdp-launcher.cjs', 'lib/cn-core.cjs', 'lib/sync-crypto.mjs']) {
       const psSrc = fs.readFileSync(path.join(REPO_ROOT, psRel), 'utf8');
       assert.ok(!/@['"](?:\\r?\\n|\r?\n)[\s\S]*?\$\{/.test(psSrc), `${psRel} 禁止使用可被注入的 PowerShell Here-String 插值`);
-      assert.ok(psSrc.includes('win-process.cjs'), `${psRel} 必须统一复用 lib/win-process.cjs`);
+      if (psRel !== 'lib/sync-crypto.mjs') {
+        assert.ok(psSrc.includes('win-process.cjs'), `${psRel} 必须统一复用 lib/win-process.cjs`);
+      }
     }
     const bridgeServerSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/bridge-server.mjs'), 'utf8');
     assert.ok(bridgeServerSrc.includes('timingSafeEqual'), 'sidecars/prompt_panel/bridge-server.mjs 必须对 x-hook-secret 使用常量时间比较');
@@ -227,13 +234,13 @@ export function runArchitectureGuard() {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/quota-parser.mjs')), '缺少 lib/quota-parser.mjs');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/usage-aggregator.mjs')), '缺少 lib/usage-aggregator.mjs');
 
-    assert.ok(lineCount('lib/workspace-tools.mjs') < 60, `lib/workspace-tools.mjs 应保持薄门面 (<60 行)`);
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/brain-cleaner.mjs')), '缺少 lib/brain-cleaner.mjs');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/conversation-exporter.mjs')), '缺少 lib/conversation-exporter.mjs');
 
-    // Retired module anti-regression guard (v2.3.9 + v2.3.17 + v2.3.20 cleanup)
+    // Retired module anti-regression guard (v2.3.9 + v2.3.17 + v2.3.20 + v2.6.0 cleanup)
     for (const retired of [
       'lib/cdp-task-notify.js',
+      'lib/workspace-tools.mjs',
       'rules/fast-mcp-rule.md',
       'rules/pwsh-command-rule.md',
       'rules/clean-reply-rule.md',
@@ -246,6 +253,42 @@ export function runArchitectureGuard() {
       'vendor/antigravity-file-reveal-plugin',
     ]) {
       assert.ok(!fs.existsSync(path.join(REPO_ROOT, retired)), `已下线的废弃模块不得重新引入: ${retired}`);
+    }
+
+    // Cloud sync invariants: zero secret keys in KUPA_STATE_SYNC_KEYS & 3-way async op parity
+    const syncManifestSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/sync-manifest.mjs'), 'utf8');
+    const syncKeysBlock = syncManifestSrc.match(/export const KUPA_STATE_SYNC_KEYS = Object\.freeze\(\[([\s\S]*?)\]\);/);
+    assert.ok(syncKeysBlock, 'lib/sync-manifest.mjs 缺少 KUPA_STATE_SYNC_KEYS');
+    assert.ok(
+      !/(?:ApiKey|Secret|Token|Password|Passphrase)/i.test(syncKeysBlock[1]),
+      'KUPA_STATE_SYNC_KEYS 禁止包含任何密钥字段'
+    );
+    const syncCoordSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/sync-coordinator.mjs'), 'utf8');
+    for (const longOp of ['push', 'pull', 'rollback', 'installMarketplace']) {
+      assert.ok(syncCoordSrc.includes(`'${longOp}'`), `sync-coordinator.mjs 缺少异步云同步操作 ${longOp}`);
+      assert.ok(panelJs.includes(`${longOp}:`), `app.js LONG_SYNC_OP_LABELS 缺少异步云同步操作 ${longOp}`);
+    }
+
+    // Installer hygiene: install.sh zero CRLF & install.ps1 zero official Antigravity.lnk mutation
+    const installShSrc = fs.readFileSync(path.join(REPO_ROOT, 'install.sh'), 'utf8');
+    assert.ok(!installShSrc.includes('\r'), 'install.sh 严格禁止 CRLF 换行');
+    const installPs1Src = fs.readFileSync(path.join(REPO_ROOT, 'install.ps1'), 'utf8');
+    assert.ok(
+      !installPs1Src.includes("'Antigravity.lnk'"),
+      'install.ps1 禁止改写官方 Antigravity.lnk（只允许创建独立增强快捷方式）'
+    );
+    if (process.platform === 'win32') {
+      const ps1Path = path.join(REPO_ROOT, 'install.ps1').replace(/'/g, "''");
+      const psChk = spawnSync(
+        'powershell',
+        [
+          '-NoProfile',
+          '-Command',
+          `$errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${ps1Path}', [ref]$null, [ref]$errs); if ($errs -and $errs.Count -gt 0) { throw ($errs | Out-String) }`,
+        ],
+        { encoding: 'utf8', windowsHide: true }
+      );
+      assert.equal(psChk.status, 0, `install.ps1 AST 语法校验失败: ${(psChk.stderr || psChk.stdout || '').trim()}`);
     }
 
     // Official MCP App global sidebar entrypoint contract guard
@@ -290,7 +333,12 @@ export function runArchitectureGuard() {
   // 5. Panel HTML ID <-> app.js $() contract & API routes contract
   check('panel-ui-and-api-contract', () => {
     const html = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/styles.css'), 'utf8');
     const appJs = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
+    assert.ok(
+      !/fonts\.(?:googleapis|gstatic)\.com/i.test(html) && !/fonts\.(?:googleapis|gstatic)\.com/i.test(css),
+      '侧边面板禁止静态引用外网 Google Fonts，防止离线/无代理环境挂起'
+    );
   
     const htmlIds = new Set();
     for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
@@ -312,10 +360,16 @@ export function runArchitectureGuard() {
   
     const mapBlock = appJs.match(/const\s+POST_BRIDGE_MAP\s*=\s*\{([\s\S]*?)\};/);
     assert.ok(mapBlock, 'app.js 缺少 POST_BRIDGE_MAP');
+    const mcpSrvSrc = fs.readFileSync(path.join(REPO_ROOT, 'mcp/app-server.mjs'), 'utf8');
+    const mcpAllowBlock = mcpSrvSrc.match(/export const ALLOWED_PANEL_ACTIONS = Object\.freeze\(\s*new Set\(\[([\s\S]*?)\]\)/);
+    assert.ok(mcpAllowBlock, 'mcp/app-server.mjs 缺少 ALLOWED_PANEL_ACTIONS');
+    const mcpAllowedActions = new Set([...mcpAllowBlock[1].matchAll(/'([^']+)'/g)].map((m) => m[1]));
+    const ctrlSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/controller.mjs'), 'utf8');
     for (const m of mapBlock[1].matchAll(/'(\/api\/[^']+)'\s*:\s*'([^']+)'/g)) {
       const [, route, action] = m;
       assert.ok(sidecarSources.includes(`'${route}'`), `Sidecar 后端缺少 POST 路由 ${route}`);
-      assert.ok(sidecarSources.includes(`'${action}'`), `Sidecar 后端缺少 action ${action}`);
+      assert.ok(ctrlSrc.includes(`case '${action}':`), `controller.mjs 缺少 action 分支 ${action}`);
+      assert.ok(mcpAllowedActions.has(action), `mcp/app-server.mjs ALLOWED_PANEL_ACTIONS 缺少面板动作 ${action}`);
     }
   });
   

@@ -23,20 +23,7 @@ function Configure-CdpShortcuts([string]$ExePath) {
   $desktop = [Environment]::GetFolderPath('Desktop')
   $programs = [Environment]::GetFolderPath('Programs')
   $ws = New-Object -ComObject WScript.Shell
-  $officialPaths = @((Join-Path $desktop 'Antigravity.lnk'), (Join-Path $programs 'Antigravity.lnk'))
-  foreach ($p in $officialPaths) {
-    if (Test-Path -LiteralPath $p) {
-      $sc = $ws.CreateShortcut($p)
-      $t = [string]$sc.TargetPath
-      if ($t -and ([IO.Path]::GetFullPath($t).ToLowerInvariant() -eq [IO.Path]::GetFullPath($ExePath).ToLowerInvariant())) {
-        $cur = [string]$sc.Arguments
-        if ($cur -notmatch '(?:^|\s)--remote-debugging-port(?:=\d+)?(?:\s|$)') {
-          $sc.Arguments = if ([string]::IsNullOrWhiteSpace($cur)) { $flag } else { ($cur.Trim() + ' ' + $flag) }
-          $sc.Save()
-        }
-      }
-    }
-  }
+  # 严格只创建独立增强快捷方式，绝不改写官方 Antigravity.lnk
   foreach ($dir in @($desktop, $programs)) {
     if ($dir -and (Test-Path -LiteralPath $dir)) {
       $dp = Join-Path $dir 'Antigravity (Kupa CN).lnk'
@@ -148,9 +135,10 @@ try {
   }
 
   $backupDir = Join-Path $TempRoot 'backup-old'
-  if (Test-Path -LiteralPath $TargetDir) {
+  $hadTarget = Test-Path -LiteralPath $TargetDir
+  if ($hadTarget) {
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
-    Get-ChildItem -LiteralPath $TargetDir -Force -ErrorAction SilentlyContinue | Move-Item -Destination $backupDir -Force
+    Copy-Item -Path (Join-Path $TargetDir '*') -Destination $backupDir -Recurse -Force -ErrorAction SilentlyContinue
   } else {
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
   }
@@ -158,9 +146,8 @@ try {
   try {
     Get-ChildItem -LiteralPath $extractDir -Force | Copy-Item -Destination $TargetDir -Recurse -Force
   } catch {
-    if (Test-Path -LiteralPath $backupDir) {
-      Get-ChildItem -LiteralPath $TargetDir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-      Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction SilentlyContinue | Move-Item -Destination $TargetDir -Force
+    if ($hadTarget -and (Test-Path -LiteralPath $backupDir)) {
+      Get-ChildItem -LiteralPath $backupDir -Force -ErrorAction SilentlyContinue | Copy-Item -Destination $TargetDir -Recurse -Force -ErrorAction SilentlyContinue
     }
     throw
   }
@@ -169,30 +156,34 @@ try {
 
   if (-not $SkipShortcut) {
     $agyExe = Find-AntigravityExe
-    if ($agyExe) {
+    $launcherScript = Join-Path $TargetDir 'lib\cdp-launcher.cjs'
+    $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
+      Where-Object { $_.Source -and $_.Source -match '\.(exe|cmd)$' -and $_.Source -notmatch 'antigravity' } |
+      Select-Object -First 1
+    $configuredViaNode = $false
+    if ($nodeCmd -and (Test-Path -LiteralPath $launcherScript)) {
       Write-Host "[4/4] $(U '5q2j5Zyo6YWN572u5YWN5pS55Y6f5YyF5ZCv5Yqo5b+r5o235pa55byP77yI5LiN5L+u5pS5IGFwcC5hc2Fy77yJLi4u')" -ForegroundColor Cyan
-      $launcherScript = Join-Path $TargetDir 'lib\cdp-launcher.cjs'
-      $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
-        Where-Object { $_.Source -and $_.Source -match '\.(exe|cmd)$' -and $_.Source -notmatch 'antigravity' } |
-        Select-Object -First 1
-      $configuredViaNode = $false
-      if ($nodeCmd -and (Test-Path -LiteralPath $launcherScript)) {
-        $prevEap = $ErrorActionPreference
-        try {
-          $ErrorActionPreference = 'Continue'
-          $global:LASTEXITCODE = 1
-          $null = & $nodeCmd.Source $launcherScript configure-shortcuts --install-dir (Split-Path -Parent $agyExe) 2>&1
-          if ($LASTEXITCODE -eq 0) { $configuredViaNode = $true }
-        } catch {
-          $configuredViaNode = $false
-        } finally {
-          $ErrorActionPreference = $prevEap
-        }
+      $prevEap = $ErrorActionPreference
+      try {
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = 1
+        $nodeArgs = @($launcherScript, 'configure-shortcuts')
+        if ($agyExe) { $nodeArgs += @('--install-dir', (Split-Path -Parent $agyExe)) }
+        $null = & $nodeCmd.Source @nodeArgs 2>&1
+        if ($LASTEXITCODE -eq 0) { $configuredViaNode = $true }
+      } catch {
+        $configuredViaNode = $false
+      } finally {
+        $ErrorActionPreference = $prevEap
       }
-      if (-not $configuredViaNode) {
-        Configure-CdpShortcuts -ExePath $agyExe
-      }
-      Write-Host "$(U '5bey5pu05paw5qGM6Z2i5LiO5byA5aeL6I+c5Y2V5b+r5o235pa55byP77yM5bm25Yib5bu66Ziy5pu05paw6KaG55uW55qE44CMQW50aWdyYXZpdHkgKEt1cGEgQ04p44CN44CC')" -ForegroundColor Green
+    }
+    if (-not $configuredViaNode -and $agyExe) {
+      Write-Host "[4/4] $(U '5q2j5Zyo6YWN572u5YWN5pS55Y6f5YyF5ZCv5Yqo5b+r5o235pa55byP77yI5LiN5L+u5pS5IGFwcC5hc2Fy77yJLi4u')" -ForegroundColor Cyan
+      Configure-CdpShortcuts -ExePath $agyExe
+      $configuredViaNode = $true
+    }
+    if ($configuredViaNode) {
+      Write-Host "$(U '5bey5Yib5bu654us56uL5aKe5by65b+r5o235pa55byP44CMQW50aWdyYXZpdHkgKEt1cGEgQ04p44CN77yI5LiN5pS55YaZ5a6Y5pa55b+r5o235pa55byP77yJ44CC')" -ForegroundColor Green
     } else {
       Write-Host "[4/4] $(U '5pyq5om+5Yiw6buY6K6k5L2N572u55qEIEFudGlncmF2aXR5LmV4Ze+8jOivt+WcqOaJk+W8gOWuouaIt+err+WQjui+k+WFpSAvY24g5LiA6ZSu5ZCv55So44CC')" -ForegroundColor Yellow
     }

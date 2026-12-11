@@ -186,8 +186,12 @@ export async function runAutoTitle(payload = {}, options = {}) {
   let source = 'rule';
 
   if (needTrans) {
-    // 官方 agy CLI 冷启动需 3~5 秒，短生命周期 Hook 直接交由常驻 Sidecar 协调器复用热进程翻译
-    if (preferredSource === 'agy' && !options.agyRunner && budget.expired(5000)) {
+    // 官方 agy CLI 与本地 56MB Bergamot WASM 冷启动均需数秒，短生命周期 Hook 直接交由常驻 Sidecar 协调器复用热进程翻译
+    if (
+      ((preferredSource === 'agy' && !options.agyRunner) ||
+        (preferredSource === 'local' && !options.localMtWorkerFactory)) &&
+      budget.expired(5000)
+    ) {
       return { skipped: 'deferred_to_sidecar' };
     }
     if (budget.expired(400)) {
@@ -210,7 +214,11 @@ export async function runAutoTitle(payload = {}, options = {}) {
     nextTitle = deriveChineseTitle(firstPrompt);
     source = 'rule';
     if (!nextTitle && firstPrompt && !budget.expired(400)) {
-      if (preferredSource === 'agy' && !options.agyRunner && budget.expired(5000)) {
+      if (
+        ((preferredSource === 'agy' && !options.agyRunner) ||
+          (preferredSource === 'local' && !options.localMtWorkerFactory)) &&
+        budget.expired(5000)
+      ) {
         return { skipped: 'deferred_to_sidecar' };
       }
       const [generated] = await translateTitlesBatch(

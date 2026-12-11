@@ -466,8 +466,22 @@ try {
     const modelsRes = await ctrl.handlePanelAction('translate.models', { engine: 'custom' });
     assert.equal(modelsRes.seenKey, 'sk-live-secret-999999', '面板未重填 Key 时应自动复用已保存 Key 拉取模型');
 
+    // 切到不同 Base URL（如本机 Ollama 或第三方中转）且未填新 Key 时，绝不得把旧服务商 API Key 泄漏给新地址
+    const ollamaModelsRes = await ctrl.handlePanelAction('translate.models', {
+      engine: 'custom',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      apiKey: '',
+    });
+    assert.equal(ollamaModelsRes.seenKey, '', '更换 Base URL 时绝不得将旧服务商 API Key 泄漏到新地址');
+
     const testRes = await ctrl.handlePanelAction('translate.test', { engine: 'custom' });
     assert.equal(testRes.ok, true);
+    const crossOriginTestRes = await ctrl.handlePanelAction('translate.test', {
+      engine: 'custom',
+      baseUrl: 'https://other-provider.example.com/v1',
+      apiKey: '',
+    });
+    assert.equal(crossOriginTestRes.ok, true);
     assert.equal(testRes.seenSavedKey, 'sk-live-secret-999999');
     console.log('Test 5 (controller 密钥脱敏、翻译配置透传与 models/test 契约) PASSED');
   }

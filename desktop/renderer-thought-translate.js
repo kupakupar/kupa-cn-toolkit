@@ -946,7 +946,7 @@
         thoughtPrefOverrides = { ...thoughtPrefOverrides, translateEngine: 'local' };
         writeLocalThoughtPrefs(thoughtPrefOverrides);
         reloadHostState({ force: true });
-        showHostToast(toastMsg || '已切换至本地离线小模型，正在重新翻译…', 'ok');
+        showHostToast(toastMsg || '已切换至本地离线小模型，正在重新翻译…', 'success');
         if (!destroyed && scrollDiv && scrollDiv.isConnected && st) {
           st.signature = '';
           st.errorMsg = '';
@@ -963,7 +963,7 @@
           stopLocalMtSwitchPoll();
           return;
         }
-        await bridgeCall('translate.local', { op: 'download' });
+        await bridgeCall('translate.local', { op: 'download', background: true });
         if (destroyed) return;
         showHostToast('正在后台下载离线小模型 (56 MB)，完成后将自动切换并重译', 'info');
         let attempts = 0;
@@ -1610,20 +1610,9 @@
         const res = await requestThoughtTranslation(targetItems, {
           signal: abortCtrl ? abortCtrl.signal : null,
           isCancelled: () => destroyed || mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled(),
-          onPartial: (pairs, meta) => {
-            if (destroyed || mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
-            for (const p of pairs) {
-              if (p && typeof p.dst === 'string' && p.dst.trim() && !isUntranslatedThoughtEcho(p.src, p.dst)) {
-                setCachedThoughtBlock(p.src, p.dst, engine, scope);
-                if (st.echoRetryCounts) st.echoRetryCounts.delete(`${scope}:${p.src}`);
-              }
-            }
-            if (meta?.modelLabel) st.modelLabel = String(meta.modelLabel);
-            renderThoughtOverlay(container, scrollDiv, innerBox, st);
-          },
         });
         if (destroyed || mySeq !== st.reqSeq || !scrollDiv.isConnected || !isThoughtAutoTranslateEnabled()) return;
-        const usedEngine = res?.engine === 'google' ? 'google' : engine;
+        const usedEngine = typeof res?.engine === 'string' && res.engine ? res.engine : engine;
         const usedScope = usedEngine === engine ? scope : getThoughtCacheScope(usedEngine);
         const translatedList = Array.isArray(res?.translations) ? res.translations : [];
         let maxEchoRetriesThisTurn = 0;
@@ -2193,7 +2182,6 @@
     window.__kupaThoughtTranslate = Object.freeze({
       syncServerPrefs: syncServerThoughtPrefs,
       applyAutoTranslateState: applyThoughtAutoTranslateState,
-      closeModelMenu: () => {},
       scanNow: scanExpandedThoughts,
       onMutations: handleThoughtMutations,
       isActiveThoughtScroll: (el) =>

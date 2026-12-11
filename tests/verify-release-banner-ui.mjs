@@ -21,7 +21,7 @@ function findBrowserExe() {
 }
 
 const baseState = {
-  pluginVersion: '2.3.0',
+  pluginVersion: '2.5.1',
   runtimeMode: 'cdp',
   cdp: {
     mode: 'cdp',
@@ -125,11 +125,6 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/api/state') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(getCurrentState()));
-    return;
-  }
-  if (u.pathname === '/api/cn/models') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ models: [] }));
     return;
   }
   if (u.pathname === '/api/release/apply') {

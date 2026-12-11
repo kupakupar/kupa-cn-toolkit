@@ -26,7 +26,9 @@ const DEFAULT_BRIDGE_TIMEOUT_MS = 35_000;
 const LONG_BRIDGE_TIMEOUT_MS = 180_000;
 
 function resolveBridgeTimeoutMs(action, data) {
-  if (action === 'release.apply') return LONG_BRIDGE_TIMEOUT_MS;
+  if (action === 'release.apply' || action === 'translate.test' || action === 'cn.translateHistoryTitles') {
+    return LONG_BRIDGE_TIMEOUT_MS;
+  }
   if (action === 'sync.action' && /^(?:push|pull|rollback|installMarketplace)$/.test(String(data?.op || ''))) {
     return LONG_BRIDGE_TIMEOUT_MS;
   }
