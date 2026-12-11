@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.4.3",
-  "tag": "v2.4.3",
-  "publishedAt": "2026-12-11T07:29:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.3/kupa-cn-toolkit-v2.4.3.zip",
-  "sha256": "f4672d3a9a105b94b69bb34d537f6abf00f1c8fe5362fa9a0d562d2fa119765b",
-  "size": 816595,
+  "version": "2.4.4",
+  "tag": "v2.4.4",
+  "publishedAt": "2026-12-11T07:45:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.4/kupa-cn-toolkit-v2.4.4.zip",
+  "sha256": "e2defa72327548bf1043bb9c64b376ff6bd484e930c4fc4ace547092299412b3",
+  "size": 816265,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.4.3：修复 Windows 下 Antigravity 关闭主窗口后退缩至系统托盘常驻、导致「重启客户端」与云同步「重启并应用」卡住超时的根因——改为两段式安全退出：先发 CloseMainWindow 优雅关窗（3.5 秒），确认全部可见窗口已关闭且仅剩无窗托盘常驻进程后缓冲 500ms 落盘并彻底结束残留托盘进程，再执行 ELECTRON_RUN_AS_NODE=1 冷态合并并自动拉起客户端（若仍有可见窗口未关闭则绝不强杀并写入失败回执）；同步在测试中固化 PowerShell AST 官方语法门禁。"
+  "changelog": "Kupa CN Toolkit v2.4.4：① 补全官方新版 Antigravity CLI 探测路径（优先识别 %LOCALAPPDATA%\\agy\\bin\\agy.exe、%LOCALAPPDATA%\\agy\\agy.exe 与 ~/.agy/bin/agy），新装 CLI 无需刷新系统 PATH 即可立即支持跨机云同步自动补装官方市场插件、官方 agy 翻译与输入框下一句预知，并将 prompt-predictor.mjs 的探测逻辑统一复用到 agy-cli.cjs 单一真源；② 修复左侧栏全屏工作台（data-mcp-global=1）开关轨道 .switch-track 尺寸未随滑块放大导致白圆点顶出胶囊边界的样式问题，并补齐 36×20px 下的按压微伸展动效。"
 }

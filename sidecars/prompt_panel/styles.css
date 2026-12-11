@@ -1970,7 +1970,8 @@ html[data-mcp-global="1"] .sub-option-label {
   font-size: 12.5px;
   line-height: 1.45;
 }
-html[data-mcp-global="1"] .switch {
+html[data-mcp-global="1"] .switch,
+html[data-mcp-global="1"] .switch-track {
   width: 36px;
   height: 20px;
 }
@@ -1982,6 +1983,12 @@ html[data-mcp-global="1"] .switch-track::after {
 }
 html[data-mcp-global="1"] .switch input:checked + .switch-track::after {
   transform: translate3d(16px, 0, 0);
+}
+html[data-mcp-global="1"] .switch input:not(:disabled):active + .switch-track::after {
+  width: 19px;
+}
+html[data-mcp-global="1"] .switch input:not(:disabled):checked:active + .switch-track::after {
+  transform: translate3d(13px, 0, 0);
 }
 html[data-mcp-global="1"] .text-input,
 html[data-mcp-global="1"] .native-select {

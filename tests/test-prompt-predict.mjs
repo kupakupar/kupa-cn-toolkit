@@ -76,6 +76,15 @@ const runtimeConfig = require(path.join(PLUGIN_ROOT, 'lib/runtime-config.cjs'));
   });
   assert.ok(binWin.includes('magpie-agy-cli'), 'Windows 下必须能自动识别 magpie-agy-cli\\agy.exe');
 
+  const binOfficialWin = resolveAgyCliBinary({
+    platform: 'win32',
+    env: { LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local' },
+    homedir: 'C:\\Users\\demo',
+    existsSyncFn: (p) => p.endsWith('agy\\bin\\agy.exe') || p.endsWith('agy/bin/agy.exe'),
+    spawnSyncFn: () => ({ status: 1, stdout: '' }),
+  });
+  assert.ok(binOfficialWin.includes('agy'), 'Windows 下必须能自动识别新版官方 %LOCALAPPDATA%\\agy\\bin\\agy.exe');
+
   const prompt = buildDialogueSnapshotPrompt({
     lastUser: '修复测试，token=ghp_1234567890abcdefghij1234',
     lastAssistant: '全部测试已通过，是否现在提交并打标签？',
