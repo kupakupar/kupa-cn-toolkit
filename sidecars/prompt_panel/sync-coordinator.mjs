@@ -50,8 +50,9 @@ export function createSyncCoordinator({
       s.lastRevision || 0,
       s.lastSyncAt || 0,
       s.lastError || '',
+      `sp:${(s.skippedPlugins || []).length}`,
       p.hasPending ? `p:${p.sourceRevision}:${p.lockedFileCount}:${p.hasColdConfig ? 1 : 0}:${(p.missingMarketplace || []).length}` : '0',
-      lr ? `lr:${lr.ok ? 1 : 0}:${lr.appliedAt || ''}:${lr.sourceRevision || 0}` : '0',
+      lr ? `lr:${lr.ok ? 1 : 0}:${lr.appliedAt || ''}:${lr.sourceRevision || 0}:${(lr.failedPlugins || []).length}` : '0',
     ].join('|');
   }
 
@@ -151,6 +152,10 @@ export function createSyncCoordinator({
           dryRun: Boolean(data?.dryRun),
           installMarketplace: Boolean(data?.installMarketplace),
         });
+        return { ok: true, result, sync: result.status };
+      }
+      case 'dismissPending': {
+        const result = engine.dismissPendingCold();
         return { ok: true, result, sync: result.status };
       }
       case 'installMarketplace': {

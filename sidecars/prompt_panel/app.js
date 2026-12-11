@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.4.1';
+  const PANEL_CTRL_VERSION = '2.4.2';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -1501,6 +1501,7 @@
       const applyColdBtn = $('sync-apply-cold-btn');
       applyColdBtn.textContent = hasColdFileOrCfg ? '直接写入' : '立即补装插件';
       applyColdBtn.disabled = coldBtnBusy;
+      $('sync-dismiss-cold-btn').disabled = coldBtnBusy;
       const coldConfirmOpen = Boolean(showCold && hasColdFileOrCfg && ui.activeTab === 'maint' && isConfirmOpen('syncColdRestart'));
       setCollapse($('sync-cold-restart-confirm-wrap'), coldConfirmOpen, restartApplyBtn);
       $('sync-cold-restart-confirm-btn').disabled = Boolean(coldBtnBusy || !ui.confirmArmed);
@@ -1539,19 +1540,30 @@
           if (cfgCount > 0) bits.push(`合并 ${cfgCount} 项配置`);
           if ((lr.appliedFiles?.length || 0) > 0) bits.push(`写入 ${lr.appliedFiles.length} 个锁定文件`);
           if ((lr.installedPlugins?.length || 0) > 0) bits.push(`补装 ${lr.installedPlugins.length} 个插件`);
+          if ((lr.failedPlugins?.length || 0) > 0) {
+            const firstFail = lr.failedPlugins[0];
+            bits.push(`${lr.failedPlugins.length} 个插件未装（${firstFail?.id || ''}${firstFail?.error ? `: ${firstFail.error}` : ''}）`);
+          }
           coldReceiptMsg = `✓ 已冷态应用 v${lr.sourceRevision || s.lastRevision}（${bits.join('、') || '配置已就绪'}）`;
         }
       }
+
+      const skippedList = Array.isArray(s.skippedPlugins) ? s.skippedPlugins : [];
+      const skippedNote =
+        skippedList.length > 0
+          ? ` · 已跳过 ${skippedList.length} 个本机二进制/外部路径插件（${skippedList.map((x) => x.id).join('、')}）`
+          : '';
 
       $('sync-diag-line').textContent =
         ui.syncStatusMsg ||
         s.lastError ||
         (s.pendingDirty
           ? '检测到本地变更，将在 15 秒后防抖推送（关闭客户端时也会自动收尾推送）'
-          : coldReceiptMsg ||
-            (s.lastSyncAt > 0
-              ? `上次同步：${new Date(s.lastSyncAt).toLocaleString()} · 退出自动收尾 · 保留 20 代快照`
-              : '开启后自动同步规则、技能、预设与自研插件，零模型 Token 消耗'));
+          : coldReceiptMsg
+            ? `${coldReceiptMsg}${skippedNote}`
+            : s.lastSyncAt > 0
+              ? `上次同步：${new Date(s.lastSyncAt).toLocaleString()} · 退出自动收尾 · 保留 20 代快照${skippedNote}`
+              : '开启后自动同步规则、技能、预设与可移植自研插件，零模型 Token 消耗');
     }
 
     async function runSyncAction(payload, okToast = '') {
@@ -2523,6 +2535,10 @@
       if (res?.syncResult?.result?.missingMarketplace?.length > 0) {
         toast(`尚有 ${res.syncResult.result.missingMarketplace.length} 个官方插件可点击「立即补装插件」补齐`, 'info');
       }
+    });
+    $('sync-dismiss-cold-btn').addEventListener('click', () => {
+      resetConfirms();
+      void runSyncAction({ op: 'dismissPending' }, '已忽略本次冷态暂存提醒');
     });
     $('cn-translate-agy-refresh').addEventListener('click', () => {
       ui.agyStatusMsg = '';

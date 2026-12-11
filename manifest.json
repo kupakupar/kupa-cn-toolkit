@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.4.1",
-  "tag": "v2.4.1",
-  "publishedAt": "2026-12-11T07:03:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.1/kupa-cn-toolkit-v2.4.1.zip",
-  "sha256": "d367538ef4c46b3dcbd294c5f8fca511dd62432f4aac55aecd7c20ba7e08f7c1",
-  "size": 812892,
+  "version": "2.4.2",
+  "tag": "v2.4.2",
+  "publishedAt": "2026-12-11T07:20:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.2/kupa-cn-toolkit-v2.4.2.zip",
+  "sha256": "16b9474f9f09802e422775e5a1a854fe793f0458d201e757bccf24597c05bc30",
+  "size": 816256,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.4.1：① 官方左侧栏全屏工作台正式上线（零 npm 依赖 MCP App，支持 com.google.antigravity/ui global 左侧栏「插件」常驻入口，复用 Authenticated Loopback Bridge 零重复业务逻辑）；② 全屏桌面工作台视觉重制：新增顶部 4 卡片实时 KPI 概览（桌面增强 / 本地翻译小模型 / 今日用量与缓存命中 / 跨机云同步状态）、1180px 对称双列功能卡片与独立防拉伸展开抽屉、方形 12 周用量热力图与堆叠工具区；③ 右上角标题栏 Logo 悬浮入口改为默认关闭（保持原生标题栏清爽，可在「维护」页随时按需开启），关闭时跳过悬浮窗预加载且不影响思考译中冷启动；④ 快捷提示词预设新增 6 点拖动手柄自定义排序（Shadow DOM 指针拖动 + 蓝色插入线指示 + 边缘自动滚动 + 跨置顶边界自动同步，点击填入或编辑后保持自定义顺序不跳序，弹层拓宽增高至 400×560px）。"
+  "changelog": "Kupa CN Toolkit v2.4.2（跨机云同步关键稳定性修复）：① 修复「重启并应用」在 Electron Sidecar 环境下缺少 ELECTRON_RUN_AS_NODE=1 导致冷态应用脚本未执行的根因（Windows/macOS/Linux 统一隔离环境变量、延长优雅关窗等待至 20 秒并写入超时失败回执）；② 修复已禁用的官方市场插件（enabled: false）反复卡在「待冷态应用」的死循环，同时阻止向副机 config.json 写入未安装插件的假开关；③ 新增自研插件可移植性检测，自动跳过依赖未同步原生二进制（.exe/.dll 等）或本机外部绝对路径的插件，补齐可移植插件 mcp_config.json 的 ${HOME} 归一化与密钥加密，并在副机下次拉取时自动安全清理旧版遗留的残缺插件空壳（严防误删本机真实原生插件）；④ 面板暂存提示栏新增「忽略」按钮，并明确展示失败插件原因与已跳过的本机插件清单。"
 }

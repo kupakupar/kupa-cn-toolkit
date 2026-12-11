@@ -294,7 +294,8 @@ try {
   assert.equal(pull1.revision, 1);
   assert.equal(pull1.secretsVaultLocked, false);
   assert.equal(pull1.stagedPending, true);
-  assert.equal(pull1.missingMarketplace.length, 2);
+  assert.equal(pull1.missingMarketplace.length, 1, '已禁用的官方插件 cloudflare 不应进入待装清单');
+  assert.equal(pull1.missingMarketplace[0].id, 'chrome-devtools-plugin');
 
   // Verify hot assets landed & ${HOME} expanded & secrets hydrated while keeping local cdpPort
   assert.equal(fs.readFileSync(path.join(secondary.roots.geminiDir, 'GEMINI.md'), 'utf8'), '# 全局规则\n- 保持中文\n');
@@ -640,7 +641,14 @@ try {
     const coldIdx = payload.innerScript.indexOf('$cfg.coldApply.scriptPath');
     const startIdx = payload.innerScript.indexOf('Start-Process -FilePath $exePath');
     assert.ok(stopIdx > 0 && coldIdx > stopIdx && startIdx > coldIdx, '冷态应用必须严格位于客户端完全退出之后、重新启动之前');
-    assert.ok(payload.innerScript.includes('& ([string]$cfg.coldApply.nodeExe) @coldArgs'), '必须使用数组 splatting 安全执行 Node，避免含空格路径拆参');
+    const execColdIdx = payload.innerScript.indexOf('& ([string]$cfg.coldApply.nodeExe) @coldArgs');
+    assert.ok(execColdIdx > coldIdx, '必须使用数组 splatting 安全执行 Node，避免含空格路径拆参');
+    const runAsNodeSetIdx = payload.innerScript.indexOf('$env:ELECTRON_RUN_AS_NODE = "1"');
+    const runAsNodeClearIdx = payload.innerScript.indexOf('Remove-Item Env:ELECTRON_RUN_AS_NODE');
+    assert.ok(
+      runAsNodeSetIdx > stopIdx && runAsNodeSetIdx < execColdIdx && runAsNodeClearIdx > execColdIdx && runAsNodeClearIdx < startIdx,
+      '必须仅在冷态应用脚本期间启用 ELECTRON_RUN_AS_NODE=1，并在重启 GUI 前清除'
+    );
 
     // Controller restartApplyCold & installMarketplace guard tests
     const ctrlHost = makeFakeHome('host-ctrl-p2');
@@ -816,6 +824,168 @@ try {
     rCoord.stop();
   }
   console.log('Test 8 (Phase 2 退出收尾推送、零网络快跳、超时兜底与 cdp.restart 联动) PASSED');
+
+  // -------------------------------------------------------------------------
+  // 9. Regression: Plugin Portability Gate, Plugin MCP ${HOME}, Husk Auto-Heal, Phantom Stub Guard & Real Electron Node Cold-Apply
+  // -------------------------------------------------------------------------
+  {
+    const pHost = makeFakeHome('host-port-primary');
+    const sHost = makeFakeHome('host-port-secondary');
+    const portCloud = path.join(tmpRoot, 'cloud-portability');
+
+    // Primary config has uninstalled plugin 'agy-fast' disabled & 'cloudflare' disabled
+    writeFile(
+      path.join(pHost.roots.configDir, 'config.json'),
+      JSON.stringify({
+        userSettings: { permissionPreset: 'review' },
+        plugins: {
+          'agy-fast': { enabled: false },
+          'broken-exe': { enabled: true },
+          'ext-path': { enabled: true },
+          'portable-mcp': { enabled: true },
+        },
+      }, null, 2)
+    );
+    // 1) Non-portable native binary plugin (like agyrs / phantom-win)
+    writeFile(path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'plugin.json'), '{"name":"broken-exe"}\n');
+    writeFile(path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.exe'), 'MZ-exe');
+    writeFile(
+      path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'mcp_config.json'),
+      JSON.stringify({
+        mcpServers: {
+          broken: { command: path.join(pHost.roots.configDir, 'plugins', 'broken-exe', 'bin', 'tool.exe') },
+        },
+      })
+    );
+    // 2) Non-portable external machine-local path plugin (like colab-gpu-hub pointing to E:\...)
+    writeFile(path.join(pHost.roots.configDir, 'plugins', 'ext-path', 'plugin.json'), '{"name":"ext-path"}\n');
+    writeFile(
+      path.join(pHost.roots.configDir, 'plugins', 'ext-path', 'mcp_config.json'),
+      JSON.stringify({
+        mcpServers: {
+          ext: {
+            command: 'node',
+            args: [path.join(tmpRoot, 'outside-workspace', 'server.mjs')],
+          },
+        },
+      })
+    );
+    // 3) Truly portable pure-JS MCP plugin with ${HOME} path & secret
+    writeFile(path.join(pHost.roots.configDir, 'plugins', 'portable-mcp', 'plugin.json'), '{"name":"portable-mcp"}\n');
+    writeFile(path.join(pHost.roots.configDir, 'plugins', 'portable-mcp', 'server.mjs'), 'console.log("portable");\n');
+    writeFile(
+      path.join(pHost.roots.configDir, 'plugins', 'portable-mcp', 'mcp_config.json'),
+      JSON.stringify({
+        mcpServers: {
+          pm: {
+            command: 'node',
+            args: [path.join(pHost.roots.configDir, 'plugins', 'portable-mcp', 'server.mjs')],
+            env: { PLUGIN_API_KEY: 'sk-plugin-portable-secret-123456' },
+          },
+        },
+      })
+    );
+
+    const b = collectLocalSyncBundle({ homeDir: pHost.homeDir, dataDir: pHost.roots.dataDir, passphrase: 'port-pass-123' });
+    assert.equal(b.files['plugins/broken-exe/mcp_config.json'], undefined, '原生二进制插件不得同步残缺空壳');
+    assert.equal(b.files['plugins/ext-path/mcp_config.json'], undefined, '引用外部绝对路径的插件不得同步残缺空壳');
+    assert.ok(b.files['plugins/portable-mcp/mcp_config.json'], '可移植纯脚本插件必须正常同步');
+    assert.ok(b.files['plugins/portable-mcp/mcp_config.json'].content.includes('${HOME}'), '插件 mcp_config.json 必须归一化 ${HOME}');
+    assert.equal(b.files['plugins/portable-mcp/mcp_config.json'].content.includes('sk-plugin-portable-secret'), false);
+    assert.deepEqual(b.skippedPlugins.map((x) => x.id).sort(), ['broken-exe', 'ext-path']);
+
+    // Simulate Secondary already having a stale broken husk from an older v36 pull + a genuinely installed native plugin
+    const staleMcpText = JSON.stringify({ mcpServers: { broken: { command: 'C:\\Old\\tool.exe' } } });
+    const stalePlugText = '{"name":"broken-exe"}\n';
+    writeFile(path.join(sHost.roots.configDir, 'plugins', 'broken-exe', 'plugin.json'), stalePlugText);
+    writeFile(path.join(sHost.roots.configDir, 'plugins', 'broken-exe', 'mcp_config.json'), staleMcpText);
+    // Also a natively installed plugin on secondary WITH its own real .exe -> must NOT be deleted even if listed in lastFileIndex!
+    writeFile(path.join(sHost.roots.configDir, 'plugins', 'native-local', 'plugin.json'), '{"name":"native-local"}\n');
+    writeFile(path.join(sHost.roots.configDir, 'plugins', 'native-local', 'bin', 'real.exe'), 'MZ-real');
+    writeFile(
+      path.join(sHost.roots.configDir, 'config.json'),
+      JSON.stringify({ userSettings: { permissionPreset: 'ask' }, plugins: {} }, null, 2)
+    );
+
+    const pEng = createSyncEngine({ homeDir: pHost.homeDir, dataDir: pHost.roots.dataDir, credOpts: { useOsStore: false } });
+    pEng.configure({ enabled: true, backend: 'local', role: 'primary', localDir: portCloud, passphrase: 'port-pass-123', autoWatch: false });
+    await pEng.push();
+
+    const { sha256Hex } = await import('../lib/sync-crypto.mjs');
+    const sEng = createSyncEngine({ homeDir: sHost.homeDir, dataDir: sHost.roots.dataDir, credOpts: { useOsStore: false } });
+    sEng.configure({ enabled: true, backend: 'local', role: 'secondary', localDir: portCloud, passphrase: 'port-pass-123', autoWatch: false });
+    // Seed secondary sync-state.json as if it had previously pulled the old v36 broken husk
+    const sStatePath = path.join(sHost.roots.dataDir, 'sync-state.json');
+    const sStateObj = JSON.parse(fs.readFileSync(sStatePath, 'utf8'));
+    sStateObj.pullFirstCompleted = true;
+    sStateObj.lastRevision = 0;
+    sStateObj.lastFileIndex = {
+      'plugins/broken-exe/plugin.json': { sha256: sha256Hex(stalePlugText), size: stalePlugText.length },
+      'plugins/broken-exe/mcp_config.json': { sha256: sha256Hex(staleMcpText), size: staleMcpText.length },
+      'plugins/native-local/plugin.json': { sha256: sha256Hex('{"name":"native-local"}\n'), size: 24 },
+    };
+    fs.writeFileSync(sStatePath, JSON.stringify(sStateObj, null, 2));
+    sEng.stop();
+
+    const sEng2 = createSyncEngine({ homeDir: sHost.homeDir, dataDir: sHost.roots.dataDir, credOpts: { useOsStore: false } });
+    const pullRes = await sEng2.pull({ force: true });
+    assert.equal(pullRes.ok, true);
+    assert.equal(fs.existsSync(path.join(sHost.roots.configDir, 'plugins', 'broken-exe')), false, '拉取新版后应自动清理副机遗留的残缺插件空壳目录');
+    assert.equal(fs.existsSync(path.join(sHost.roots.configDir, 'plugins', 'native-local', 'plugin.json')), true, '副机本机真实安装的原生二进制插件绝不得误删');
+
+    // Portable plugin MCP expanded to secondary home & secret hydrated
+    const secPortMcp = JSON.parse(fs.readFileSync(path.join(sHost.roots.configDir, 'plugins', 'portable-mcp', 'mcp_config.json'), 'utf8'));
+    assert.equal(secPortMcp.mcpServers.pm.args[0], path.join(sHost.roots.configDir, 'plugins', 'portable-mcp', 'server.mjs'));
+    assert.equal(secPortMcp.mcpServers.pm.env.PLUGIN_API_KEY, 'sk-plugin-portable-secret-123456');
+
+    // Cold apply must NOT create phantom stubs for uninstalled plugins (agy-fast, broken-exe, ext-path), but DOES sync portable-mcp
+    const coldApplied = sEng2.applyPendingCold();
+    assert.equal(coldApplied.ok, true);
+    const sCfg = JSON.parse(fs.readFileSync(path.join(sHost.roots.configDir, 'config.json'), 'utf8'));
+    assert.equal(sCfg.plugins['agy-fast'], undefined, '未安装的插件不得写入假开关到 config.json');
+    assert.equal(sCfg.plugins['broken-exe'], undefined, '已跳过的不可移植插件不得写入假开关');
+    assert.equal(sCfg.plugins['portable-mcp']?.enabled, true, '已落盘的可移植插件应同步其启用状态');
+
+    // Dismiss pending works cleanly
+    stageColdChanges({
+      dataDir: sHost.roots.dataDir,
+      sourceRevision: 1,
+      sourceSnapshotId: 'r0001',
+      marketplacePlugins: [{ id: 'gdocs', installedFrom: 'gdocs@antigravity-plugins-official', enabled: true }],
+    });
+    assert.equal(sEng2.getStatus().pendingCold.hasPending, true);
+    sEng2.dismissPendingCold();
+    assert.equal(sEng2.getStatus().pendingCold.hasPending, false);
+
+    // Real Electron ELECTRON_RUN_AS_NODE=1 execution proof if Antigravity.exe is installed locally
+    const agyExe = cdpLauncher.resolveAntigravityExecutable();
+    if (process.platform === 'win32' && agyExe.exists) {
+      stageColdChanges({
+        dataDir: sHost.roots.dataDir,
+        sourceRevision: 2,
+        sourceSnapshotId: 'r0002-electron-test',
+        coldConfig: { userSettings: { permissionPreset: 'auto' }, pluginEnabled: {} },
+      });
+      const realElectronRun = spawnSync(
+        agyExe.exePath,
+        [path.join(PLUGIN_ROOT, 'lib', 'sync-cold-apply.mjs'), 'apply', '--data-dir', sHost.roots.dataDir, '--home', sHost.homeDir],
+        {
+          encoding: 'utf8',
+          timeout: 15_000,
+          windowsHide: true,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        }
+      );
+      assert.equal(realElectronRun.status, 0, `Antigravity.exe 在 ELECTRON_RUN_AS_NODE=1 下执行冷态脚本失败: ${realElectronRun.stderr}`);
+      assert.equal(getPendingColdApplySummary(sHost.roots.dataDir).hasPending, false);
+      const afterElectronCfg = JSON.parse(fs.readFileSync(path.join(sHost.roots.configDir, 'config.json'), 'utf8'));
+      assert.equal(afterElectronCfg.userSettings.permissionPreset, 'auto');
+    }
+
+    pEng.stop();
+    sEng2.stop();
+  }
+  console.log('Test 9 (插件可移植门禁、MCP路径归一化、副机残缺空壳自愈、假开关防护与真实Electron冷态执行) PASSED');
 
   console.log('\nALL CLOUD SYNC PHASE 1 + PHASE 2 TESTS PASSED!');
 } finally {
