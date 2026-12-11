@@ -42,8 +42,7 @@
       confirmBrainToken: '',
       confirmArmTimer: null,
       confirmArmed: true,
-      checkingRelease: false,
-      applyingRelease: false,
+      releasePhase: 'idle', // 'idle' | 'checking' | 'applying'
       dismissedReleaseVersion: '',
       usageData: null,
       usageLoadedAt: 0,
@@ -57,30 +56,22 @@
       lastExportedFile: null,
       activeConversationId: '',
       selectedExportConvId: '',
-      translatingHistoryTitles: false,
+      titlePhase: 'idle', // 'idle' | 'scanning' | 'translating' | 'justDone'
       titleProgressText: '',
-      titleJustDone: false,
       titleDoneTimer: null,
-      rescanningTitles: false,
       predictModels: null,
       predictModelsLoadedAt: 0,
       predictModelsLoading: false,
-      translatePanelOpen: false,
-      titleEnginePanelOpen: false,
+      openDrawer: '', // '' | 'translate' | 'titleEngine' | 'syncSnapshots'
       translateAgyModels: null,
       translateAgyLoadedAt: 0,
       translateAgyLoading: false,
       translateAgyError: '',
       customModels: [],
-      customModelsFetching: false,
-      customTesting: false,
-      agyTesting: false,
-      localTesting: false,
-      localRemoving: false,
+      translateOp: 'idle', // 'idle' | 'fetchingCustom' | 'testingCustom' | 'testingAgy' | 'testingLocal' | 'removingLocal'
       localPollTimer: null,
       localStatusMsg: '',
       syncBusy: false,
-      syncSnapshotsOpen: false,
       syncSnapshots: [],
       syncFormDirty: false,
       syncHydratedSig: '',
@@ -913,8 +904,8 @@
       const confirmRestartBtn = $('release-confirm-restart-btn');
       const checkBtn = $('release-check-btn');
 
-      const checking = Boolean(ui.checkingRelease || rel?.checking);
-      const applying = Boolean(ui.applyingRelease || rel?.applying);
+      const checking = Boolean(ui.releasePhase === 'checking' || rel?.checking);
+      const applying = Boolean(ui.releasePhase === 'applying' || rel?.applying);
       if (checkBtn) {
         checkBtn.disabled = Boolean(checking || applying || ui.busyAction);
         setHtmlIfChanged(checkBtn, checking ? 'checking' : 'idle', checking ? `${SPINNER_HTML}<span>检查中…</span>` : '检查更新');
@@ -1137,15 +1128,15 @@
       $('cn-auto-title').checked = st.autoChineseTitle !== false;
       const titleStats = d.cnTitleStats || {};
       const pendingTitleCount = Number(titleStats.pendingEnglishCount || 0);
-      const titleBusy = Boolean(ui.translatingHistoryTitles || titleStats.translating);
+      const titleBusy = Boolean(ui.titlePhase === 'translating' || titleStats.translating);
 
-      const showHistoryBanner = Boolean(titleBusy || ui.titleJustDone || pendingTitleCount > 0);
+      const showHistoryBanner = Boolean(titleBusy || ui.titlePhase === 'justDone' || pendingTitleCount > 0);
       setCollapse($('cn-title-history-wrap'), showHistoryBanner);
       const quietMeta = $('cn-title-quiet-meta');
       quietMeta.classList.toggle('hidden', showHistoryBanner || !titleStats.metaReady);
       const rescanLink = $('cn-rescan-titles-link');
-      rescanLink.disabled = ui.rescanningTitles;
-      rescanLink.textContent = ui.rescanningTitles ? '检查中…' : '重检';
+      rescanLink.disabled = ui.titlePhase === 'scanning' || titleBusy;
+      rescanLink.textContent = ui.titlePhase === 'scanning' ? '检查中…' : '重检';
 
       const titleInfoEl = $('cn-title-history-info');
       const titleBtnEl = $('cn-translate-history-btn');
@@ -1153,7 +1144,7 @@
         titleInfoEl.textContent = ui.titleProgressText || '正在将英文历史标题译为中文…';
         setHtmlIfChanged(titleBtnEl, 'translating', `${SPINNER_HTML}<span>翻译中…</span>`);
         titleBtnEl.disabled = true;
-      } else if (ui.titleJustDone) {
+      } else if (ui.titlePhase === 'justDone') {
         titleInfoEl.textContent = '✓ 历史英文标题已全部译为中文';
         setHtmlIfChanged(titleBtnEl, 'done', '已完成');
         titleBtnEl.disabled = true;
@@ -1239,10 +1230,11 @@
 
       // 思考译中摘要 & 展开区
       $('cn-translate-engine-summary').textContent = `当前：${formatEngineShortLabel(eng, agyModel, customModel)}`;
+      const translateOpen = ui.openDrawer === 'translate';
       const cfgToggle = $('cn-translate-config-toggle');
-      cfgToggle.setAttribute('aria-expanded', ui.translatePanelOpen ? 'true' : 'false');
-      cfgToggle.textContent = ui.translatePanelOpen ? '收起设置' : '调整引擎';
-      setCollapse($('cn-translate-opts-wrap'), ui.translatePanelOpen);
+      cfgToggle.setAttribute('aria-expanded', translateOpen ? 'true' : 'false');
+      cfgToggle.textContent = translateOpen ? '收起设置' : '调整引擎';
+      setCollapse($('cn-translate-opts-wrap'), translateOpen);
 
       const seg = $('cn-translate-engine-seg');
       if (seg) seg.dataset.active = eng;
@@ -1289,12 +1281,13 @@
       lmDlBtn.textContent = lmDownloading ? `下载中 ${lmPct}%…` : '下载小模型 (56 MB)';
       const lmTestBtn = $('cn-local-mt-test-btn');
       lmTestBtn.classList.toggle('hidden', !lmReady || lmDownloading);
-      lmTestBtn.disabled = ui.localTesting || ui.localRemoving;
-      lmTestBtn.textContent = ui.localTesting ? '测试中…' : '测试';
+      const translateOpBusy = ui.translateOp !== 'idle';
+      lmTestBtn.disabled = translateOpBusy;
+      lmTestBtn.textContent = ui.translateOp === 'testingLocal' ? '测试中…' : '测试';
       const lmRmBtn = $('cn-local-mt-remove-btn');
       lmRmBtn.classList.toggle('hidden', !lmReady || lmDownloading);
-      lmRmBtn.disabled = ui.localTesting || ui.localRemoving;
-      lmRmBtn.textContent = ui.localRemoving ? '清理中…' : '清理';
+      lmRmBtn.disabled = translateOpBusy;
+      lmRmBtn.textContent = ui.translateOp === 'removingLocal' ? '清理中…' : '清理';
       const lmStatusEl = $('cn-translate-local-status');
       if (ui.localStatusMsg) {
         lmStatusEl.textContent = ui.localStatusMsg;
@@ -1320,8 +1313,8 @@
       renderAgyModelSelect($('cn-translate-agy-model'), agyModel, agyList);
       $('cn-translate-agy-refresh').disabled = ui.translateAgyLoading;
       $('cn-translate-agy-refresh').textContent = ui.translateAgyLoading ? '刷新中…' : '刷新模型';
-      $('cn-translate-agy-test').disabled = ui.agyTesting;
-      $('cn-translate-agy-test').textContent = ui.agyTesting ? '测试中…' : '测试';
+      $('cn-translate-agy-test').disabled = translateOpBusy;
+      $('cn-translate-agy-test').textContent = ui.translateOp === 'testingAgy' ? '测试中…' : '测试';
 
       const agyStatusEl = $('cn-translate-agy-status');
       if (ui.agyStatusMsg) {
@@ -1372,11 +1365,11 @@
         }
       }
 
-      $('cn-custom-fetch-models').disabled = ui.customModelsFetching;
-      $('cn-custom-fetch-models').textContent = ui.customModelsFetching ? '拉取中…' : '拉取模型';
-      $('cn-custom-save-btn').disabled = ui.customTesting;
-      $('cn-custom-test-btn').disabled = ui.customTesting;
-      $('cn-custom-test-btn').textContent = ui.customTesting ? '测试中…' : '保存并测试';
+      $('cn-custom-fetch-models').disabled = translateOpBusy;
+      $('cn-custom-fetch-models').textContent = ui.translateOp === 'fetchingCustom' ? '拉取中…' : '拉取模型';
+      $('cn-custom-save-btn').disabled = translateOpBusy;
+      $('cn-custom-test-btn').disabled = translateOpBusy;
+      $('cn-custom-test-btn').textContent = ui.translateOp === 'testingCustom' ? '测试中…' : '保存并测试';
       $('cn-translate-custom-status').textContent =
         ui.customStatusMsg ||
         (customUrl && customModel
@@ -1392,10 +1385,11 @@
         titleTagEl.textContent = formatEngineCompactLabel(titleEng, titleAgyModel, customModel);
         titleTagEl.title = `标题独立引擎：${formatEngineShortLabel(titleEng, titleAgyModel, customModel)}`;
       }
+      const titleEngineOpen = ui.openDrawer === 'titleEngine';
       const titleToggle = $('cn-title-engine-toggle');
-      titleToggle.setAttribute('aria-expanded', ui.titleEnginePanelOpen ? 'true' : 'false');
-      titleToggle.textContent = ui.titleEnginePanelOpen ? '收起' : '调整';
-      setCollapse($('cn-title-engine-wrap'), ui.titleEnginePanelOpen);
+      titleToggle.setAttribute('aria-expanded', titleEngineOpen ? 'true' : 'false');
+      titleToggle.textContent = titleEngineOpen ? '收起' : '调整';
+      setCollapse($('cn-title-engine-wrap'), titleEngineOpen);
 
       const titleEngSel = $('cn-title-engine-select');
       if (titleEngSel && titleEngSel.value !== titleEng) titleEngSel.value = titleEng;
@@ -1416,7 +1410,7 @@
                   : '尚未配置自定义 API，请在下方「思考过程展开自动译中 → 调整引擎」中配置并拉取模型'
                 : '使用免费在线翻译（高频批量补译时可能触发 429 限流）';
 
-      if ((ui.translatePanelOpen && eng === 'agy') || (ui.titleEnginePanelOpen && titleEng === 'agy')) {
+      if ((translateOpen && eng === 'agy') || (titleEngineOpen && titleEng === 'agy')) {
         void loadTranslateAgyModels();
       }
     }
@@ -1513,7 +1507,8 @@
       $('sync-push-btn').disabled = opDisabled;
       $('sync-pull-btn').disabled = opDisabled;
       $('sync-snapshots-toggle-btn').disabled = opDisabled;
-      $('sync-snapshots-toggle-btn').textContent = ui.syncSnapshotsOpen ? '收起快照' : '快照回滚';
+      const snapshotsOpen = ui.openDrawer === 'syncSnapshots';
+      $('sync-snapshots-toggle-btn').textContent = snapshotsOpen ? '收起快照' : '快照回滚';
 
       const pendingBlobCount = Number(pendingCold.pendingPluginBlobsCount || 0);
       const hasColdFileOrCfg = Boolean(pendingCold.hasColdConfig || pendingCold.lockedFileCount > 0 || pendingBlobCount > 0);
@@ -1543,9 +1538,9 @@
       setCollapse($('sync-cold-restart-confirm-wrap'), coldConfirmOpen, restartApplyBtn);
       $('sync-cold-restart-confirm-btn').disabled = Boolean(coldBtnBusy || !ui.confirmArmed);
 
-      setCollapse($('sync-snapshots-wrap'), Boolean(enabled && ui.syncSnapshotsOpen));
+      setCollapse($('sync-snapshots-wrap'), Boolean(enabled && snapshotsOpen));
       const snapListEl = $('sync-snapshots-list');
-      if (ui.syncSnapshotsOpen) {
+      if (snapshotsOpen) {
         const list = Array.isArray(ui.syncSnapshots) ? ui.syncSnapshots : [];
         const renderKey = list.map((x) => `${x.snapshotId}:${x.revision}`).join('|') || 'empty';
         if (list.length === 0) {
@@ -1760,8 +1755,8 @@
     }
 
     async function testLocalMtTranslate() {
-      if (destroyed || ui.localTesting) return;
-      ui.localTesting = true;
+      if (destroyed || ui.translateOp !== 'idle') return;
+      ui.translateOp = 'testingLocal';
       ui.localStatusMsg = '正在离线翻译测试…';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
@@ -1774,14 +1769,14 @@
         ui.localStatusMsg = `测试失败：${err.message}`;
         toast(`本地小模型测试失败：${err.message}`, 'error');
       } finally {
-        ui.localTesting = false;
+        if (ui.translateOp === 'testingLocal') ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
 
     async function removeLocalMtFiles() {
-      if (destroyed || ui.localRemoving) return;
-      ui.localRemoving = true;
+      if (destroyed || ui.translateOp !== 'idle') return;
+      ui.translateOp = 'removingLocal';
       ui.localStatusMsg = '正在清理本地模型文件…';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
@@ -1795,7 +1790,7 @@
         ui.localStatusMsg = `清理失败：${err.message}`;
         toast(`清理失败：${err.message}`, 'error');
       } finally {
-        ui.localRemoving = false;
+        if (ui.translateOp === 'removingLocal') ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
@@ -1822,7 +1817,7 @@
     }
 
     async function fetchCustomTranslateModels() {
-      if (destroyed || ui.customModelsFetching) return;
+      if (destroyed || ui.translateOp !== 'idle') return;
       const baseUrl = String($('cn-custom-base-url').value || '').trim();
       const apiKey = String($('cn-custom-api-key').value || '').trim();
       if (!baseUrl) {
@@ -1830,7 +1825,7 @@
         $('cn-custom-base-url').focus();
         return;
       }
-      ui.customModelsFetching = true;
+      ui.translateOp = 'fetchingCustom';
       ui.customStatusMsg = '正在拉取真实可用模型列表…';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
@@ -1856,13 +1851,13 @@
         ui.customStatusMsg = `拉取模型失败：${err.message}`;
         toast(ui.customStatusMsg, 'error');
       } finally {
-        ui.customModelsFetching = false;
+        if (ui.translateOp === 'fetchingCustom') ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
 
     async function saveCustomTranslateSettings({ runTest = false } = {}) {
-      if (destroyed || ui.customTesting) return;
+      if (destroyed || ui.translateOp !== 'idle') return;
       const baseUrl = String($('cn-custom-base-url').value || '').trim();
       const apiKey = String($('cn-custom-api-key').value || '').trim();
       const customModel = String($('cn-custom-model-input').value || '').trim();
@@ -1875,7 +1870,7 @@
         toast('请先点击「拉取模型」并选择真实可用模型', 'warn');
         return;
       }
-      ui.customTesting = true;
+      ui.translateOp = 'testingCustom';
       ui.customStatusMsg = runTest ? '正在保存并测试连通…' : '正在保存配置…';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
@@ -1903,15 +1898,15 @@
         ui.customStatusMsg = `测试失败：${err.message}`;
         toast(`自定义翻译测试失败：${err.message}`, 'error');
       } finally {
-        ui.customTesting = false;
+        if (ui.translateOp === 'testingCustom') ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
 
     async function testAgyTranslateConfig() {
-      if (destroyed || ui.agyTesting) return;
+      if (destroyed || ui.translateOp !== 'idle') return;
       const model = String($('cn-translate-agy-model').value || 'auto').trim() || 'auto';
-      ui.agyTesting = true;
+      ui.translateOp = 'testingAgy';
       ui.agyStatusMsg = '正在通过官方 agy CLI 测试翻译（首次启动约 3~5 秒）…';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
@@ -1925,7 +1920,7 @@
         ui.agyStatusMsg = `测试失败：${err.message}`;
         toast(`官方 agy 测试失败：${err.message}`, 'error');
       } finally {
-        ui.agyTesting = false;
+        if (ui.translateOp === 'testingAgy') ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       }
     }
@@ -2133,8 +2128,8 @@
 
     // ---------- 版本更新横幅事件 ----------
     $('release-check-btn').addEventListener('click', async () => {
-      if (ui.checkingRelease || ui.applyingRelease || ui.busyAction) return;
-      ui.checkingRelease = true;
+      if (ui.releasePhase !== 'idle' || ui.busyAction) return;
+      ui.releasePhase = 'checking';
       renderClientView();
       const mutEpoch = beginStateMutation();
       try {
@@ -2155,7 +2150,7 @@
       } catch (err) {
         toast(`检查更新失败：${err.message}`, 'error');
       } finally {
-        ui.checkingRelease = false;
+        if (ui.releasePhase === 'checking') ui.releasePhase = 'idle';
         if (ui.data) renderAll();
       }
     });
@@ -2176,8 +2171,8 @@
         renderClientView();
         return;
       }
-      if (ui.applyingRelease || ui.busyAction) return;
-      ui.applyingRelease = true;
+      if (ui.releasePhase !== 'idle' || ui.busyAction) return;
+      ui.releasePhase = 'applying';
       ui.busyAction = 'releaseApply';
       renderClientView();
       const mutEpoch = beginStateMutation();
@@ -2196,7 +2191,7 @@
       } catch (err) {
         toast(`自动更新失败：${err.message}`, 'error');
       } finally {
-        ui.applyingRelease = false;
+        if (ui.releasePhase === 'applying') ui.releasePhase = 'idle';
         ui.busyAction = '';
         if (ui.data) renderAll();
       }
@@ -2374,8 +2369,9 @@
     );
 
     async function runHistoryTitleRescanOnly() {
-      if (ui.translatingHistoryTitles || ui.rescanningTitles) return;
-      ui.rescanningTitles = true;
+      if (ui.titlePhase === 'translating' || ui.titlePhase === 'scanning') return;
+      clearTimeout(ui.titleDoneTimer);
+      ui.titlePhase = 'scanning';
       if (ui.data) renderClientView();
       const mutEpoch = beginStateMutation();
       try {
@@ -2388,14 +2384,15 @@
       } catch (err) {
         toast(`检查历史标题失败：${err.message}`, 'error');
       } finally {
-        ui.rescanningTitles = false;
+        if (ui.titlePhase === 'scanning') ui.titlePhase = 'idle';
         if (ui.data) renderAll();
       }
     }
 
     async function runHistoryTitleTranslate() {
-      if (ui.translatingHistoryTitles || ui.rescanningTitles) return;
-      ui.translatingHistoryTitles = true;
+      if (ui.titlePhase === 'translating' || ui.titlePhase === 'scanning') return;
+      clearTimeout(ui.titleDoneTimer);
+      ui.titlePhase = 'translating';
       ui.titleProgressText = '正在启动历史标题批量翻译…';
       if (ui.data) renderClientView();
       const mutEpoch = beginStateMutation();
@@ -2449,11 +2446,11 @@
           if (hr.failed > 0) parts.push(`${hr.failed} 条写回失败`);
           toast(parts.join('，'), hr.failed > 0 ? 'warn' : 'success');
           if ((hr.remaining || 0) === 0 && (hr.translated || 0) > 0) {
-            ui.titleJustDone = true;
+            ui.titlePhase = 'justDone';
             clearTimeout(ui.titleDoneTimer);
             ui.titleDoneTimer = setTimeout(() => {
               if (destroyed) return;
-              ui.titleJustDone = false;
+              if (ui.titlePhase === 'justDone') ui.titlePhase = 'idle';
               if (ui.data) renderClientView();
             }, 950);
           }
@@ -2461,7 +2458,7 @@
       } catch (err) {
         toast(`历史标题翻译失败：${err.message}`, 'error');
       } finally {
-        ui.translatingHistoryTitles = false;
+        if (ui.titlePhase === 'translating') ui.titlePhase = 'idle';
         ui.titleProgressText = '';
         if (ui.data) renderAll();
       }
@@ -2514,7 +2511,7 @@
     $('cn-translate-config-toggle').addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      ui.translatePanelOpen = !ui.translatePanelOpen;
+      ui.openDrawer = ui.openDrawer === 'translate' ? '' : 'translate';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
     });
     for (const [id, eng, label] of [
@@ -2621,8 +2618,8 @@
       }
     });
     $('sync-snapshots-toggle-btn').addEventListener('click', async () => {
-      ui.syncSnapshotsOpen = !ui.syncSnapshotsOpen;
-      if (ui.syncSnapshotsOpen) {
+      ui.openDrawer = ui.openDrawer === 'syncSnapshots' ? '' : 'syncSnapshots';
+      if (ui.openDrawer === 'syncSnapshots') {
         await runSyncAction({ op: 'snapshots' });
       } else if (ui.data) {
         renderSyncCard(ui.data.sync || null);
@@ -2745,7 +2742,7 @@
     $('cn-title-engine-toggle').addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      ui.titleEnginePanelOpen = !ui.titleEnginePanelOpen;
+      ui.openDrawer = ui.openDrawer === 'titleEngine' ? '' : 'titleEngine';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
     });
     $('cn-title-engine-select').addEventListener('change', (e) => {
@@ -2759,12 +2756,12 @@
       };
       if (val === 'agy') void loadTranslateAgyModels();
       if (val === 'local' && !ui.data?.localMt?.ready) {
-        ui.translatePanelOpen = true;
+        ui.openDrawer = 'translate';
       }
       if (val === 'custom') {
         const st = ui.data?.cnToolkit?.state || {};
         if (!st.customTranslateBaseUrl || !st.customTranslateModel) {
-          ui.translatePanelOpen = true;
+          ui.openDrawer = 'translate';
         }
       }
       void saveCnSetting({ titleTranslateEngine: val }, `已切换对话标题引擎：${labels[val] || val}`);

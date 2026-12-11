@@ -247,7 +247,7 @@ try {
     assert.equal(indexHtmlSrc.includes('id="cn-title-history-info"'), true);
     assert.equal(indexHtmlSrc.includes('id="cn-translate-history-btn"'), true);
     assert.equal(appJsSrc.includes("'/api/cn/translate-history-titles'"), true);
-    assert.equal(appJsSrc.includes('translatingHistoryTitles'), true);
+    assert.equal(appJsSrc.includes("ui.titlePhase = 'translating'"), true);
   }
   console.log('Test 5 (宿主机路由、桥接白名单与控制面板契约校验) PASSED');
 
