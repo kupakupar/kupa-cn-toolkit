@@ -649,6 +649,23 @@ try {
       runAsNodeSetIdx > stopIdx && runAsNodeSetIdx < execColdIdx && runAsNodeClearIdx > execColdIdx && runAsNodeClearIdx < startIdx,
       '必须仅在冷态应用脚本期间启用 ELECTRON_RUN_AS_NODE=1，并在重启 GUI 前清除'
     );
+    assert.ok(
+      payload.innerScript.includes('if ($remainPids.Count -gt 0 -and $visibleAlive.Count -eq 0)') &&
+        payload.innerScript.includes('Stop-Process -Id $pidItem -Force'),
+      '可见窗口关闭后仅剩托盘常驻进程时必须安全清理以完成重启，且严禁在仍有可见窗口时强杀'
+    );
+    if (process.platform === 'win32') {
+      const psAstCheck = spawnSync(
+        'powershell',
+        [
+          '-NoProfile',
+          '-Command',
+          '$errs=$null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:KUPA_TEST_PS, [ref]$null, [ref]$errs); if ($errs -and $errs.Count -gt 0) { $errs | Out-String; exit 1 }',
+        ],
+        { encoding: 'utf8', windowsHide: true, env: { ...process.env, KUPA_TEST_PS: payload.innerScript } }
+      );
+      assert.equal(psAstCheck.status, 0, `Windows 重启脚本 PowerShell 语法错误: ${psAstCheck.stdout || psAstCheck.stderr}`);
+    }
 
     // Controller restartApplyCold & installMarketplace guard tests
     const ctrlHost = makeFakeHome('host-ctrl-p2');

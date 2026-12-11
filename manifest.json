@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.4.2",
-  "tag": "v2.4.2",
-  "publishedAt": "2026-12-11T07:20:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.2/kupa-cn-toolkit-v2.4.2.zip",
-  "sha256": "16b9474f9f09802e422775e5a1a854fe793f0458d201e757bccf24597c05bc30",
-  "size": 816256,
+  "version": "2.4.3",
+  "tag": "v2.4.3",
+  "publishedAt": "2026-12-11T07:29:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.3/kupa-cn-toolkit-v2.4.3.zip",
+  "sha256": "f4672d3a9a105b94b69bb34d537f6abf00f1c8fe5362fa9a0d562d2fa119765b",
+  "size": 816595,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.4.2（跨机云同步关键稳定性修复）：① 修复「重启并应用」在 Electron Sidecar 环境下缺少 ELECTRON_RUN_AS_NODE=1 导致冷态应用脚本未执行的根因（Windows/macOS/Linux 统一隔离环境变量、延长优雅关窗等待至 20 秒并写入超时失败回执）；② 修复已禁用的官方市场插件（enabled: false）反复卡在「待冷态应用」的死循环，同时阻止向副机 config.json 写入未安装插件的假开关；③ 新增自研插件可移植性检测，自动跳过依赖未同步原生二进制（.exe/.dll 等）或本机外部绝对路径的插件，补齐可移植插件 mcp_config.json 的 ${HOME} 归一化与密钥加密，并在副机下次拉取时自动安全清理旧版遗留的残缺插件空壳（严防误删本机真实原生插件）；④ 面板暂存提示栏新增「忽略」按钮，并明确展示失败插件原因与已跳过的本机插件清单。"
+  "changelog": "Kupa CN Toolkit v2.4.3：修复 Windows 下 Antigravity 关闭主窗口后退缩至系统托盘常驻、导致「重启客户端」与云同步「重启并应用」卡住超时的根因——改为两段式安全退出：先发 CloseMainWindow 优雅关窗（3.5 秒），确认全部可见窗口已关闭且仅剩无窗托盘常驻进程后缓冲 500ms 落盘并彻底结束残留托盘进程，再执行 ELECTRON_RUN_AS_NODE=1 冷态合并并自动拉起客户端（若仍有可见窗口未关闭则绝不强杀并写入失败回执）；同步在测试中固化 PowerShell AST 官方语法门禁。"
 }
