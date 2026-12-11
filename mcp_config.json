@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "kupa-cn-toolkit": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/mcp/app-server.mjs"],
+      "env": {
+        "KUPA_MCP_PLUGIN_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

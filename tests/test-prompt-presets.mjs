@@ -23,9 +23,11 @@ const {
   deletePromptPreset,
   listPromptPresets,
   markPromptPresetUsed,
+  reorderPromptPresets,
   savePromptPreset,
 } = await import(`file:///${PLUGIN_ROOT}/lib/prompt-presets.mjs`);
 const { createCdpBundleBuilder } = await import(`file:///${PLUGIN_ROOT}/lib/cdp-injector.mjs`);
+const { createSidecarController } = await import(`file:///${PLUGIN_ROOT}/sidecars/prompt_panel/controller.mjs`);
 const cnCore = require(path.join(PLUGIN_ROOT, 'lib/cn-core.cjs'));
 
 let passed = 0;
@@ -89,6 +91,79 @@ await test('prompt-presets.mjs 支持长段多行提示词原子持久化、置�
   assert.deepEqual(afterCorrupt.presets, []);
   const backups = fs.readdirSync(TEST_DATA_ROOT).filter((f) => f.includes('.corrupt.'));
   assert.ok(backups.length >= 1, '损坏的预设文件必须自动备份，避免静默丢失用户长文本');
+});
+
+await test('prompt-presets.mjs 支持自定义拖动排序持久化、使用/编辑不跳序与跨置顶边界同步', async () => {
+  const storeFile = path.join(TEST_DATA_ROOT, 'prompt-presets-reorder.json');
+  const created = [];
+  for (let i = 1; i <= 6; i++) {
+    const res = savePromptPreset({ name: `0${i}-测试预设`, content: `第 ${i} 条正文内容` }, { storeFile });
+    created.push(res.preset);
+  }
+
+  // 1. 按 1->6 自定义排序并持久化
+  const ids1to6 = created.map((p) => p.id);
+  const reordered = reorderPromptPresets({ orderedIds: ids1to6 }, { storeFile });
+  assert.equal(reordered.ok, true);
+  assert.deepEqual(
+    reordered.presets.map((p) => p.name),
+    ['01-测试预设', '02-测试预设', '03-测试预设', '04-测试预设', '05-测试预设', '06-测试预设']
+  );
+  assert.deepEqual(
+    reordered.presets.map((p) => p.sortOrder),
+    [0, 1, 2, 3, 4, 5]
+  );
+
+  // 2. 点击使用第 5 条或编辑第 3 条均不得打乱自定义顺序
+  markPromptPresetUsed({ id: ids1to6[4] }, { storeFile });
+  savePromptPreset({ id: ids1to6[2], name: '03-已微调', content: '更新后的第 3 条正文' }, { storeFile });
+  const afterUseAndEdit = listPromptPresets({ storeFile });
+  assert.deepEqual(
+    afterUseAndEdit.presets.map((p) => p.id),
+    ids1to6,
+    '使用与编辑已有自定义顺序的预设不得跳序'
+  );
+  assert.equal(afterUseAndEdit.presets[2].name, '03-已微调');
+
+  // 3. 置顶与跨置顶边界拖动自动同步 pinned 状态且无回弹
+  savePromptPreset({ id: ids1to6[0], name: '01-测试预设', content: '第 1 条正文内容', pinned: true }, { storeFile });
+  // 将未置顶的 04 拖到已置顶的 01 上方 -> 应自动置顶并排在第 0 位
+  const dragIntoPinned = reorderPromptPresets(
+    {
+      orderedIds: [ids1to6[3], ids1to6[0], ids1to6[1], ids1to6[2], ids1to6[4], ids1to6[5]],
+      draggedId: ids1to6[3],
+    },
+    { storeFile }
+  );
+  assert.equal(dragIntoPinned.presets[0].id, ids1to6[3]);
+  assert.equal(dragIntoPinned.presets[0].pinned, true, '拖入置顶区上方应自动置顶防止回弹');
+  assert.equal(dragIntoPinned.presets[1].id, ids1to6[0]);
+
+  // 将已置顶的 04 拖到未置顶的 02 与 03 之间 -> 应自动取消置顶并落在该位置
+  const dragOutOfPinned = reorderPromptPresets(
+    {
+      orderedIds: [ids1to6[0], ids1to6[1], ids1to6[3], ids1to6[2], ids1to6[4], ids1to6[5]],
+      draggedId: ids1to6[3],
+    },
+    { storeFile }
+  );
+  assert.equal(dragOutOfPinned.presets[2].id, ids1to6[3]);
+  assert.equal(dragOutOfPinned.presets[2].pinned, false, '拖出置顶区进入普通区应自动取消置顶防止回弹');
+
+  // 4. 传入部分 ID + 未知 ID 时不丢弃漏传条目；空列表报错
+  const partial = reorderPromptPresets({ orderedIds: [ids1to6[5], 'non_existent_id'] }, { storeFile });
+  assert.equal(partial.total, 6, '部分排序列表不得丢失未列出的预设');
+  assert.equal(partial.presets[1].id, ids1to6[5], '01 仍置顶排首位，06 应排在非置顶首位');
+  assert.throws(() => reorderPromptPresets({ orderedIds: [] }, { storeFile }), /缺少有效的预设排序列表/);
+
+  // 5. Controller 分发 promptPresets.reorder 动作
+  const ctrl = createSidecarController({
+    pluginRoot: PLUGIN_ROOT,
+    reorderPromptPresetsFn: (payload) => reorderPromptPresets(payload, { storeFile }),
+  });
+  const viaCtrl = await ctrl.handlePanelAction('promptPresets.reorder', { orderedIds: ids1to6 });
+  assert.equal(viaCtrl.ok, true);
+  assert.equal(viaCtrl.total, 6);
 });
 
 await test('cn-core.cjs 与 cdp-injector.mjs 正确支持 enablePromptPresets 开关裁剪', async () => {
@@ -271,6 +346,28 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
             if (action === 'promptPresets.use') {
               return { ok: true, data: { ok: true, presets: db.slice() } };
             }
+            if (action === 'promptPresets.reorder') {
+              const byId = new Map(db.map((x) => [x.id, x]));
+              const next = [];
+              const seen = new Set();
+              for (const id of (payload.orderedIds || [])) {
+                if (!seen.has(id) && byId.has(id)) {
+                  seen.add(id);
+                  const copy = Object.assign({}, byId.get(id));
+                  if (id === payload.draggedId && typeof payload.targetPinned === 'boolean') {
+                    copy.pinned = payload.targetPinned;
+                  }
+                  next.push(copy);
+                }
+              }
+              for (const item of db) {
+                if (!seen.has(item.id)) next.push(Object.assign({}, item));
+              }
+              next.forEach((item, idx) => { item.sortOrder = idx; });
+              db.length = 0;
+              db.push(...next);
+              return { ok: true, data: { ok: true, presets: db.slice(), total: db.length, maxPresets: 200 } };
+            }
             return { ok: true, data: {} };
           }
         };
@@ -381,10 +478,67 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
         const hugeCharsLabel = hugeCard ? (hugeCard.querySelector('.kp-item-chars')?.textContent || '') : '';
         const searchInput = sr.getElementById('kp-search-input');
         let tailSearchMatched = false;
+        let dragDisabledWhileSearching = false;
         if (searchInput) {
           searchInput.value = 'TAIL_UNIQUE_TOKEN_999';
           searchInput.dispatchEvent(new Event('input', { bubbles: true }));
           tailSearchMatched = Boolean(sr.querySelector('[data-kp-id="' + hugeId + '"]')) && !sr.querySelector('[data-kp-id="' + extra1Id + '"]');
+          const hWhileSearch = sr.querySelector('[data-kp-drag-handle]');
+          dragDisabledWhileSearching = Boolean(hWhileSearch && hWhileSearch.classList.contains('disabled'));
+          // 清空搜索以验证指针拖动排序
+          searchInput.value = '';
+          searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        // 4.6 真实指针拖动排序：把第 3 条拖到第 1 条上方，应触发 promptPresets.reorder、更新顺序且不误填入编辑器
+        const editorBeforeDrag = ed.innerText;
+        const cardsBeforeDrag = Array.from(sr.querySelectorAll('.kp-item[data-kp-id]'));
+        const idsBeforeDrag = cardsBeforeDrag.map((el) => el.getAttribute('data-kp-id'));
+        let draggedMovedToTop = false;
+        let reorderActionCalled = false;
+        let editorUnchangedAfterDrag = false;
+        if (cardsBeforeDrag.length >= 3) {
+          const srcCard = cardsBeforeDrag[2];
+          const srcId = srcCard.getAttribute('data-kp-id');
+          const srcHandle = srcCard.querySelector('[data-kp-drag-handle]');
+          const dstCard = cardsBeforeDrag[0];
+          const hRect = srcHandle.getBoundingClientRect();
+          const dRect = dstCard.getBoundingClientRect();
+          srcHandle.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              composed: true,
+              button: 0,
+              pointerId: 1,
+              clientX: hRect.left + hRect.width / 2,
+              clientY: hRect.top + hRect.height / 2,
+            })
+          );
+          window.dispatchEvent(
+            new PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 1,
+              clientX: hRect.left + hRect.width / 2,
+              clientY: dRect.top + 4,
+            })
+          );
+          window.dispatchEvent(
+            new PointerEvent('pointerup', {
+              bubbles: true,
+              pointerId: 1,
+              clientX: hRect.left + hRect.width / 2,
+              clientY: dRect.top + 4,
+            })
+          );
+          await sleep(100);
+          const idsAfterDrag = Array.from(sr.querySelectorAll('.kp-item[data-kp-id]')).map((el) =>
+            el.getAttribute('data-kp-id')
+          );
+          draggedMovedToTop = idsAfterDrag[0] === srcId && idsBeforeDrag[0] !== srcId;
+          reorderActionCalled = window.__presetActions.some(
+            (a) => a.action === 'promptPresets.reorder' && Array.isArray(a.payload?.orderedIds) && a.payload.orderedIds[0] === srcId
+          );
+          editorUnchangedAfterDrag = ed.innerText === editorBeforeDrag;
         }
         trigBtn.click(); // 收起弹层
         await sleep(200);
@@ -447,6 +601,10 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
           hugePreviewLen,
           hugeCharsLabel,
           tailSearchMatched,
+          dragDisabledWhileSearching,
+          draggedMovedToTop,
+          reorderActionCalled,
+          editorUnchangedAfterDrag,
           resizeBoxRectReads,
           compactAppliedViaRo,
           noiseQueryCount,
@@ -471,6 +629,10 @@ await test('真实 Chromium：模型按钮旁挂载、新建长段预设、点�
     assert.ok(r.hugePreviewLen > 0 && r.hugePreviewLen <= 161, `超长预设预览必须截断至 ≤161 字防 DOM 膨胀，实际 ${r.hugePreviewLen}`);
     assert.ok(r.hugeCharsLabel.includes('4221'), `字数标签仍应显示完整长度，实际 ${r.hugeCharsLabel}`);
     assert.equal(r.tailSearchMatched, true, '截断预览后搜索仍必须匹配长预设末尾关键词');
+    assert.equal(r.dragDisabledWhileSearching, true, '搜索过滤状态下应禁用拖动排序手柄');
+    assert.equal(r.draggedMovedToTop, true, '拖动第 3 条预设到顶部后列表顺序应立即更新');
+    assert.equal(r.reorderActionCalled, true, '拖动松手后必须调用 promptPresets.reorder 持久化顺序');
+    assert.equal(r.editorUnchangedAfterDrag, true, '拖动排序松手不得误触发填入输入框');
     assert.equal(r.resizeBoxRectReads, 0, '关闭弹层 resize 与 ResizeObserver 响应不得触发 getBoundingClientRect 强制回流');
     assert.equal(r.compactAppliedViaRo, true, 'ResizeObserver 应通过 contentRect.width 切换 compact 样式');
     assert.equal(r.noiseQueryCount, 0, 'contenteditable 与 .xterm 内部变更不得穿透触发 model-selector-trigger 扫描');

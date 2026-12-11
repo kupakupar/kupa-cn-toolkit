@@ -720,6 +720,7 @@ function makeMockState(overrides = {}) {
         bundledCnVersion: '2.37.0',
         writable: true,
         state: {
+          enableTopbarWidget: true,
           autoChineseTitle: true,
           autoTranslateThinking: true,
         },

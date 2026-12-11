@@ -26,8 +26,8 @@ const require = createRequire(import.meta.url);
 // Explicit runtime distribution whitelist — repo engineering directories
 // (tests/, scripts/, docs/, .github/, package.json, manifest.json, install.*)
 // are strictly excluded from Release ZIP packages.
-export const RUNTIME_ROOT_FILES = ['hooks.json', 'plugin.json', 'README.md'];
-export const RUNTIME_ROOT_DIRS = ['assets', 'desktop', 'hooks', 'lib', 'rules', 'sidecars', 'skills', 'vendor'];
+export const RUNTIME_ROOT_FILES = ['hooks.json', 'mcp_config.json', 'plugin.json', 'README.md'];
+export const RUNTIME_ROOT_DIRS = ['assets', 'desktop', 'hooks', 'lib', 'mcp', 'rules', 'sidecars', 'skills', 'vendor'];
 
 const FORBIDDEN_REL_PATTERNS = [
   /(?:^|\/)\.git(?:\/|$)/i,
@@ -234,8 +234,6 @@ export function runArchitectureGuard() {
     // Retired module anti-regression guard (v2.3.9 + v2.3.17 + v2.3.20 cleanup)
     for (const retired of [
       'lib/cdp-task-notify.js',
-      'mcp_config.json',
-      'mcp',
       'rules/fast-mcp-rule.md',
       'rules/pwsh-command-rule.md',
       'rules/clean-reply-rule.md',
@@ -249,6 +247,17 @@ export function runArchitectureGuard() {
     ]) {
       assert.ok(!fs.existsSync(path.join(REPO_ROOT, retired)), `已下线的废弃模块不得重新引入: ${retired}`);
     }
+
+    // Official MCP App global sidebar entrypoint contract guard
+    const mcpCfg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'mcp_config.json'), 'utf8'));
+    const kupaMcp = mcpCfg?.mcpServers?.['kupa-cn-toolkit'];
+    assert.ok(kupaMcp && Array.isArray(kupaMcp.args) && kupaMcp.args.some((a) => String(a).includes('mcp/app-server.mjs')), 'mcp_config.json 必须注册 ${PLUGIN_ROOT}/mcp/app-server.mjs');
+    const mcpSrvSrc = fs.readFileSync(path.join(REPO_ROOT, 'mcp/app-server.mjs'), 'utf8');
+    assert.ok(mcpSrvSrc.includes('ui://kupa-cn-toolkit/app.html') && mcpSrvSrc.includes('text/html;profile=mcp-app'), 'mcp/app-server.mjs 必须声明 ui:// MCP App 资源');
+    assert.ok(mcpSrvSrc.includes('com.google.antigravity/ui') && mcpSrvSrc.includes("type: 'global'"), 'mcp/app-server.mjs 必须声明左侧栏 global 入口');
+    assert.ok(mcpSrvSrc.includes("visibility: ['app']"), 'mcp/app-server.mjs 内部桥接工具必须仅对 App 可见');
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vendor/mcp-ext-apps/ext-apps-client.js')), '缺少 vendor/mcp-ext-apps/ext-apps-client.js');
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vendor/mcp-ext-apps/LICENSE.txt')), '缺少 vendor/mcp-ext-apps/LICENSE.txt');
 
     // Route A prompt-predictor security invariants: official agy CLI stream-json only, zero LS RPC, parity redaction
     const predBackendSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/prompt-predictor.mjs'), 'utf8');

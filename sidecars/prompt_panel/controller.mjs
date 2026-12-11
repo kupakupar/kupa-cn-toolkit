@@ -11,6 +11,7 @@ import {
   deletePromptPreset,
   listPromptPresets,
   markPromptPresetUsed,
+  reorderPromptPresets,
   savePromptPreset,
 } from '../../lib/prompt-presets.mjs';
 
@@ -141,6 +142,7 @@ export function createSidecarController({
   savePromptPresetFn = savePromptPreset,
   deletePromptPresetFn = deletePromptPreset,
   markPromptPresetUsedFn = markPromptPresetUsed,
+  reorderPromptPresetsFn = reorderPromptPresets,
 } = {}) {
   let cnStatusCache = { at: 0, value: null, desktopSummary: null };
   let cnStatusRev = 0;
@@ -501,6 +503,9 @@ export function createSidecarController({
       }
       case 'promptPresets.use': {
         return markPromptPresetUsedFn(data || {});
+      }
+      case 'promptPresets.reorder': {
+        return reorderPromptPresetsFn(data || {});
       }
       case 'prompt.predict': {
         if (!promptPredictor || typeof promptPredictor.predictNextPrompt !== 'function') {

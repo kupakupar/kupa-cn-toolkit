@@ -622,7 +622,7 @@ await test('cn-core.cjs 支持 enableCn/enableContextMonitor/enableFileReveal/en
     assert.equal(def.enableCn, true);
     assert.equal(def.enableContextMonitor, true);
     assert.equal(def.enableFileReveal, true);
-    assert.equal(def.enableTopbarWidget, true);
+    assert.equal(def.enableTopbarWidget, false);
     assert.equal(def.cdpPort, 0);
 
     cnCore.updateSettings({ enableCn: false, enableFileReveal: false, cdpPort: 9222 }, { dataDir: tmpData });

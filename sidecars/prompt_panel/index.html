@@ -28,9 +28,15 @@
     <header class="header shell-header">
       <div class="header-row">
         <div class="title-wrap">
+          <img id="mcp-brand-logo" class="mcp-brand-logo mcp-only" alt="Kupa CN Toolkit" width="36" height="36">
           <span id="status-dot" class="status-dot" aria-hidden="true"></span>
-          <h1 class="app-title">Kupa CN Toolkit</h1>
-          <button type="button" id="status-pill" class="status-pill status-pill-btn" title="查看桌面实时增强状态与维护">检查中</button>
+          <div class="title-stack">
+            <div class="title-line">
+              <h1 class="app-title">Kupa CN Toolkit</h1>
+              <button type="button" id="status-pill" class="status-pill status-pill-btn" title="查看桌面实时增强状态与维护">检查中</button>
+            </div>
+            <p id="mcp-brand-sub" class="mcp-brand-sub mcp-only">Antigravity 免改 App 中文增强与效率工作台</p>
+          </div>
         </div>
         <div class="header-tools">
           <div class="tab-seg" id="panel-tab-seg" data-active="features" role="tablist" aria-label="面板视图切换">
@@ -39,12 +45,36 @@
             <button type="button" id="tab-btn-tools" class="tab-seg-btn" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane-tools" data-panel-tab="tools">工具</button>
             <button type="button" id="tab-btn-maint" class="tab-seg-btn" role="tab" tabindex="-1" aria-selected="false" aria-controls="pane-maint" data-panel-tab="maint">维护</button>
           </div>
+          <button type="button" id="mcp-quick-refresh-btn" class="secondary-btn sm mcp-only" title="刷新所有模块状态与用量">刷新状态</button>
         </div>
       </div>
       <div id="client-meta" class="meta hidden">正在检查桌面环境…</div>
     </header>
 
     <main class="main">
+      <!-- 仅左侧栏 MCP App 全屏工作台展示的 4 卡实时状态总览 -->
+      <section id="mcp-kpi-strip" class="mcp-kpi-strip mcp-only" aria-label="运行状态总览">
+        <button type="button" id="mcp-kpi-desktop" class="mcp-kpi-card">
+          <span class="mcp-kpi-label">桌面实时增强</span>
+          <span id="mcp-kpi-desktop-val" class="mcp-kpi-val tabular-nums">检查中…</span>
+          <span id="mcp-kpi-desktop-sub" class="mcp-kpi-sub tabular-nums">免改原文件运行</span>
+        </button>
+        <button type="button" id="mcp-kpi-translate" class="mcp-kpi-card">
+          <span class="mcp-kpi-label">翻译与小模型</span>
+          <span id="mcp-kpi-translate-val" class="mcp-kpi-val">--</span>
+          <span id="mcp-kpi-translate-sub" class="mcp-kpi-sub">思考与标题自动译中</span>
+        </button>
+        <button type="button" id="mcp-kpi-usage" class="mcp-kpi-card">
+          <span class="mcp-kpi-label">今日用量与缓存</span>
+          <span id="mcp-kpi-usage-val" class="mcp-kpi-val tabular-nums">--</span>
+          <span id="mcp-kpi-usage-sub" class="mcp-kpi-sub tabular-nums">点击查看 12 周热力图</span>
+        </button>
+        <button type="button" id="mcp-kpi-sync" class="mcp-kpi-card">
+          <span class="mcp-kpi-label">跨机云同步</span>
+          <span id="mcp-kpi-sync-val" class="mcp-kpi-val tabular-nums">未开启</span>
+          <span id="mcp-kpi-sync-sub" class="mcp-kpi-sub">零私有云 · 加密漫游</span>
+        </button>
+      </section>
       <!-- 全局顶部条件横幅区（健康且最新时占 0px，异常或有更新时跨分页置顶提醒） -->
       <div class="global-top-stack">
         <!-- 版本更新横幅 -->
@@ -561,11 +591,11 @@
           <div class="option-list">
             <label class="option-row" data-cdp-dep="1">
               <div class="option-info">
-                <div class="option-title">标题栏快捷入口</div>
-                <div class="option-desc">右上角纯 Logo 按钮，关闭仍可用侧边面板</div>
+                <div class="option-title">标题栏悬浮入口</div>
+                <div class="option-desc">右上角纯 Logo 悬浮窗（默认关闭，左侧栏已有原生入口）</div>
               </div>
               <span class="switch">
-                <input type="checkbox" id="cdp-enable-topbar" checked>
+                <input type="checkbox" id="cdp-enable-topbar">
                 <span class="switch-track" aria-hidden="true"></span>
               </span>
             </label>

@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.4.0",
-  "tag": "v2.4.0",
-  "publishedAt": "2026-12-10T20:51:00.000Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.0/kupa-cn-toolkit-v2.4.0.zip",
-  "sha256": "a33b3a637eff2c76fa9a90e25075e205130b8a6f834772d7e09b024c30ae40ca",
-  "size": 727985,
+  "version": "2.4.1",
+  "tag": "v2.4.1",
+  "publishedAt": "2026-12-11T07:03:00.000Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.4.1/kupa-cn-toolkit-v2.4.1.zip",
+  "sha256": "d367538ef4c46b3dcbd294c5f8fca511dd62432f4aac55aecd7c20ba7e08f7c1",
+  "size": 812892,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.4.0：跨机云同步全链路正式上线（Phase 1 + Phase 2）——零私有云、零 npm 依赖、默认关闭（Opt-In）；支持「本地云盘目录（Google Drive 桌面版/OneDrive/iCloud）」与「Google Drive 隐藏 appDataFolder（PKCE 授权不污染根目录）」双后端，同步规则、Skills、MCP 配置、Kupa 偏好与长段提示词预设、自研插件源码、官方市场插件清单与 config.json 白名单设置；内置 scrypt + AES-256-GCM 端到端密钥加密（secrets.enc + 确定性 HMAC 指纹防空推，凭据经 Windows DPAPI / macOS Keychain / Linux 0600 零阻塞缓存保护）、新机首次绑定 Pull-First 防误覆盖、主从自动同步、冲突 *.conflict.<device> 备份、20 代历史快照一键回滚与新机冷启动恢复 CLI（lib/sync-cli.mjs bootstrap）；Phase 2 完整打通面板一键「重启并应用」进程外冷态合并（SHA-256 封条预检、config.json 自动保留 5 份 .sync-bak 备份、自动补装缺失官方市场插件与重启回执展示）以及退出/重启前自动收尾推送（无改动 0 网络快跳、脏改动限时冲刷与防覆盖保护）。"
+  "changelog": "Kupa CN Toolkit v2.4.1：① 官方左侧栏全屏工作台正式上线（零 npm 依赖 MCP App，支持 com.google.antigravity/ui global 左侧栏「插件」常驻入口，复用 Authenticated Loopback Bridge 零重复业务逻辑）；② 全屏桌面工作台视觉重制：新增顶部 4 卡片实时 KPI 概览（桌面增强 / 本地翻译小模型 / 今日用量与缓存命中 / 跨机云同步状态）、1180px 对称双列功能卡片与独立防拉伸展开抽屉、方形 12 周用量热力图与堆叠工具区；③ 右上角标题栏 Logo 悬浮入口改为默认关闭（保持原生标题栏清爽，可在「维护」页随时按需开启），关闭时跳过悬浮窗预加载且不影响思考译中冷启动；④ 快捷提示词预设新增 6 点拖动手柄自定义排序（Shadow DOM 指针拖动 + 蓝色插入线指示 + 边缘自动滚动 + 跨置顶边界自动同步，点击填入或编辑后保持自定义顺序不跳序，弹层拓宽增高至 400×560px）。"
 }

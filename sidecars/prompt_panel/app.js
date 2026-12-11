@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.4.0';
+  const PANEL_CTRL_VERSION = '2.4.1';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -93,6 +93,7 @@
     };
 
     const isConfirmOpen = (key) => ui.activeConfirm === key;
+    const isMcpGlobal = Boolean(typeof document !== 'undefined' && document.documentElement?.dataset?.mcpGlobal === '1');
     let destroyed = false;
     let stateEpoch = 0;
     let stateLoadPending = null;
@@ -504,6 +505,7 @@
         pane.classList.toggle('hidden', !active);
         pane.classList.toggle('active', active);
       }
+      renderMcpGlobalOverview();
     }
 
     function renderHeader() {
@@ -553,6 +555,134 @@
         refreshBtn.classList.toggle('spinning', ui.refreshing);
         refreshBtn.disabled = ui.refreshing;
       }
+      renderMcpGlobalOverview();
+    }
+
+    function renderMcpGlobalOverview() {
+      if (!isMcpGlobal || destroyed) return;
+      const d = ui.data || {};
+      const cdp = d.cdp || {};
+      const cn = d.cnToolkit || {};
+      const st = cn.state || {};
+      const ds = d.desktop || {};
+      const sync = d.sync || {};
+      const localMt = d.localMt || {};
+
+      const cliVer = ds.clientVersion || cn.clientVersion || '';
+      const dictVer = cn.bundledCnVersion || '2.39.0';
+      const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
+      const brandSub = $('mcp-brand-sub');
+      if (brandSub) {
+        brandSub.textContent = `${cliVer ? `Antigravity v${cliVer}` : 'Antigravity'} 免改 App 中文增强与效率工作台 · 工具箱 v${toolVer}`;
+      }
+
+      const quickRefreshBtn = $('mcp-quick-refresh-btn');
+      if (quickRefreshBtn) {
+        quickRefreshBtn.disabled = Boolean(ui.refreshing || ui.usageRefreshing);
+        quickRefreshBtn.textContent = ui.refreshing || ui.usageRefreshing ? '刷新中…' : '刷新状态';
+      }
+
+      const hasInjectError = Boolean(
+        cdp.connected && (Number(cdp.failedCount || 0) > 0 || (Number(cdp.attachedCount || 0) === 0 && cdp.lastError))
+      );
+      const kDeskVal = $('mcp-kpi-desktop-val');
+      const kDeskSub = $('mcp-kpi-desktop-sub');
+      if (kDeskVal && kDeskSub) {
+        kDeskVal.className = 'mcp-kpi-val tabular-nums';
+        if (cdp.connected && !hasInjectError) {
+          kDeskVal.classList.add('is-ok');
+          kDeskVal.textContent = '已开启';
+          const winCount = Number(cdp.attachedCount || 0);
+          kDeskSub.textContent = `${cdp.port ? `CDP :${cdp.port}` : 'CDP 已连'} · ${winCount > 0 ? `${winCount} 个窗口生效` : '免改原文件'} · 词库 v${dictVer}`;
+        } else if (hasInjectError) {
+          kDeskVal.classList.add('is-warn');
+          kDeskVal.textContent = '加载异常';
+          kDeskSub.textContent = '点击前往维护页重新同步模块';
+        } else {
+          kDeskVal.classList.add('is-warn');
+          kDeskVal.textContent = '待重启启用';
+          kDeskSub.textContent = '点击前往维护页一键开启增强';
+        }
+      }
+
+      const kTrVal = $('mcp-kpi-translate-val');
+      const kTrSub = $('mcp-kpi-translate-sub');
+      if (kTrVal && kTrSub) {
+        kTrVal.className = 'mcp-kpi-val';
+        const eng = st.translateEngine || 'google';
+        const engNames = {
+          local: '本地离线小模型',
+          google: '免费在线翻译',
+          free: '免费在线翻译',
+          agy: '官方 agy CLI',
+          custom: '自定义 API',
+        };
+        kTrVal.textContent = engNames[eng] || '免费在线翻译';
+        if (eng === 'local') {
+          kTrSub.textContent = localMt.ready
+            ? 'Bergamot v2.2 就绪 · 零限流零外连'
+            : localMt.downloading
+              ? `离线模型下载中 ${localMt.progressPct || 0}%`
+              : '点击下方展开按需下载离线模型';
+        } else if (eng === 'agy') {
+          kTrSub.textContent = `模型：${st.translateModel && st.translateModel !== 'auto' ? st.translateModel : '自动低消耗'}`;
+        } else if (eng === 'custom') {
+          kTrSub.textContent = st.customTranslateModel ? `模型：${st.customTranslateModel}` : '已接自定义 OpenAI / Ollama';
+        } else {
+          kTrSub.textContent = '思考展开与侧边栏标题自动译中';
+        }
+      }
+
+      const kUseVal = $('mcp-kpi-usage-val');
+      const kUseSub = $('mcp-kpi-usage-sub');
+      const u = ui.usageData;
+      if (kUseVal && kUseSub) {
+        kUseVal.className = 'mcp-kpi-val tabular-nums';
+        if (u) {
+          const rawHit = u.last7d?.requests > 0 ? u.last7d?.cacheHitRate : u.total?.cacheHitRate;
+          const hitRate = Number.isFinite(Number(rawHit)) ? Number(rawHit) : 0;
+          const reqN = Number(u.today?.requests || 0);
+          kUseVal.textContent = formatTokensCompact(u.today?.totalTokens);
+          kUseSub.textContent = `${reqN > 0 ? `${reqN} 次调用 · ` : ''}缓存命中 ${hitRate.toFixed(1)}% · 7天 ${formatTokensCompact(u.last7d?.totalTokens)}`;
+        } else {
+          kUseVal.textContent = ui.usageRefreshing ? '统计中…' : '--';
+          kUseSub.textContent = '本机 12 周 Token 与 Prompt Cache';
+        }
+      }
+
+      const kSyncVal = $('mcp-kpi-sync-val');
+      const kSyncSub = $('mcp-kpi-sync-sub');
+      if (kSyncVal && kSyncSub) {
+        kSyncVal.className = 'mcp-kpi-val tabular-nums';
+        const bName = sync.backend === 'gdrive' ? 'Google Drive' : '本地云盘';
+        const rName = sync.role === 'secondary' ? '副机' : '主机';
+        const e2ee = sync.hasPassphrase ? ' · E2EE' : '';
+        if (!sync.enabled) {
+          kSyncVal.textContent = '未开启';
+          kSyncSub.textContent = '点击前往维护页配置跨机云同步';
+        } else if (sync.lastError) {
+          kSyncVal.classList.add('is-err');
+          kSyncVal.textContent = '同步异常';
+          kSyncSub.textContent = sync.lastError;
+        } else if (sync.pendingCold?.hasPending) {
+          kSyncVal.classList.add('is-warn');
+          kSyncVal.textContent = '待冷态应用';
+          kSyncSub.textContent = `v${sync.pendingCold.sourceRevision || 0} 暂存就绪 · 点击前往重启应用`;
+        } else if (sync.lastRevision > 0) {
+          kSyncVal.classList.add('is-ok');
+          kSyncVal.textContent = `已同步 · v${sync.lastRevision}`;
+          kSyncSub.textContent = `${bName} · ${rName}${e2ee}`;
+        } else {
+          kSyncVal.classList.add('is-accent');
+          kSyncVal.textContent = '待首次同步';
+          kSyncSub.textContent = `${bName} · ${rName}${e2ee}`;
+        }
+      }
+
+      $('mcp-kpi-translate')?.classList.toggle('is-current', ui.activeTab === 'features');
+      $('mcp-kpi-usage')?.classList.toggle('is-current', ui.activeTab === 'tools');
+      $('mcp-kpi-desktop')?.classList.toggle('is-current', ui.activeTab === 'maint');
+      $('mcp-kpi-sync')?.classList.toggle('is-current', ui.activeTab === 'maint');
     }
 
     function renderToolsTab() {
@@ -720,6 +850,7 @@
         hmEl.dataset.hmKey = 'skeleton';
         hmEl.innerHTML = '<span class="hm-cell skel-cell"></span>'.repeat(84);
       }
+      renderMcpGlobalOverview();
     }
 
     function formatChangelogSummary(raw) {
@@ -896,7 +1027,7 @@
       $('cdp-enable-quota-badge').checked = st.enableQuotaBadge !== false;
       $('cdp-enable-process-fold').checked = st.enableProcessFold !== false;
       $('cdp-enable-reveal').checked = st.enableFileReveal !== false;
-      $('cdp-enable-topbar').checked = st.enableTopbarWidget !== false;
+      $('cdp-enable-topbar').checked = st.enableTopbarWidget === true;
 
       setCollapse($('cdp-cn-reload-wrap'), Boolean(cdpConnected && ui.cnNeedsReload && st.enableCn === false));
       const cnReloadBtn = $('cdp-cn-reload-btn');
@@ -2576,14 +2707,36 @@
       }
     });
 
+    // 全屏 MCP App 总览快捷卡片与刷新按钮事件
+    $('mcp-kpi-desktop')?.addEventListener('click', () => setActiveTab('maint'));
+    $('mcp-kpi-translate')?.addEventListener('click', () => setActiveTab('features'));
+    $('mcp-kpi-usage')?.addEventListener('click', () => setActiveTab('tools'));
+    $('mcp-kpi-sync')?.addEventListener('click', () => setActiveTab('maint'));
+    $('mcp-quick-refresh-btn')?.addEventListener('click', async () => {
+      if (ui.refreshing || ui.usageRefreshing) return;
+      ui.refreshing = true;
+      renderMcpGlobalOverview();
+      try {
+        await Promise.allSettled([
+          loadState({ force: true, refreshEnv: true }),
+          loadUsageStats({ force: true }),
+        ]);
+        toast('状态与本机用量已刷新', 'success');
+      } finally {
+        ui.refreshing = false;
+        renderMcpGlobalOverview();
+      }
+    });
+
     // ---------- 生命周期与控制器 ----------
     void loadState({ force: true });
+    if (isMcpGlobal) void loadUsageStats();
 
     const pollTimer = setInterval(() => {
       if (destroyed || !isVisibleFn()) return;
       void loadState();
       const now = Date.now();
-      if (ui.activeTab === 'tools' && now - ui.usageLoadedAt > USAGE_FRESH_MS && now >= ui.usageNextRetryAt) {
+      if ((ui.activeTab === 'tools' || isMcpGlobal) && now - ui.usageLoadedAt > USAGE_FRESH_MS && now >= ui.usageNextRetryAt) {
         void loadUsageStats();
       }
     }, POLL_MS);
