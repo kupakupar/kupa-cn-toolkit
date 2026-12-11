@@ -227,61 +227,35 @@
     }
 
     const TOAST_CSS = `
-      :host {
-        --kd-bg: var(--background, #18181b);
-        --kd-card: var(--card, #222327);
-        --kd-fg: var(--foreground, #f4f4f5);
-        --kd-err: #f16266;
-        --kd-warn: #e0a733;
-        --kd-font: var(--font-family, "Google Sans Flex", system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif);
-        font-family: var(--kd-font);
-      }
-      :host([data-theme="light"]) {
-        --kd-bg: var(--background, #f7f7f8);
-        --kd-card: var(--card, #ffffff);
-        --kd-fg: var(--foreground, #1d1f21);
-        --kd-err: #d13438;
-        --kd-warn: #c88a12;
-      }
-      .toast {
-        position: fixed;
-        bottom: 16px;
-        left: 50%;
-        padding: 6px 13px;
-        border-radius: 999px;
-        background: var(--kd-fg);
-        color: var(--kd-bg);
-        border: 1px solid transparent;
-        font-size: 12px;
-        font-weight: 500;
-        pointer-events: none;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.12);
-        z-index: 2147483001;
-        opacity: 0;
-        transform: translate3d(-50%, 8px, 0) scale(0.98);
-        transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1), transform 160ms cubic-bezier(0.4, 0, 1, 1);
-      }
-      .toast.show {
-        opacity: 1;
-        transform: translate3d(-50%, 0, 0) scale(1);
-        transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-      }
-      .toast.toast--error {
-        background: color-mix(in srgb, var(--kd-err) 16%, var(--kd-card));
-        color: var(--kd-err);
-        border-color: color-mix(in srgb, var(--kd-err) 38%, transparent);
-      }
-      .toast.toast--warn {
-        background: color-mix(in srgb, var(--kd-warn) 16%, var(--kd-card));
-        color: var(--kd-warn);
-        border-color: color-mix(in srgb, var(--kd-warn) 38%, transparent);
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .toast { transition-duration: 0.01ms !important; }
-      }
+      :host { --kd-bg: var(--background, #18181b); --kd-card: var(--card, #222327); --kd-fg: var(--foreground, #f4f4f5); --kd-err: #f16266; --kd-warn: #e0a733; --kd-ok: #3fb950; --kd-primary: var(--primary, #007acc); --kd-font: var(--font-family, "Google Sans Flex", system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif); font-family: var(--kd-font); }
+      :host([data-theme="light"]) { --kd-bg: var(--background, #f7f7f8); --kd-card: var(--card, #ffffff); --kd-fg: var(--foreground, #1d1f21); --kd-err: #d13438; --kd-warn: #c88a12; --kd-ok: #2ea043; }
+      .toast { position: fixed; bottom: 16px; left: 50%; display: inline-flex; align-items: center; gap: 10px; max-width: min(92vw, 480px); padding: 6px 13px; border-radius: 999px; background: var(--kd-fg); color: var(--kd-bg); border: 1px solid transparent; font-size: 12px; font-weight: 500; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,0.22), 0 1px 3px rgba(0,0,0,0.12); z-index: 2147483001; opacity: 0; transform: translate3d(-50%, 8px, 0) scale(0.98); transition: opacity 160ms cubic-bezier(0.4, 0, 1, 1), transform 160ms cubic-bezier(0.4, 0, 1, 1); }
+      .toast.show { opacity: 1; pointer-events: auto; cursor: pointer; transform: translate3d(-50%, 0, 0) scale(1); transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+      .toast.toast--error { background: color-mix(in srgb, var(--kd-err) 16%, var(--kd-card)); color: var(--kd-err); border-color: color-mix(in srgb, var(--kd-err) 38%, transparent); }
+      .toast.toast--warn { background: color-mix(in srgb, var(--kd-warn) 16%, var(--kd-card)); color: var(--kd-warn); border-color: color-mix(in srgb, var(--kd-warn) 38%, transparent); }
+      .toast.toast--success { background: color-mix(in srgb, var(--kd-ok) 15%, var(--kd-card)); color: var(--kd-ok); border-color: color-mix(in srgb, var(--kd-ok) 36%, transparent); }
+      .toast-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .toast-act { flex: none; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; opacity: 0.92; }
+      .toast-act:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+      .toast-act:focus-visible { outline: 2px solid var(--kd-primary); outline-offset: 2px; }
+      .toast-act.hidden { display: none; }
+      @media (prefers-reduced-motion: reduce) { .toast { transition-duration: 0.01ms !important; } }
     `;
 
-    function showToast(msg, variant = 'info') {
+    let toastActionHandler = null;
+    let toastHoldMs = 2600;
+    let toastHovered = false;
+
+    function scheduleToastHide(el, ms) {
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        if (toastHovered) return;
+        el.classList.remove('show');
+        toastActionHandler = null;
+      }, ms);
+    }
+
+    function showToast(msg, variant = 'info', opts = {}) {
       if (destroyed) return;
       if (!toastHost || !toastHost.isConnected) {
         toastHost = document.createElement('div');
@@ -296,20 +270,75 @@
         const el = document.createElement('div');
         el.id = 'kd-toast';
         el.className = 'toast';
+        const msgEl = document.createElement('span');
+        msgEl.id = 'kd-toast-msg';
+        msgEl.className = 'toast-msg';
+        const actBtn = document.createElement('button');
+        actBtn.id = 'kd-toast-act';
+        actBtn.type = 'button';
+        actBtn.className = 'toast-act hidden';
+        el.appendChild(msgEl);
+        el.appendChild(actBtn);
+        el.addEventListener('pointerenter', () => {
+          toastHovered = true;
+          clearTimeout(toastTimer);
+        });
+        el.addEventListener('pointerleave', () => {
+          toastHovered = false;
+          if (el.classList.contains('show')) {
+            scheduleToastHide(el, Math.min(toastHoldMs, 1800));
+          }
+        });
+        el.addEventListener('click', (e) => {
+          if (e.target === actBtn) return;
+          toastHovered = false;
+          clearTimeout(toastTimer);
+          el.classList.remove('show');
+          toastActionHandler = null;
+        });
+        actBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const fn = toastActionHandler;
+          toastActionHandler = null;
+          toastHovered = false;
+          clearTimeout(toastTimer);
+          el.classList.remove('show');
+          if (typeof fn === 'function') {
+            try {
+              void fn();
+            } catch (_e) {}
+          }
+        });
         toastRoot.appendChild(st);
         toastRoot.appendChild(el);
       }
       const t = toastRoot?.getElementById('kd-toast');
       if (!t) return;
-      t.textContent = msg;
+      const msgEl = toastRoot?.getElementById('kd-toast-msg');
+      const actBtn = toastRoot?.getElementById('kd-toast-act');
+      const text = String(msg ?? '');
+      if (msgEl) msgEl.textContent = text;
+      else t.textContent = text;
+
+      const hasAction = Boolean(opts && typeof opts.actionLabel === 'string' && opts.actionLabel.trim() && typeof opts.onAction === 'function');
+      toastActionHandler = hasAction ? opts.onAction : null;
+      if (actBtn) {
+        actBtn.textContent = hasAction ? opts.actionLabel.trim() : '';
+        actBtn.classList.toggle('hidden', !hasAction);
+      }
+
+      t.setAttribute('role', variant === 'error' ? 'alert' : 'status');
+      t.setAttribute('aria-live', variant === 'error' ? 'assertive' : 'polite');
       t.classList.remove('toast--error', 'toast--warn', 'toast--success');
       if (variant === 'error') t.classList.add('toast--error');
       else if (variant === 'warn') t.classList.add('toast--warn');
       else if (variant === 'success') t.classList.add('toast--success');
       t.classList.add('show');
-      clearTimeout(toastTimer);
-      const holdMs = variant === 'error' ? 3600 : variant === 'warn' ? 3000 : 2400;
-      toastTimer = setTimeout(() => t.classList.remove('show'), holdMs);
+      const baseHoldMs = hasAction ? 6000 : variant === 'error' ? 4200 : variant === 'warn' ? 3400 : 2600;
+      toastHoldMs = Number.isFinite(Number(opts?.holdMs)) && Number(opts.holdMs) >= 1000 ? Number(opts.holdMs) : baseHoldMs;
+      toastHovered = false;
+      scheduleToastHide(t, toastHoldMs);
     }
     window.__kupadeskShowToast = showToast;
 
@@ -383,6 +412,14 @@
       .tb-btn.open {
         background: color-mix(in srgb, var(--kd-primary) 16%, var(--kd-card));
         border-color: color-mix(in srgb, var(--kd-primary) 46%, transparent);
+      }
+      .tb-btn:focus-visible {
+        outline: 2px solid var(--kd-primary);
+        outline-offset: 2px;
+      }
+      .tb-btn[aria-busy="true"] {
+        opacity: 0.72;
+        cursor: progress;
       }
       .tb-btn.fallback {
         width: 30px;
@@ -481,6 +518,8 @@
       .kd-fw-btn:hover { background: var(--pi-hover); color: var(--pi-fg); }
       .kd-fw-btn:active { background: var(--pi-press); transform: scale(0.93); }
       .kd-fw-btn.on { color: var(--pi-primary); background: color-mix(in srgb, var(--pi-primary) 12%, transparent); }
+      .kd-fw-btn:focus-visible { outline: 2px solid var(--pi-primary); outline-offset: 2px; }
+      .kd-fw-win:focus { outline: none; }
       #kd-fw-pin-btn:not(.on) svg { transform: rotate(-18deg); }
       #kd-fw-pin-btn.on svg { transform: rotate(0deg); }
       .kd-fw-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; position: relative; background: var(--pi-bg); }
@@ -514,6 +553,8 @@
       if (btn.className !== nextCls) btn.className = nextCls;
       const nextExp = String(floatOpen);
       if (btn.getAttribute('aria-expanded') !== nextExp) btn.setAttribute('aria-expanded', nextExp);
+      const nextBusy = floatOpeningPromise ? 'true' : 'false';
+      if (btn.getAttribute('aria-busy') !== nextBusy) btn.setAttribute('aria-busy', nextBusy);
       const rel = d?.release || null;
       const showRelUpdate = Boolean(rel && (rel.hasUpdate || rel.pendingRestart));
       const nextTitle = floatOpen
@@ -929,10 +970,11 @@
             const maxW = Math.min(640, dragState.origLeft + dragState.origW - 10);
             nextW = Math.max(340, Math.min(Math.round(rawW), maxW));
             nextLeft = dragState.origLeft + (dragState.origW - nextW);
+            if (floatGeo.dock === 'left' || floatGeo.dock === 'anchor') floatGeo.dock = 'float';
           } else if (edge.includes('e')) {
             const maxW = Math.min(640, vw - dragState.origLeft - 10);
             nextW = Math.max(340, Math.min(Math.round(dragState.origW + dx), maxW));
-            if (floatGeo.dock === 'right') floatGeo.dock = 'float';
+            if (floatGeo.dock === 'right' || floatGeo.dock === 'anchor') floatGeo.dock = 'float';
           }
           if (edge.includes('s')) {
             const maxH = Math.max(320, vh - dragState.origTop - 12);
@@ -1098,6 +1140,7 @@
       win.className = 'kd-fw-win hidden';
       win.setAttribute('role', 'dialog');
       win.setAttribute('aria-label', 'Kupa CN Toolkit 控制面板');
+      win.setAttribute('tabindex', '-1');
       const logoUrl = getLogoDataUrl();
       const fwLogoHtml = logoUrl
         ? `<img class="kd-fw-logo" id="kd-fw-logo" src="${esc(logoUrl)}" width="15" height="15" alt="" aria-hidden="true">`
@@ -1212,7 +1255,10 @@
       return floatPanelCtrl;
     }
 
-    function closeFloatingPanel() {
+    let floatOpenStartedAt = 0;
+
+    function closeFloatingPanel({ restoreFocus = true } = {}) {
+      const hadFocusInside = Boolean(restoreFocus && floatHost && document.activeElement === floatHost);
       floatDesiredOpen = false;
       if (!floatOpen) return;
       floatOpen = false;
@@ -1239,6 +1285,11 @@
       }
       renderAllTopbars();
       syncFloatAnchorObserver();
+      if (hadFocusInside && floatLastAnchor && floatLastAnchor.isConnected) {
+        try {
+          floatLastAnchor.shadowRoot?.getElementById('kd-tb-btn')?.focus?.({ preventScroll: true });
+        } catch (_e) {}
+      }
     }
 
     async function openFloatingPanel({ anchorEl = null } = {}) {
@@ -1246,8 +1297,10 @@
       floatDesiredOpen = true;
       if (anchorEl) floatLastAnchor = anchorEl;
       if (floatOpeningPromise) return floatOpeningPromise;
+      floatOpenStartedAt = Date.now();
       floatOpeningPromise = (async () => {
         try {
+          renderAllTopbars();
           const hadCtrl = Boolean(
             floatHost && floatHost.isConnected && floatPanelCtrl && floatPanelCtrlVersion === String(window.__kupadeskMountPanelVersion || '')
           );
@@ -1257,6 +1310,9 @@
           }
           clearTimeout(floatCloseTimer);
           floatOpen = true;
+          try {
+            window.dispatchEvent(new CustomEvent('kupa-composer-popover-open', { detail: { source: 'float-window', trigger: 'click' } }));
+          } catch (_e) {}
           const win = floatRoot?.getElementById('kd-fw-win');
           if (win) {
             win.classList.remove('hidden');
@@ -1268,6 +1324,9 @@
                 if (!destroyed && floatOpen) win.setAttribute('data-state', 'open');
               });
             }
+            try {
+              win.focus?.({ preventScroll: true });
+            } catch (_e) {}
           }
           renderAllTopbars();
           syncFloatAnchorObserver();
@@ -1278,11 +1337,13 @@
         } catch (err) {
           floatDesiredOpen = false;
           if (!destroyed) {
-            showToast(err?.message || '打开 Kupa CN Toolkit 快捷悬浮窗失败', 'error');
+            const msg = window.__kupaRuntime?.formatUserError?.(err, '打开快捷悬浮窗失败，请稍后重试') || err?.message || '打开快捷悬浮窗失败';
+            showToast(msg, 'error');
           }
           return false;
         } finally {
           floatOpeningPromise = null;
+          renderAllTopbars();
         }
       })();
       return floatOpeningPromise;
@@ -1290,6 +1351,10 @@
 
     async function toggleFloatingPanel(opts = {}) {
       if (floatOpeningPromise) {
+        // 首次加载面板资源的 220ms 内忽略防抖连点，避免误反转打开意图
+        if (Date.now() - floatOpenStartedAt < 220) {
+          return floatOpeningPromise;
+        }
         floatDesiredOpen = !floatDesiredOpen;
         await floatOpeningPromise;
         if (!floatDesiredOpen && floatOpen) {
@@ -1497,7 +1562,9 @@
     };
 
     const onDocKeyDown = (e) => {
-      if (e.key === 'Escape' && floatOpen) {
+      if (e?.key === 'Escape' && floatOpen && !e.defaultPrevented) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
         closeFloatingPanel();
       }
     };
@@ -1636,6 +1703,8 @@
       clearInterval(pollInterval);
       clearTimeout(preloadTimer);
       clearTimeout(toastTimer);
+      toastActionHandler = null;
+      toastHovered = false;
       clearTimeout(floatCloseTimer);
       clearTimeout(floatSnapTimer);
       if (typeof cancelAnimationFrame === 'function') {
