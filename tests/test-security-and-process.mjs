@@ -11,23 +11,8 @@ const require = createRequire(import.meta.url);
 const winProcess = require(path.join(PLUGIN_ROOT, 'lib/win-process.cjs'));
 const cdpLauncher = require(path.join(PLUGIN_ROOT, 'lib/cdp-launcher.cjs'));
 
-// 1. win-process quoting, injection defense & safe env passing
+// 1. win-process PowerShell Base64 injection defense & safe env passing
 {
-  assert.equal(winProcess.quoteWindowsArg('simple'), 'simple');
-  assert.equal(winProcess.quoteWindowsArg('C:\\Program Files\\Node\\node.exe'), '"C:\\Program Files\\Node\\node.exe"');
-  assert.equal(winProcess.quoteWindowsArg('C:\\dir with space\\'), '"C:\\dir with space\\\\"');
-  assert.equal(winProcess.quoteWindowsArg('a"b'), '"a\\"b"');
-  assert.throws(() => winProcess.quoteWindowsArg("line1\n'@; calc.exe"), /非法控制字符/);
-  assert.throws(() => winProcess.quoteWindowsArg('null\0byte'), /非法控制字符/);
-
-  const cmd = winProcess.buildWindowsCommandLine('C:\\Program Files\\nodejs\\node.exe', [
-    'E:\\path with spaces\\script.cjs',
-    '--flag',
-    'value"quoted',
-  ]);
-  assert.ok(cmd.startsWith('"C:\\Program Files\\nodejs\\node.exe"'));
-  assert.ok(cmd.includes('"E:\\path with spaces\\script.cjs"'));
-
   const b64 = winProcess.encodePsUtf8Base64("payload\n'@; Remove-Item -Recurse");
   assert.match(b64, /^[A-Za-z0-9+/=]+$/);
 
@@ -154,7 +139,7 @@ const cdpLauncher = require(path.join(PLUGIN_ROOT, 'lib/cdp-launcher.cjs'));
     winProcSrc.indexOf('const fixedCandidates') < winProcSrc.indexOf("'where.exe'"),
     'resolveRealNodeExecutable 必须先查固定常见路径再回退 where.exe'
   );
-  assert.equal(typeof winProcess.spawnDetachedNodeScriptAsync, 'function');
+  assert.equal(typeof winProcess.runWindowsPowerShellAsync, 'function');
 
   assert.equal(typeof cdpLauncher.configureShortcutsAsync, 'function');
   assert.equal(typeof cdpLauncher.restoreShortcutsAsync, 'function');

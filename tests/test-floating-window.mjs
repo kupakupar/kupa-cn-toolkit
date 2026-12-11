@@ -873,8 +873,12 @@ function makeMockState(overrides = {}) {
     const assetsWithoutLogo = llmTranslation.readPanelAssets();
     delete assetsWithoutLogo.logoDataUrl;
     const coveredState = makeMockState();
-    coveredState.cdp.connected = false;
-    coveredState.cnToolkit.updateCovered = true;
+    coveredState.release = {
+      ...(coveredState.release || {}),
+      hasUpdate: true,
+      latestVersion: '2.9.0',
+      pendingRestart: false,
+    };
 
     win.__kupadeskDesktopBridge = {
       invoke: async (action) => {
@@ -899,8 +903,8 @@ function makeMockState(overrides = {}) {
     assert.equal(logoImg.classList.contains('hidden'), false, '内置兜底 Logo 必须立即可见');
     assert.equal(logoImg.getAttribute('src'), llmTranslation.readLogoDataUrl(), '内置兜底 Logo 必须与 logo.svg 一致');
     assert.equal(tbBtn.getAttribute('aria-label'), 'Kupa CN Toolkit');
-    assert.equal(alertEl.className, 'tb-alert warn', '检测到覆盖时应显示右上角警告角标');
-    assert.ok(tbBtn.title.includes('检测到客户端升级覆盖'), '覆盖提醒应保留在悬停提示中');
+    assert.equal(alertEl.className, 'tb-alert', '检测到新版本更新时应显示右上角更新角标');
+    assert.ok(tbBtn.title.includes('发现新版本 v2.9.0'), '更新提醒应保留在悬停提示中');
 
     console.log('Test 5 (无 __kupadeskLogoDataUrl 兜底与角标提醒回归) PASSED');
   } finally {

@@ -157,11 +157,11 @@ try {
 
     // 外部直接修改磁盘 state.json 必须触发缓存失效重读
     const stateFile = path.join(cacheDataDir, 'state.json');
-    fs.writeFileSync(stateFile, JSON.stringify({ enableCn: true, cdpPort: 9444, brandTitle: 'hidden' }, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(stateFile, JSON.stringify({ enableCn: true, cdpPort: 9444, autoChineseTitle: false }, null, 2) + '\n', 'utf8');
     const r3 = cnCore.readState(cacheDataDir);
     assert.equal(r3.enableCn, true);
     assert.equal(r3.cdpPort, 9444);
-    assert.equal(r3.brandTitle, 'hidden');
+    assert.equal(r3.autoChineseTitle, false);
     assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite + 1, '外部写盘变更后必须重读一次');
 
     // 再次读取应重新命中缓存

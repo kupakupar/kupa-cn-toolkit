@@ -514,19 +514,15 @@
       if (btn.className !== nextCls) btn.className = nextCls;
       const nextExp = String(floatOpen);
       if (btn.getAttribute('aria-expanded') !== nextExp) btn.setAttribute('aria-expanded', nextExp);
-      const cdpConnected = Boolean(d?.cdp?.connected || window.__kupaCdpMode);
-      const showAlert = Boolean(!cdpConnected && d?.cnToolkit?.updateCovered);
       const rel = d?.release || null;
-      const showRelUpdate = Boolean(!showAlert && rel && (rel.hasUpdate || rel.pendingRestart));
+      const showRelUpdate = Boolean(rel && (rel.hasUpdate || rel.pendingRestart));
       const nextTitle = floatOpen
         ? '收起 Kupa CN Toolkit 快捷悬浮窗'
-        : showAlert
-          ? 'Kupa CN Toolkit（检测到客户端升级覆盖，点击恢复）'
-          : showRelUpdate
-            ? rel.pendingRestart
-              ? `Kupa CN Toolkit（已更新至 v${rel.installedVersion || rel.latestVersion || ''}，重启客户端生效）`
-              : `Kupa CN Toolkit（发现新版本 v${rel.latestVersion || ''}，点击更新）`
-            : '打开 Kupa CN Toolkit 快捷悬浮窗';
+        : showRelUpdate
+          ? rel.pendingRestart
+            ? `Kupa CN Toolkit（已更新至 v${rel.installedVersion || rel.latestVersion || ''}，重启客户端生效）`
+            : `Kupa CN Toolkit（发现新版本 v${rel.latestVersion || ''}，点击更新）`
+          : '打开 Kupa CN Toolkit 快捷悬浮窗';
       if (btn.title !== nextTitle) btn.title = nextTitle;
 
       const logoEl = root.getElementById('kd-tb-logo');
@@ -545,7 +541,7 @@
 
       const alertEl = root.getElementById('kd-tb-alert');
       if (alertEl) {
-        const nextAlertCls = showAlert ? 'tb-alert warn' : showRelUpdate ? 'tb-alert' : 'tb-alert hidden';
+        const nextAlertCls = showRelUpdate ? 'tb-alert' : 'tb-alert hidden';
         if (alertEl.className !== nextAlertCls) alertEl.className = nextAlertCls;
       }
     }

@@ -14,13 +14,13 @@ import { join } from 'node:path';
 const require = createRequire(import.meta.url);
 const { atomicWriteJsonSync } = require('../../lib/atomic-fs.cjs');
 
-export const MAX_BRIDGE_BODY_BYTES = 512 * 1024;
+const MAX_BRIDGE_BODY_BYTES = 512 * 1024;
 
-export function getBridgeFilePath(dataDir) {
+function getBridgeFilePath(dataDir) {
   return join(dataDir, 'runtime-bridge.json');
 }
 
-export function writeBridgeInfo(dataDir, info) {
+function writeBridgeInfo(dataDir, info) {
   atomicWriteJsonSync(
     getBridgeFilePath(dataDir),
     {
@@ -47,7 +47,7 @@ export function readBridgeInfo(dataDir) {
   }
 }
 
-export function removeBridgeInfo(dataDir, expectedPid = process.pid) {
+function removeBridgeInfo(dataDir, expectedPid = process.pid) {
   try {
     const cur = readBridgeInfo(dataDir);
     const file = getBridgeFilePath(dataDir);

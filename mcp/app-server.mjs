@@ -288,7 +288,7 @@ function postBridgeOnce(info, action, data, timeoutMs) {
   });
 }
 
-export async function invokeSidecarBridge(
+async function invokeSidecarBridge(
   action,
   data = {},
   { bridgeDirs = null, timeoutMs = DEFAULT_BRIDGE_TIMEOUT_MS, maxAttempts = 2 } = {}
@@ -515,7 +515,7 @@ export function createMcpAppServer({
   };
 }
 
-export function startStdioServer(opts = {}) {
+function startStdioServer(opts = {}) {
   const srv = createMcpAppServer(opts);
   const input = opts.input || process.stdin;
   const output = opts.output || process.stdout;

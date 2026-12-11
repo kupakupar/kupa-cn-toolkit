@@ -211,14 +211,12 @@ async function test(name, fn) {
 // ---------------------------------------------------------------------------
 // 1. Vendor module exports & syntax checks
 // ---------------------------------------------------------------------------
-await test('localization_engine.js 导出 generateJs/loadDictionary 且支持 brandTitle 参数', async () => {
+await test('localization_engine.js 导出 generateJs/loadDictionary 且默认保留 Antigravity 原品牌名', async () => {
   assert.equal(typeof locEngine.generateJs, 'function');
   assert.equal(typeof locEngine.loadDictionary, 'function');
-  const enDict = locEngine.loadDictionary('english');
-  const hideDict = locEngine.loadDictionary('hidden');
-  assert.equal(enDict.Antigravity, undefined);
-  assert.equal(hideDict.Antigravity, '');
-  const js = locEngine.generateJs('english');
+  const dict = locEngine.loadDictionary();
+  assert.equal(dict.Antigravity, undefined);
+  const js = locEngine.generateJs();
   assert.ok(js.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
   new vm.Script(js, { filename: 'localization_generated.js' });
 });
@@ -362,7 +360,6 @@ await test('createCdpBundleBuilder 生成全量与按需裁剪的合法 JS 注�
     enableContextMonitor: true,
     enableFileReveal: true,
     enableTopbarWidget: true,
-    brandTitle: 'english',
   });
   new vm.Script(full.source, { filename: 'cdp-bundle-full.js' });
   assert.ok(full.source.includes('window.__kupadeskDesktopBridge'));
@@ -539,11 +536,6 @@ await test('DevToolsActivePort 解析、目标过滤与真实 WebSocket 全链�
 // 4. cdp-launcher.cjs 快捷方式配置/还原（隔离临时目录）与文件定位测试
 // ---------------------------------------------------------------------------
 await test('cdp-launcher.cjs 隔离目录下快捷方式配置/还原与文件定位参数校验', async () => {
-  assert.equal(cdpLauncher.appendCdpFlag(''), '--remote-debugging-port=0');
-  assert.equal(cdpLauncher.appendCdpFlag('--foo'), '--foo --remote-debugging-port=0');
-  assert.equal(cdpLauncher.appendCdpFlag('--remote-debugging-port=9222'), '--remote-debugging-port=9222');
-  assert.equal(cdpLauncher.stripCdpFlag('--foo --remote-debugging-port=0 --bar'), '--foo --bar');
-
   // 测试文件定位（用 mock spawn，不实际弹出资源管理器）
   const tmpFileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-reveal-'));
   const sampleFile = path.join(tmpFileDir, 'hello world.txt');
@@ -660,7 +652,6 @@ await test('cdp-injector 性能回归：非 Hub 负缓存防自激、增量切�
     enableFileReveal: true,
     enablePromptPresets: true,
     enableTopbarWidget: true,
-    brandTitle: 'english',
   };
   let getStateCalls = 0;
 

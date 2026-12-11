@@ -135,7 +135,7 @@ export function runArchitectureGuard() {
       }
     }
     const locEngine = require(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'));
-    const generatedLoc = locEngine.generateJs({ brandTitle: 'english' });
+    const generatedLoc = locEngine.generateJs();
     new vm.Script(generatedLoc, { filename: 'generated:localization.js' });
     const ctxMod = require(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
     new vm.Script(ctxMod.RENDERER_INJECT_SOURCE, { filename: 'generated:context_monitor_renderer.js' });

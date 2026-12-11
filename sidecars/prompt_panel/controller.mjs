@@ -59,7 +59,7 @@ function parseOptionalPositiveNum(raw, fallback) {
   return fallback;
 }
 
-export function actionError(status, message, code = 'bad_request') {
+function actionError(status, message, code = 'bad_request') {
   return Object.assign(new Error(message), { httpStatus: status, code });
 }
 
@@ -674,10 +674,7 @@ export function createSidecarController({
           let syncWarning = '';
           if (bundleKeyChanged && cdpInjector) {
             const cnTurnedOff = prevState?.enableCn !== false && cnStatus?.state?.enableCn === false;
-            const brandChanged = prevState?.brandTitle !== cnStatus?.state?.brandTitle;
-            needsReload = Boolean(
-              (cnTurnedOff || brandChanged) && !data?.reloadPages && cdpInjector.getStatus().connected
-            );
+            needsReload = Boolean(cnTurnedOff && !data?.reloadPages && cdpInjector.getStatus().connected);
             if (cdpInjector.getStatus().connected) {
               const syncRes = await cdpInjector.reinjectAll({ reloadPages: Boolean(data?.reloadPages) }).catch((e) => ({
                 ok: false,

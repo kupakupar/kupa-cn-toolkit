@@ -2,20 +2,6 @@ const fs = require('fs');
 const path = require('path');
 
 const DICTS_FOLDER = 'dicts';
-const BRAND_TITLE_ALIASES = {
-    english: 'english',
-    en: 'english',
-    default: 'english',
-    hidden: 'hidden',
-    hide: 'hidden',
-    none: 'hidden'
-};
-
-function resolveBrandTitleMode(raw) {
-    return BRAND_TITLE_ALIASES[String(raw || 'english').toLowerCase()] || 'english';
-}
-
-const BRAND_TITLE_MODE = 'english';
 
 const SIGNATURE_START = "'__ANTIGRAVITY_CHINESE_LOCALIZATION_START__';";
 const SIGNATURE_END = "'__ANTIGRAVITY_CHINESE_LOCALIZATION_END__';";
@@ -31,8 +17,7 @@ function normalizeText(text) {
                .replace(/…/g, '...');
 }
 
-function loadDictionary(brandTitleMode = BRAND_TITLE_MODE) {
-    const mode = resolveBrandTitleMode(brandTitleMode);
+function loadDictionary() {
     const totalMap = {};
     const dictsDir = path.join(__dirname, DICTS_FOLDER);
     if (fs.existsSync(dictsDir)) {
@@ -51,16 +36,12 @@ function loadDictionary(brandTitleMode = BRAND_TITLE_MODE) {
             }
         }
     }
-    if (mode === 'hidden') {
-        totalMap[normalizeText('Antigravity')] = '';
-    } else {
-        delete totalMap[normalizeText('Antigravity')];
-    }
+    delete totalMap[normalizeText('Antigravity')];
     return totalMap;
 }
 
-function generateJs(brandTitleMode = BRAND_TITLE_MODE) {
-    const fullDict = loadDictionary(brandTitleMode);
+function generateJs() {
+    const fullDict = loadDictionary();
     const dictJson = JSON.stringify(fullDict);
 
     const jsSource = `${SIGNATURE_START}
@@ -9434,5 +9415,4 @@ module.exports = {
     generateJs,
     loadDictionary,
     normalizeText,
-    resolveBrandTitleMode,
 };

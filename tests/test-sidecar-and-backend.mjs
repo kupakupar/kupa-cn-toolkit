@@ -29,7 +29,6 @@ try {
   {
     let curState = {
       enableCn: true,
-      brandTitle: 'english',
       enablePromptPresets: true,
       autoTranslateThinking: true,
     };
