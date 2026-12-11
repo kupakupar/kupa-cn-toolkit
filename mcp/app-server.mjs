@@ -100,10 +100,40 @@ export function buildMcpAppHtml({ pluginRoot = PLUGIN_ROOT } = {}) {
     return;
   }
   const { App, applyDocumentTheme, applyHostStyleVariables } = sdk;
-  const app = new App({ name: 'Kupa CN Toolkit', version: ${JSON.stringify(version)} }, {});
+  // 关闭逐帧 ResizeObserver 同步回流，改用动画落定后的防抖尺寸上报，彻底消除折叠抽屉期间的 iframe 高度抖动
+  const app = new App({ name: 'Kupa CN Toolkit', version: ${JSON.stringify(version)} }, {}, { autoResize: false });
   let panelCtrl = null;
   let pendingTab = '';
   let latestToolState = null;
+  let resizeReportTimer = 0;
+  let resizeObs = null;
+  let lastReportedW = 0;
+  let lastReportedH = 0;
+
+  function reportSettledSize() {
+    resizeReportTimer = 0;
+    try {
+      const w = Math.ceil(window.innerWidth || document.documentElement.clientWidth || 0);
+      const h = Math.ceil(Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight || 0));
+      if (w > 0 && h > 0 && (w !== lastReportedW || h !== lastReportedH)) {
+        lastReportedW = w;
+        lastReportedH = h;
+        void app.sendSizeChanged({ width: w, height: h });
+      }
+    } catch {}
+  }
+
+  function startDebouncedResizeSync() {
+    if (resizeObs || typeof ResizeObserver !== 'function') return;
+    reportSettledSize();
+    const schedule = () => {
+      if (resizeReportTimer) clearTimeout(resizeReportTimer);
+      resizeReportTimer = setTimeout(reportSettledSize, 260);
+    };
+    resizeObs = new ResizeObserver(schedule);
+    resizeObs.observe(document.documentElement);
+    if (document.body) resizeObs.observe(document.body);
+  }
 
   function detectSystemTheme() {
     try {
@@ -232,6 +262,7 @@ export function buildMcpAppHtml({ pluginRoot = PLUGIN_ROOT } = {}) {
         invoke: invokeBridge,
       });
       if (pendingTab) panelCtrl.switchView(pendingTab);
+      startDebouncedResizeSync();
     } catch (err) {
       showLoadingError('连接工作台失败，请点击重试或重新打开面板', () => {
         void connectAndMount();

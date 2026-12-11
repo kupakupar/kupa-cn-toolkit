@@ -35,8 +35,14 @@
       data: null,
       etag: '',
       activeTab: 'features', // 'features' | 'tools' | 'maint'
+      lastTabDir: '', // '' | 'left' | 'right'（首屏无方向位移，避免与 .app.ready 叠加）
+      activeMcpKpi: 'translate', // 'desktop' | 'translate' | 'usage' | 'sync'
       toastTimer: null,
       toastBumpTimer: null,
+      toastShakeTimer: null,
+      revealRafId: 0,
+      confirmFocusRafId: 0,
+      scrollFocusRafId: 0,
       cnNeedsReload: false,
       activeConfirm: '',
       confirmOpenerEl: null,
@@ -291,11 +297,24 @@
         .replace(/\bCDP\s*桥接/gi, '桌面通信');
     }
 
+    const switchErrorTimers = new WeakMap();
+    const activeSwitchTimers = new Set();
+
+    function prefersReducedMotion() {
+      try {
+        return Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      } catch {
+        return false;
+      }
+    }
+
     function hideToastNow() {
       const el = $('toast');
       if (!el) return;
       clearTimeout(ui.toastTimer);
-      el.classList.remove('show', 'bump');
+      clearTimeout(ui.toastBumpTimer);
+      clearTimeout(ui.toastShakeTimer);
+      el.classList.remove('show', 'bump', 'shake');
       el.setAttribute('aria-hidden', 'true');
     }
 
@@ -332,19 +351,38 @@
       el.textContent = cleanMsg;
       el.setAttribute('role', variant === 'error' ? 'alert' : 'status');
       el.setAttribute('aria-live', variant === 'error' ? 'assertive' : 'polite');
-      el.classList.remove('toast--error', 'toast--warn', 'toast--success', 'bump');
+      el.classList.remove('toast--error', 'toast--warn', 'toast--success', 'bump', 'shake');
       if (variant === 'error') el.classList.add('toast--error');
       else if (variant === 'warn') el.classList.add('toast--warn');
       else if (variant === 'success') el.classList.add('toast--success');
       el.setAttribute('aria-hidden', 'false');
       el.classList.add('show');
-      if (wasVisible && variant !== 'error') {
+      if (variant === 'error') {
+        clearTimeout(ui.toastShakeTimer);
+        if (wasVisible) {
+          void el.offsetWidth;
+          el.classList.add('shake');
+          ui.toastShakeTimer = setTimeout(() => {
+            if (!destroyed) el.classList.remove('shake');
+          }, 260);
+        } else if (!prefersReducedMotion()) {
+          // 首次出错等上浮入场落位后触发轻抖，避免吃掉入场位移
+          ui.toastShakeTimer = setTimeout(() => {
+            if (destroyed || !el.classList.contains('show') || !el.classList.contains('toast--error')) return;
+            void el.offsetWidth;
+            el.classList.add('shake');
+            ui.toastShakeTimer = setTimeout(() => {
+              if (!destroyed) el.classList.remove('shake');
+            }, 260);
+          }, 190);
+        }
+      } else if (wasVisible || variant === 'success') {
         void el.offsetWidth;
         el.classList.add('bump');
         clearTimeout(ui.toastBumpTimer);
         ui.toastBumpTimer = setTimeout(() => {
           if (!destroyed) el.classList.remove('bump');
-        }, 180);
+        }, 160);
       }
       const isLong = cleanMsg.length > 24;
       toastHoldMs = variant === 'error' ? (isLong ? 5200 : 4000) : variant === 'warn' ? (isLong ? 4800 : 3400) : isLong ? 4500 : 2600;
@@ -355,12 +393,22 @@
       if (destroyed) return;
       const sw = inputEl?.closest?.('.switch');
       if (!sw) return;
+      const prevTimer = switchErrorTimers.get(sw);
+      if (prevTimer) {
+        clearTimeout(prevTimer);
+        activeSwitchTimers.delete(prevTimer);
+      }
       sw.classList.remove('error-shake');
       void sw.offsetWidth;
       sw.classList.add('error-shake');
-      setTimeout(() => {
+      const holdMs = prefersReducedMotion() ? 700 : 280;
+      const tid = setTimeout(() => {
+        activeSwitchTimers.delete(tid);
+        if (switchErrorTimers.get(sw) === tid) switchErrorTimers.delete(sw);
         if (!destroyed) sw.classList.remove('error-shake');
-      }, 300);
+      }, holdMs);
+      switchErrorTimers.set(sw, tid);
+      activeSwitchTimers.add(tid);
     }
 
     function armConfirmProtection() {
@@ -549,10 +597,18 @@
       return 'features';
     }
 
-    function setActiveTab(nextTab, { focusTab = false } = {}) {
+    function setActiveTab(nextTab, { focusTab = false, mcpKpi = '' } = {}) {
       if (destroyed) return;
       const target = normalizeTabName(nextTab);
+      if (mcpKpi) {
+        ui.activeMcpKpi = mcpKpi;
+      } else if (ui.activeTab !== target) {
+        ui.activeMcpKpi = target === 'features' ? 'translate' : target === 'tools' ? 'usage' : 'desktop';
+      }
       if (ui.activeTab !== target) {
+        const prevIdx = TAB_ORDER.indexOf(ui.activeTab);
+        const nextIdx = TAB_ORDER.indexOf(target);
+        ui.lastTabDir = nextIdx >= prevIdx ? 'right' : 'left';
         ui.activeTab = target;
         resetConfirms();
         const scrollTarget = opts.scrollEl || (typeof document !== 'undefined' ? document.scrollingElement || document.documentElement : null);
@@ -600,6 +656,8 @@
         const active = ui.activeTab === key;
         pane.classList.toggle('hidden', !active);
         pane.classList.toggle('active', active);
+        if (active && ui.lastTabDir) pane.setAttribute('data-tab-dir', ui.lastTabDir);
+        else pane.removeAttribute('data-tab-dir');
       }
       renderMcpGlobalOverview();
     }
@@ -787,10 +845,10 @@
         if (active) el.setAttribute('aria-current', 'page');
         else el.removeAttribute('aria-current');
       };
-      setKpiCurrent('mcp-kpi-translate', ui.activeTab === 'features');
-      setKpiCurrent('mcp-kpi-usage', ui.activeTab === 'tools');
-      setKpiCurrent('mcp-kpi-desktop', ui.activeTab === 'maint');
-      setKpiCurrent('mcp-kpi-sync', false);
+      setKpiCurrent('mcp-kpi-translate', ui.activeTab === 'features' && ui.activeMcpKpi === 'translate');
+      setKpiCurrent('mcp-kpi-usage', ui.activeTab === 'tools' && ui.activeMcpKpi === 'usage');
+      setKpiCurrent('mcp-kpi-desktop', ui.activeTab === 'maint' && ui.activeMcpKpi !== 'sync');
+      setKpiCurrent('mcp-kpi-sync', ui.activeTab === 'maint' && ui.activeMcpKpi === 'sync');
     }
 
     function renderToolsTab() {
@@ -1385,7 +1443,7 @@
       const cfgToggle = $('cn-translate-config-toggle');
       cfgToggle.setAttribute('aria-expanded', translateOpen ? 'true' : 'false');
       cfgToggle.textContent = translateOpen ? '收起设置' : '调整引擎';
-      setCollapse($('cn-translate-opts-wrap'), translateOpen);
+      setCollapse($('cn-translate-opts-wrap'), translateOpen, $('cn-translate-config-toggle'));
 
       const viewEng = ui.previewTranslateEngine || eng;
       const seg = $('cn-translate-engine-seg');
@@ -1431,7 +1489,10 @@
       const lmProgWrap = $('cn-local-mt-progress-wrap');
       lmProgWrap.classList.toggle('hidden', !lmDownloading);
       lmProgWrap.setAttribute('aria-valuenow', String(lmPct));
-      $('cn-local-mt-progress-fill').style.width = `${lmPct}%`;
+      const lmFill = $('cn-local-mt-progress-fill');
+      const lmIndet = Boolean(lmDownloading && lmPct <= 0);
+      lmFill.classList.toggle('is-indeterminate', lmIndet);
+      lmFill.style.setProperty('--progress', String(lmPct / 100));
       const lmDlBtn = $('cn-local-mt-download-btn');
       lmDlBtn.classList.toggle('hidden', lmReady && !lmDownloading);
       lmDlBtn.disabled = lmDownloading;
@@ -1536,7 +1597,7 @@
           : '先填接口地址并点击「拉取模型」，选定模型后再保存');
 
       const trConfirmOpen = Boolean(translateOpen && isConfirmOpen('translateDanger') && ui.pendingTranslateConfirm);
-      setCollapse($('translate-danger-confirm-wrap'), trConfirmOpen);
+      setCollapse($('translate-danger-confirm-wrap'), trConfirmOpen, ui.confirmOpenerEl);
       if (trConfirmOpen) {
         const isRmModel = ui.pendingTranslateConfirm === 'removeLocalMt';
         const willFallback = isRmModel && (eng === 'local' || titleEng === 'local');
@@ -1562,7 +1623,7 @@
       const titleToggle = $('cn-title-engine-toggle');
       titleToggle.setAttribute('aria-expanded', titleEngineOpen ? 'true' : 'false');
       titleToggle.textContent = titleEngineOpen ? '收起' : '调整';
-      setCollapse($('cn-title-engine-wrap'), titleEngineOpen);
+      setCollapse($('cn-title-engine-wrap'), titleEngineOpen, titleToggle);
 
       const titleEngSel = $('cn-title-engine-select');
       if (titleEngSel && titleEngSel.value !== titleEng) titleEngSel.value = titleEng;
@@ -1771,7 +1832,7 @@
       $('sync-cold-restart-confirm-btn').disabled = Boolean(coldBtnBusy || !ui.confirmArmed);
 
       const syncDangerOpen = Boolean(enabled && ui.activeTab === 'maint' && isConfirmOpen('syncDanger') && ui.pendingSyncConfirm);
-      setCollapse($('sync-danger-confirm-wrap'), syncDangerOpen);
+      setCollapse($('sync-danger-confirm-wrap'), syncDangerOpen, ui.confirmOpenerEl);
       if (syncDangerOpen) {
         const cfg = describeSyncDangerConfirm(ui.pendingSyncConfirm);
         $('sync-danger-confirm-text').textContent = cfg.text;
@@ -1779,7 +1840,7 @@
         $('sync-danger-confirm-btn').disabled = Boolean(coldBtnBusy || !ui.confirmArmed);
       }
 
-      setCollapse($('sync-snapshots-wrap'), Boolean(enabled && snapshotsOpen));
+      setCollapse($('sync-snapshots-wrap'), Boolean(enabled && snapshotsOpen), $('sync-snapshots-toggle-btn'));
       const snapListEl = $('sync-snapshots-list');
       if (snapshotsOpen) {
         if (ui.syncSnapshotsPhase === 'loading') {
@@ -2379,8 +2440,10 @@
       appEl.classList.remove('hidden');
       if (!ui.revealedOnce) {
         ui.revealedOnce = true;
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => {
+        if (typeof requestAnimationFrame === 'function' && !prefersReducedMotion()) {
+          if (ui.revealRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(ui.revealRafId);
+          ui.revealRafId = requestAnimationFrame(() => {
+            ui.revealRafId = 0;
             if (!destroyed) appEl.classList.add('ready');
           });
         } else {
@@ -2578,7 +2641,9 @@
         armConfirmProtection();
         const cancelId = CONFIRM_CANCEL_BTN_MAP[keepKey];
         if (cancelId && typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => {
+          if (ui.confirmFocusRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(ui.confirmFocusRafId);
+          ui.confirmFocusRafId = requestAnimationFrame(() => {
+            ui.confirmFocusRafId = 0;
             if (!destroyed && ui.activeConfirm === keepKey) {
               try { $(cancelId)?.focus?.({ preventScroll: true }); } catch {}
             }
@@ -3599,25 +3664,42 @@
       }
     });
 
+    function scrollCardIntoViewAfterFrame(cardId) {
+      if (ui.scrollFocusRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(ui.scrollFocusRafId);
+        ui.scrollFocusRafId = 0;
+      }
+      const run = () => {
+        ui.scrollFocusRafId = 0;
+        if (destroyed) return;
+        try {
+          $(cardId)?.scrollIntoView?.({
+            block: 'nearest',
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+          });
+        } catch {}
+      };
+      if (typeof requestAnimationFrame === 'function') ui.scrollFocusRafId = requestAnimationFrame(run);
+      else run();
+    }
+
     // 全屏 MCP App 总览快捷卡片与刷新按钮事件
     $('mcp-kpi-desktop')?.addEventListener('click', () => {
+      setActiveTab('maint', { mcpKpi: 'desktop' });
       if (!ui.data?.cdp?.connected) {
-        setActiveTab('maint');
         try { $('cdp-primary-btn')?.focus?.(); } catch {}
-      } else {
-        setActiveTab('maint');
       }
     });
     $('mcp-kpi-translate')?.addEventListener('click', () => {
-      setActiveTab('features');
+      setActiveTab('features', { mcpKpi: 'translate' });
       ui.openDrawer = 'translate';
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
-      try { $('card-group-translate')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } catch {}
+      scrollCardIntoViewAfterFrame('card-group-translate');
     });
-    $('mcp-kpi-usage')?.addEventListener('click', () => setActiveTab('tools'));
+    $('mcp-kpi-usage')?.addEventListener('click', () => setActiveTab('tools', { mcpKpi: 'usage' }));
     $('mcp-kpi-sync')?.addEventListener('click', () => {
-      setActiveTab('maint');
-      try { $('card-cloud-sync')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } catch {}
+      setActiveTab('maint', { mcpKpi: 'sync' });
+      scrollCardIntoViewAfterFrame('card-cloud-sync');
     });
     $('mcp-quick-refresh-btn')?.addEventListener('click', async () => {
       if (ui.refreshing || ui.usageRefreshing) return;
@@ -3720,13 +3802,23 @@
         clearInterval(pollTimer);
         clearTimeout(ui.toastTimer);
         clearTimeout(ui.toastBumpTimer);
+        clearTimeout(ui.toastShakeTimer);
         clearTimeout(ui.confirmArmTimer);
         clearTimeout(ui.titleDoneTimer);
-        stopLocalMtPolling();
-        if (themeRafId && typeof cancelAnimationFrame === 'function') {
-          try { cancelAnimationFrame(themeRafId); } catch (_e) {}
+        for (const tid of activeSwitchTimers) clearTimeout(tid);
+        activeSwitchTimers.clear();
+        if (typeof cancelAnimationFrame === 'function') {
+          for (const raf of [ui.revealRafId, ui.confirmFocusRafId, ui.scrollFocusRafId, themeRafId]) {
+            if (raf) {
+              try { cancelAnimationFrame(raf); } catch (_e) {}
+            }
+          }
+          ui.revealRafId = 0;
+          ui.confirmFocusRafId = 0;
+          ui.scrollFocusRafId = 0;
           themeRafId = 0;
         }
+        stopLocalMtPolling();
         if (themeObserver) themeObserver.disconnect();
         colorProbeCanvas = null;
         colorProbeCtx = null;
