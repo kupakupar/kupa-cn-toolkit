@@ -12,6 +12,7 @@
 - **单一真源与瘦身不变量**：ZIP/CRC-32 编解码统一收口在 `lib/zip-codec.mjs`；脑区清理仅保留异步单源（`lib/brain-cleaner.mjs`）；`context_monitor.js` 直接复用 `lib/stream-json-projector.cjs`；官方 `agy` CLI 发现/模型解析统一收口在 `lib/agy-cli.cjs`。
 - **零外链静态面板**：`sidecars/prompt_panel/index.html` 与 `styles.css` 禁止引用外网字体或 CDN（如 `fonts.googleapis.com`），确保离线/无代理环境零挂起。
 - **桌面交互与浮层不变量**：桥接调用按操作分层超时（快操作 10s / 模型与网络 20s / 长任务 65s），对外错误经 `formatUserError` 统一口语化；所有桌面浮层遵循 `kupa-composer-popover-open`（`trigger: 'click' | 'hover'`）协议，被动悬停绝不打断已点击打开的浮层或编辑器；主面板与工作台不可逆动作统一走 350ms 延迟解锁内联二次确认，删除预设提供 6 秒全局 Toast 撤销恢复原顺序；应用更新（`release.apply`）支持异步任务轮询。
+- **视觉 Token 与无障碍不变量**：主面板与 MCP 工作台样式集中在 `sidecars/prompt_panel/styles.css`，全部桌面注入组件共享 `lib/cdp-runtime-core.js`（`window.__kupaRuntime.ui`）的 `--kupa-*` 单一真源；优先桥接宿主主题变量并回退 Apple HIG 灰阶与单一主色（`#0066cc` / `#2997ff`），毛玻璃仅用于悬浮控制层、正文与密集列表保持实底与同心圆角，动态数值启用 `tabular-nums`，全站兜底 `prefers-reduced-transparency` / `prefers-contrast` / `forced-colors` 与 `:focus-visible`，滚动容器不启用会触发 Windows 箭头的 `scrollbar-width: thin`。
 
 ## 2. 已拍板 Non-Goals（不要回头重做）
 

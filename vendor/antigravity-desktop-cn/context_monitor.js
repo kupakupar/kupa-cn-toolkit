@@ -1373,10 +1373,9 @@ function rendererBootstrap() {
                         display: flex;
                         flex-direction: column;
                         gap: 6px;
-                        scrollbar-width: thin;
-                        scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
                     }
                     .breakdown::-webkit-scrollbar { width: 5px; }
+                    .breakdown::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
                     .breakdown::-webkit-scrollbar-track { background: transparent; }
                     .breakdown::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 999px; }
                     :host([data-theme="light"]) .breakdown::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.18); }

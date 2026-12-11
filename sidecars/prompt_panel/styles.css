@@ -1518,7 +1518,7 @@ button { cursor: pointer; }
 }
 .info-kv-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 0.95fr) minmax(0, 1fr);
   gap: 8px 12px;
 }
 .info-kv {

@@ -11,7 +11,9 @@ const require = createRequire(import.meta.url);
 const ROOT = __H_ROOT;
 const ARTIFACT_DIR = __getArtifactDir().dir;
 const ctxMonitor = require(path.join(ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+const runtimeCoreSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-runtime-core.js'), 'utf8');
 const quotaBadgeSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-quota-badge.js'), 'utf8');
+const promptPresetsSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-prompt-presets.js'), 'utf8');
 
 function findBrowserExe() {
   const candidates = [
@@ -56,8 +58,10 @@ const MOCK_STATE = {
       enablePromptPresets: true,
       autoChineseTitle: true,
       autoTranslateThinking: true,
+      translateEngine: 'local',
     },
   },
+  localMt: { ready: true, downloading: false, progressPct: 100 },
   cnTitleStats: { pendingEnglishCount: 0, translating: false, metaReady: true },
   etag: 'etag-visual-1',
 };
@@ -178,9 +182,50 @@ const MOCK_CTX_METRICS = {
   },
 };
 
+const MOCK_PRESETS = [
+  {
+    id: 'preset-1',
+    name: '01 项目体检（只看不改）',
+    content: '# 项目体检（只看不改）\n\n仅查不改源码、配置或用户数据，按高频痛点、验证短板、真实 Bug 与过期文档四项输出报告。',
+    pinned: true,
+    sortOrder: 0,
+    updatedAt: Date.now() - 3600_000,
+  },
+  {
+    id: 'preset-2',
+    name: '02 日常开发与局部整理',
+    content: '# 日常开发与局部整理原则\n\n仅针对当前问题做局部整理，先写最小复现或行为测试再动手，收工前完成真实路径端到端验真。',
+    pinned: false,
+    sortOrder: 1,
+    updatedAt: Date.now() - 7200_000,
+  },
+  {
+    id: 'preset-3',
+    name: '03 性能剖析与十倍加速',
+    content: '# 性能剖析与批处理加速\n\n先用真实数据测量优化前耗时与热点，排查 N+1 与串行 IO，替换前做新旧实现差分对比。',
+    pinned: false,
+    sortOrder: 2,
+    updatedAt: Date.now() - 10800_000,
+  },
+  {
+    id: 'preset-4',
+    name: '04 Apple HIG 静态视觉审查',
+    content: '# 静态视觉与信息架构打底\n\n统一设计 Token、光学排版、等宽数字、灰阶表面层级与同心圆角，全站实拍深浅色多视口核查。',
+    pinned: false,
+    sortOrder: 3,
+    updatedAt: Date.now() - 14400_000,
+  },
+];
+
 const panelHtml = fs.readFileSync(path.join(ROOT, 'sidecars/prompt_panel/index.html'), 'utf8');
 const panelCss = fs.readFileSync(path.join(ROOT, 'sidecars/prompt_panel/styles.css'), 'utf8');
 const panelJs = fs.readFileSync(path.join(ROOT, 'sidecars/prompt_panel/app.js'), 'utf8');
+let brandLogoDataUri = '';
+try {
+  const logoSvg = fs.readFileSync(path.join(ROOT, 'assets/logo.svg'), 'utf8');
+  const dm = logoSvg.match(/href="(data:image\/[^"]+)"/);
+  brandLogoDataUri = dm ? dm[1] : `data:image/svg+xml;base64,${Buffer.from(logoSvg, 'utf8').toString('base64')}`;
+} catch {}
 
 const composerSandboxHtml = `<!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
@@ -307,6 +352,7 @@ const composerSandboxHtml = `<!DOCTYPE html>
     window.__kupadeskDesktopBridge = {
       invoke: async (action) => {
         if (action === 'quota.status') return { ok: true, data: ${JSON.stringify(MOCK_QUOTA)} };
+        if (action === 'promptPresets.list') return { ok: true, data: { presets: ${JSON.stringify(MOCK_PRESETS)} } };
         return { ok: false };
       },
     };
@@ -314,8 +360,10 @@ const composerSandboxHtml = `<!DOCTYPE html>
       getMetrics: async () => (${JSON.stringify(MOCK_CTX_METRICS)}),
     };
   </script>
+  <script src="/runtime-core.js"></script>
   <script src="/ctx-monitor.js"></script>
   <script src="/quota-badge.js"></script>
+  <script src="/prompt-presets.js"></script>
 </body>
 </html>`;
 
@@ -329,6 +377,10 @@ const server = http.createServer((req, res) => {
       .replace(
         '<html lang="zh-CN">',
         `<html lang="zh-CN" data-theme="${theme}" data-color-mode="${theme}"${mcpGlobal ? ' data-mcp-global="1"' : ''}>`
+      )
+      .replace(
+        /<img\s+id="mcp-brand-logo"([^>]*)>/i,
+        (m, attrs) => (brandLogoDataUri ? `<img id="mcp-brand-logo"${attrs} src="${brandLogoDataUri}">` : m)
       )
       .replace('<script src="/preload.js"></script>', '')
       .replace('<body>', `<body class="${embedded ? 'kd-embedded' : ''}">`);
@@ -351,7 +403,9 @@ const server = http.createServer((req, res) => {
         .replace('--muted-foreground: #87888F;', '--muted-foreground: #767b87;')
         .replace('--border: rgb(255 255 255 / 0.06);', '--border: rgb(15 23 42 / 0.07);')
         .replace('--card: #131317;', '--card: #ffffff;')
+        .replace('--card-border: rgb(255 255 255 / 0.08);', '--card-border: rgb(15 23 42 / 0.11);')
         .replace('--glass-border: rgb(255 255 255 / 0.085);', '--glass-border: rgb(15 23 42 / 0.09);')
+        .replace('--glass-shadow: 0 20px 44px -12px rgb(0 0 0 / 0.5), 0 3px 10px -2px rgb(0 0 0 / 0.34);', '--glass-shadow: 0 12px 32px rgb(15 23 42 / 0.12), 0 1px 4px rgb(15 23 42 / 0.06);')
         .replace('background: #111114;', 'background: #ffffff;')
         .replace('border: 1px solid rgba(255,255,255,0.085);', 'border: 1px solid rgba(15,23,42,0.10);');
     }
@@ -369,6 +423,16 @@ const server = http.createServer((req, res) => {
     res.end(panelJs);
     return;
   }
+  if (url.pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  if (url.pathname === '/runtime-core.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    res.end(runtimeCoreSource);
+    return;
+  }
   if (url.pathname === '/ctx-monitor.js') {
     res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
     res.end(ctxMonitor.RENDERER_INJECT_SOURCE);
@@ -377,6 +441,11 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/quota-badge.js') {
     res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
     res.end(quotaBadgeSource);
+    return;
+  }
+  if (url.pathname === '/prompt-presets.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    res.end(promptPresetsSource);
     return;
   }
   if (url.pathname === '/api/state') {
@@ -486,18 +555,41 @@ async function saveShot(filename) {
 }
 
 try {
+  const consoleErrors = [];
+  const pageExceptions = [];
+  const networkFailures = [];
+  ws.addEventListener('message', (ev) => {
+    try {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+        const text = (msg.params.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+        consoleErrors.push(text || 'console.error');
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params?.exceptionDetails;
+        pageExceptions.push(d?.exception?.description || d?.text || 'uncaught exception');
+      } else if (msg.method === 'Network.responseReceived' && Number(msg.params?.response?.status) >= 400) {
+        networkFailures.push(`${msg.params.response.status} ${msg.params.response.url}`);
+      } else if (msg.method === 'Network.loadingFailed' && !msg.params?.canceled) {
+        networkFailures.push(`loadingFailed ${msg.params?.errorText || ''} (${msg.params?.type || ''})`);
+      }
+    } catch {}
+  });
+
   await cdp('Page.enable');
   await cdp('Runtime.enable');
+  await cdp('Network.enable');
 
-  const report = { panelMeasurements: [], composerCheck: null };
+  const report = { panelMeasurements: [], composerCheck: null, diagnostics: null };
 
   // 1. 测试面板三分页多视口 + 深浅双色、零横向溢出、顶栏零横跳与工具/维护一屏容纳
   const viewports = [
     { name: 'float-404x546-dark', w: 404, h: 546, embedded: true, theme: 'dark', shotPrefix: 'v2310-panel-dark' },
     { name: 'float-404x546-light', w: 404, h: 546, embedded: true, theme: 'light', shotPrefix: 'v2310-panel-light' },
-    { name: 'narrow-340x640-dark', w: 340, h: 640, embedded: true, theme: 'dark', shotPrefix: '' },
+    { name: 'narrow-340x640-dark', w: 340, h: 640, embedded: true, theme: 'dark', shotPrefix: 'step2-narrow-340-dark' },
     { name: 'wide-620x720-dark', w: 620, h: 720, embedded: false, theme: 'dark', shotPrefix: '' },
-    { name: 'mcp-global-1280x800-dark', w: 1280, h: 800, embedded: false, mcpGlobal: true, theme: 'dark', shotPrefix: '' },
+    { name: 'mcp-global-1280x800-dark', w: 1280, h: 800, embedded: false, mcpGlobal: true, theme: 'dark', shotPrefix: 'step2-mcp-dark' },
+    { name: 'mcp-global-1280x800-light', w: 1280, h: 800, embedded: false, mcpGlobal: true, theme: 'light', shotPrefix: 'step2-mcp-light' },
+    { name: 'mcp-narrow-680x800-dark', w: 680, h: 800, embedded: false, mcpGlobal: true, theme: 'dark', shotPrefix: 'step2-mcp-narrow' },
   ];
 
   for (const vp of viewports) {
@@ -589,9 +681,29 @@ try {
     };
   })()`);
 
-  // 打开配额浮层并截图
+  // 打开快捷提示词预设浮层（深色）并截图
+  await evalJs(`document.querySelector('[data-kupa-presets-trigger]').shadowRoot.querySelector('.kp-btn').click()`);
+  await new Promise((r) => setTimeout(r, 320));
+  const presetsPopState = await evalJs(`(() => {
+    const trig = document.querySelector('[data-kupa-presets-trigger]')?.shadowRoot?.querySelector('.kp-btn');
+    const sr = document.getElementById('kupa-presets-popover-host')?.shadowRoot;
+    const pop = sr?.querySelector('.kp-pop');
+    return {
+      triggerH: Math.round(trig?.getBoundingClientRect()?.height || 0),
+      open: Boolean(pop?.getAttribute('data-state') === 'open' && !pop?.classList?.contains('hidden')),
+      itemCount: sr?.querySelectorAll('.kp-item')?.length || 0,
+      hasSearch: Boolean(sr?.querySelector('.kp-search-wrap input')),
+    };
+  })()`);
+  await saveShot('step2-composer-presets-dark.png');
+
+  // 打开配额浮层 -> 校验预设浮层自动收起并截图
   await evalJs(`document.querySelector('[data-kupa-quota-badge="1"]').shadowRoot.querySelector('.pill').click()`);
   await new Promise((r) => setTimeout(r, 260));
+  const presetsClosedAfterQuota = await evalJs(`(() => {
+    const pop = document.getElementById('kupa-presets-popover-host')?.shadowRoot?.querySelector('.kp-pop');
+    return Boolean(!pop || pop.getAttribute('data-state') !== 'open' || pop.classList.contains('hidden'));
+  })()`);
   const quotaPopOpen = await evalJs(`document.getElementById('kupa-quota-popover-host')?.shadowRoot?.getElementById('kq-card')?.classList?.contains('open')`);
   await saveShot('v221-composer-quota-popover.png');
 
@@ -637,17 +749,34 @@ try {
   })()`);
   await saveShot('v221-composer-ctx-popover.png');
 
-  // 浅色主题下核验「生成速率」浮层视觉
+  // 浅色主题下核验「生成速率」与「快捷提示词预设」浮层视觉
   await openUrl(`http://127.0.0.1:${port}/composer?theme=light`, 640, 440);
   await new Promise((r) => setTimeout(r, 320));
   await evalJs(`document.querySelector('[data-ag-ctx-role="speed"]').shadowRoot.getElementById('speed-trigger').click()`);
   await new Promise((r) => setTimeout(r, 280));
   await saveShot('v237-composer-speed-popover-light.png');
+  await evalJs(`document.querySelector('[data-kupa-presets-trigger]').shadowRoot.querySelector('.kp-btn').click()`);
+  await new Promise((r) => setTimeout(r, 320));
+  await saveShot('step2-composer-presets-light.png');
 
-  report.composerCheck = { domOrder, quotaPopOpen, quotaClosedAfterSpeed, quotaClosedAfterCtx, speedPopState, ctxPopState };
+  report.composerCheck = {
+    domOrder,
+    presetsPopState,
+    presetsClosedAfterQuota,
+    quotaPopOpen,
+    quotaClosedAfterSpeed,
+    quotaClosedAfterCtx,
+    speedPopState,
+    ctxPopState,
+  };
+  report.diagnostics = { consoleErrors, pageExceptions, networkFailures };
   console.log(JSON.stringify(report, null, 2));
 
-  // 核心断言
+  // 核心断言：零 Console 错误、零未捕获异常、零 4xx/5xx 网络失败
+  assert.deepEqual(consoleErrors, [], `页面出现 Console 报错: ${consoleErrors.join('; ')}`);
+  assert.deepEqual(pageExceptions, [], `页面出现未捕获异常: ${pageExceptions.join('; ')}`);
+  assert.deepEqual(networkFailures, [], `页面出现异常网络请求: ${networkFailures.join('; ')}`);
+
   for (const pm of report.panelMeasurements) {
     assert.ok(pm.features.scrollW <= pm.features.clientW, `${pm.viewport} 功能页出现横向溢出`);
     assert.ok(pm.tools.scrollW <= pm.tools.clientW, `${pm.viewport} 工具页出现横向溢出`);
@@ -658,6 +787,11 @@ try {
   console.log(`404x546 Features=${floatDark.features.scrollH}/${floatDark.features.clientH}, Tools=${floatDark.tools.scrollH}/${floatDark.tools.clientH}, Maint=${floatDark.maint.scrollH}/${floatDark.maint.clientH}`);
   assert.deepEqual(domOrder.children.slice(0, 4), ['speed', 'quota-badge', 'ring', 'permissions-selector-trigger']);
   assert.equal(domOrder.speedText, '143t/s');
+  assert.ok(presetsPopState.triggerH >= 28, `快捷提示词触发器命中高度应 >= 28px (got ${presetsPopState.triggerH})`);
+  assert.equal(presetsPopState.open, true);
+  assert.equal(presetsPopState.itemCount, 4);
+  assert.equal(presetsPopState.hasSearch, true);
+  assert.equal(presetsClosedAfterQuota, true);
   assert.equal(quotaPopOpen, true);
   assert.equal(quotaClosedAfterSpeed, true);
   assert.equal(quotaClosedAfterCtx, true);
