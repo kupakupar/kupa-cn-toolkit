@@ -50,6 +50,7 @@ export function createTitleCoordinator({
   let processedMapCache = { path: '', mtimeMs: -1, size: -1, map: null };
   let autoTitleRunning = false;
   let historyTitleTranslating = false;
+  let historyCancelRequested = false;
   let titleMutationQueue = Promise.resolve();
 
   function getCachedProcessedTitlesMap() {
@@ -436,6 +437,7 @@ export function createTitleCoordinator({
         }
 
         for (let offset = 0; offset < pending.length; offset += CHUNK_SIZE) {
+          if (historyCancelRequested) break;
           const slice = pending.slice(offset, offset + CHUNK_SIZE);
           let translated = [];
           try {
@@ -485,13 +487,15 @@ export function createTitleCoordinator({
           }
         }
 
-        if (allAppliedRecords.length === 0 && totalApplied === 0 && metaOut.lastError) {
+        const wasCanceled = historyCancelRequested;
+        if (!wasCanceled && allAppliedRecords.length === 0 && totalApplied === 0 && metaOut.lastError) {
           throw makeActionError(502, `历史标题翻译失败：${metaOut.lastError}`, 'title_translate_failed');
         }
         await fetchFreshSummaries(addr, csrf, 2500).catch(() => null);
 
         return {
           ok: true,
+          canceled: wasCanceled,
           total: pending.length,
           translated: totalApplied,
           skipped: totalUntranslated,
@@ -503,6 +507,7 @@ export function createTitleCoordinator({
       });
     } finally {
       historyTitleTranslating = false;
+      historyCancelRequested = false;
     }
   }
 
@@ -510,6 +515,7 @@ export function createTitleCoordinator({
     if (activeHistoryJob && activeHistoryJob.status === 'running') {
       return serializeHistoryJob(activeHistoryJob);
     }
+    historyCancelRequested = false;
     const job = {
       id: `ht_${Date.now()}_${++historyJobSeq}`,
       status: 'running',
@@ -551,6 +557,16 @@ export function createTitleCoordinator({
     return serializeHistoryJob(activeHistoryJob);
   }
 
+  function cancelHistoryTitleTranslateJob() {
+    const running = Boolean(historyTitleTranslating || activeHistoryJob?.status === 'running');
+    if (running) historyCancelRequested = true;
+    return {
+      ok: true,
+      canceling: running,
+      job: activeHistoryJob ? serializeHistoryJob(activeHistoryJob) : null,
+    };
+  }
+
   return {
     refreshTrajectoryMeta,
     ensureInitialMetaRefresh,
@@ -559,6 +575,7 @@ export function createTitleCoordinator({
     translateHistoryEnglishTitles,
     startHistoryTitleTranslateJob,
     getHistoryTitleJobStatus,
+    cancelHistoryTitleTranslateJob,
     getRecentConversations,
     getStats: () => ({
       pendingEnglishCount: cache.pendingEnglishCount,

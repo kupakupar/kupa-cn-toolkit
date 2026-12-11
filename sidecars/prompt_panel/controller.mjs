@@ -165,6 +165,8 @@ export function createSidecarController({
   let lastStateMemo = { sig: '', etag: '' };
   const brainScanInFlight = new Map();
   let shortcutAutoHealAttempted = false;
+  let activeReleaseJob = null;
+  let releaseJobSeq = 0;
 
   function setCnStatusCache(val, at = Date.now()) {
     cnStatusCache = { at, value: val, desktopSummary: buildDesktopSummary(val) };
@@ -460,6 +462,14 @@ export function createSidecarController({
             throw actionError(502, err?.message || '离线小模型下载失败', 'local_mt_download_failed');
           }
         }
+        if (op === 'cancel') {
+          if (typeof llmTranslation?.cancelLocalMtDownload === 'function') {
+            return llmTranslation.cancelLocalMtDownload();
+          }
+          return typeof llmTranslation?.getLocalMtStatus === 'function'
+            ? llmTranslation.getLocalMtStatus()
+            : { ready: false, downloading: false, progressPct: 0, canceled: false };
+        }
         if (op === 'remove') {
           if (typeof llmTranslation?.removeLocalMtModel !== 'function') {
             throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');
@@ -713,6 +723,10 @@ export function createSidecarController({
         if (!titleCoordinator) {
           throw actionError(500, '标题翻译协调器未就绪', 'title_coordinator_unavailable');
         }
+        if (data?.op === 'cancel' && typeof titleCoordinator.cancelHistoryTitleTranslateJob === 'function') {
+          const cancelRes = titleCoordinator.cancelHistoryTitleTranslateJob();
+          return { ...(await buildStateResponse('')), ...cancelRes };
+        }
         if (data?.op === 'status' && typeof titleCoordinator.getHistoryTitleJobStatus === 'function') {
           const job = titleCoordinator.getHistoryTitleJobStatus(data?.jobId || '');
           return { ...(await buildStateResponse('')), job };
@@ -852,13 +866,50 @@ export function createSidecarController({
         if (!selfUpdater) {
           throw actionError(500, '更新服务未就绪', 'release_unavailable');
         }
-        try {
+        if (data?.op === 'status') {
+          const reqId = typeof data?.jobId === 'string' ? data.jobId.trim() : '';
+          const matched = activeReleaseJob && (!reqId || activeReleaseJob.id === reqId)
+            ? { ...activeReleaseJob }
+            : null;
+          return { ...(await buildStateResponse('')), job: matched };
+        }
+        const runApplyUpdate = async () => {
           const applyResult = await selfUpdater.applyUpdate();
           if (cdpInjector && typeof cdpInjector.invalidateBundleCache === 'function') {
             cdpInjector.invalidateBundleCache();
           }
           clearCnStatusCache();
           pluginVersionCache = { at: 0, value: '' };
+          return applyResult;
+        };
+        if (data?.async === true) {
+          if (activeReleaseJob && activeReleaseJob.status === 'running') {
+            return { ...(await buildStateResponse('')), async: true, reused: true, job: { ...activeReleaseJob } };
+          }
+          const job = {
+            id: `rel_${Date.now()}_${++releaseJobSeq}`,
+            status: 'running',
+            startedAt: Date.now(),
+            finishedAt: 0,
+            result: null,
+            error: '',
+          };
+          activeReleaseJob = job;
+          void runApplyUpdate()
+            .then((applyResult) => {
+              job.status = 'done';
+              job.result = applyResult;
+              job.finishedAt = Date.now();
+            })
+            .catch((err) => {
+              job.status = 'error';
+              job.error = err?.message || '自动更新失败';
+              job.finishedAt = Date.now();
+            });
+          return { ...(await buildStateResponse('')), async: true, job: { ...job } };
+        }
+        try {
+          const applyResult = await runApplyUpdate();
           return { ...(await buildStateResponse('', { force: true })), applyResult };
         } catch (err) {
           throw actionError(400, err?.message || '自动升级失败', 'release_apply_failed');

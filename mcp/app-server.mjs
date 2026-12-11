@@ -103,9 +103,58 @@ export function buildMcpAppHtml({ pluginRoot = PLUGIN_ROOT } = {}) {
   const app = new App({ name: 'Kupa CN Toolkit', version: ${JSON.stringify(version)} }, {});
   let panelCtrl = null;
   let pendingTab = '';
+  let latestToolState = null;
+
+  function detectSystemTheme() {
+    try {
+      return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  }
 
   function normalizeTheme(raw) {
-    return String(raw || '').toLowerCase() === 'light' ? 'light' : 'dark';
+    if (!raw) return detectSystemTheme();
+    return String(raw).toLowerCase() === 'light' ? 'light' : 'dark';
+  }
+
+  function showLoadingError(msg, onRetry) {
+    const loadEl = document.getElementById('loading');
+    if (loadEl) {
+      loadEl.setAttribute('aria-busy', 'false');
+      loadEl.classList.add('loading-failed');
+    }
+    const cap = document.querySelector('.loading-caption');
+    if (cap) cap.textContent = msg;
+    const retryBtn = document.getElementById('loading-retry-btn');
+    if (retryBtn) {
+      retryBtn.classList.remove('hidden');
+      retryBtn.onclick = typeof onRetry === 'function' ? onRetry : null;
+    } else if (loadEl && typeof onRetry === 'function') {
+      let fbBtn = loadEl.querySelector('.kupa-loading-retry-fb');
+      if (!fbBtn) {
+        fbBtn = document.createElement('button');
+        fbBtn.type = 'button';
+        fbBtn.className = 'primary-btn sm kupa-loading-retry-fb';
+        fbBtn.textContent = '重试连接';
+        loadEl.appendChild(fbBtn);
+      }
+      fbBtn.onclick = onRetry;
+    }
+  }
+
+  function clearLoadingError() {
+    const loadEl = document.getElementById('loading');
+    if (loadEl) {
+      loadEl.setAttribute('aria-busy', 'true');
+      loadEl.classList.remove('loading-failed');
+      const fbBtn = loadEl.querySelector('.kupa-loading-retry-fb');
+      if (fbBtn) fbBtn.remove();
+    }
+    const retryBtn = document.getElementById('loading-retry-btn');
+    if (retryBtn) retryBtn.classList.add('hidden');
+    const cap = document.querySelector('.loading-caption');
+    if (cap) cap.textContent = '正在连接工作台…';
   }
 
   function applyHostCtx(ctx) {
@@ -135,6 +184,13 @@ export function buildMcpAppHtml({ pluginRoot = PLUGIN_ROOT } = {}) {
       pendingTab = sc.initialTab;
       if (panelCtrl) panelCtrl.switchView(sc.initialTab);
     }
+    if (sc && sc.state && typeof sc.state === 'object') {
+      latestToolState = sc.state;
+      if (panelCtrl && typeof panelCtrl.hydrateState === 'function') {
+        panelCtrl.hydrateState(sc.state);
+        return;
+      }
+    }
     if (panelCtrl) panelCtrl.reload(true, false);
   };
 
@@ -148,33 +204,43 @@ export function buildMcpAppHtml({ pluginRoot = PLUGIN_ROOT } = {}) {
       try { payload = JSON.parse(res.content[0].text); } catch {}
     }
     if (!payload || payload.ok === false) {
-      const err = new Error((payload && payload.error) || '后端 Sidecar 暂未就绪，请稍候重试');
+      const err = new Error((payload && payload.error) || '后台服务暂时未就绪，请稍候重试');
       if (payload && payload.code) err.code = payload.code;
       throw err;
     }
     return payload.data;
   }
 
-  (async () => {
+  let connecting = false;
+  async function connectAndMount() {
+    if (connecting) return;
+    connecting = true;
+    clearLoadingError();
     try {
       await app.connect();
       const ctx = app.getHostContext();
       applyHostCtx(ctx);
-      const initialTheme = ctx && ctx.theme ? normalizeTheme(ctx.theme) : 'dark';
+      const initialTheme = ctx && ctx.theme ? normalizeTheme(ctx.theme) : detectSystemTheme();
+      document.documentElement.dataset.theme = initialTheme;
       panelCtrl = mount({
         root: document,
         themeEl: document.documentElement,
         embedded: true,
         initialTheme,
+        initialState: latestToolState,
         isVisible: () => !document.hidden,
         invoke: invokeBridge,
       });
       if (pendingTab) panelCtrl.switchView(pendingTab);
     } catch (err) {
-      const cap = document.querySelector('.loading-caption');
-      if (cap) cap.textContent = 'MCP App 连接失败：' + (err && err.message ? err.message : String(err));
+      showLoadingError('连接工作台失败，请点击重试或重新打开面板', () => {
+        void connectAndMount();
+      });
+    } finally {
+      connecting = false;
     }
-  })();
+  }
+  void connectAndMount();
 })();
 `.trim();
 

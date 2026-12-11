@@ -7,7 +7,7 @@
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { openExternalAuthUrl } from '../../lib/sync-cli.mjs';
-import { createSyncEngine } from '../../lib/sync-engine.mjs';
+import { createSyncEngine, detectCloudSyncDirHints } from '../../lib/sync-engine.mjs';
 
 const COLD_APPLY_SCRIPT_PATH = fileURLToPath(new URL('../../lib/sync-cold-apply.mjs', import.meta.url));
 
@@ -215,6 +215,20 @@ export function createSyncCoordinator({
       case 'gdriveLogout': {
         const sync = engine.logoutGdrive();
         return { ok: true, sync };
+      }
+      case 'cancelAuth': {
+        const res = typeof engine.cancelGdriveLogin === 'function'
+          ? engine.cancelGdriveLogin()
+          : { canceled: false, status: getSummary() };
+        return { ok: true, canceled: res.canceled, sync: res.status };
+      }
+      case 'probeLocalDir': {
+        const probeResult = await engine.probeLocalDir(data?.localDir);
+        return { ok: true, probeResult, sync: getSummary() };
+      }
+      case 'detectDirs': {
+        const dirs = detectCloudSyncDirHints();
+        return { ok: true, dirs, sync: getSummary() };
       }
       case 'push':
       case 'pull':
