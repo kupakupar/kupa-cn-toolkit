@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.6.0';
+  const PANEL_CTRL_VERSION = '2.7.0';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
