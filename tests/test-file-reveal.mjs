@@ -257,4 +257,47 @@ function makeFileBtn(uri) {
   console.log('Test 6 (可写 electronNative.showContextMenu 代理卸载严格还原无闭包残留) PASSED');
 }
 
+// Test 7 (v2.7.1 回归): 兼容 Windows 双斜杠盘符 URI (file://c%3A/... 与 file://C:/...) 且不误伤 UNC 网络路径
+{
+  const env = createMockEnv({ frozenElectron: true });
+  env.setNextChoice('__ag-file-reveal-copy-path');
+  const btn = makeFileBtn('file://c%3A/Users/kupakupa/demo/two-slash.txt#L12');
+  env.dispatchContextMenu([btn], { hostWouldPrevent: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(env.copiedTexts[0], 'C:\\Users\\kupakupa\\demo\\two-slash.txt', '双斜杠编码盘符 file://c%3A/ 应规范化为本地盘符路径');
+
+  env.setNextChoice('__ag-file-reveal-in-explorer');
+  env.dispatchContextMenu([btn], { hostWouldPrevent: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(env.revealNativeCalls[0], 'file:///c:/Users/kupakupa/demo/two-slash.txt', '双斜杠编码盘符应规范化为标准 file:///c:/ URI');
+
+  if (process.platform === 'win32') {
+    const pathMod = await import('node:path');
+    const { createRequire } = await import('node:module');
+    const req = createRequire(import.meta.url);
+    const { revealFileInExplorer } = req(pathMod.join(__H_ROOT, 'lib', 'cdp-launcher.cjs'));
+    const pluginJsonAbs = pathMod.join(__H_ROOT, 'plugin.json');
+    const drive = pluginJsonAbs[0].toLowerCase();
+    const rest = pluginJsonAbs.slice(2).replace(/\\/g, '/');
+    const twoSlashEncoded = `file://${drive}%3A${rest}`;
+    let spawnedArgs = null;
+    const res = revealFileInExplorer(twoSlashEncoded, {
+      spawnFn: (_cmd, args) => {
+        spawnedArgs = args;
+        return { unref() {} };
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(pathMod.resolve(res.path).toLowerCase(), pathMod.resolve(pluginJsonAbs).toLowerCase());
+    assert.ok(Array.isArray(spawnedArgs) && spawnedArgs[0].toLowerCase().includes('plugin.json'));
+
+    assert.throws(
+      () => revealFileInExplorer('file://nonexistent-unc-host/share/demo.txt', { spawnFn: () => ({ unref() {} }) }),
+      /\\\\nonexistent-unc-host\\share\\demo\.txt/i,
+      'UNC 网络共享路径不应被双斜杠盘符正则误改'
+    );
+  }
+  console.log('Test 7 (v2.7.1 双斜杠 Windows 盘符 URI 前后端统一规范化与 UNC 保护回归) PASSED');
+}
+
 console.log('ALL FILE REVEAL TESTS PASSED');

@@ -591,6 +591,40 @@ try {
   assert.ok(parseFloat(expandCheck.firstBorder) >= 1, '展开态下过程节点应具备左侧时间轴边框');
   console.log('Test 3 (点击展开 + 抗 MutationObserver 防回折) PASSED');
 
+  // Test 3b (v2.7.1 回归)：展开态子节点即使带 w-full (width:100%) 也绝不向右侧溢出裁切
+  const overflowCheck = await evalJs(`(() => {
+    const multiList = document.querySelector('#turn-multi [data-step-list]');
+    const firstProc = multiList.querySelector('[data-kupa-step-role="process"]');
+    const origW = firstProc.style.width;
+    firstProc.style.width = '100%';
+    const listRect = multiList.getBoundingClientRect();
+    const procRect = firstProc.getBoundingClientRect();
+    const prose = firstProc.querySelector('[data-testid="planner-response-text"]');
+    const proseRect = prose ? prose.getBoundingClientRect() : procRect;
+    const out = {
+      listRight: Math.round(listRect.right),
+      procRight: Math.round(procRect.right),
+      proseRight: Math.round(proseRect.right),
+      listClientW: multiList.clientWidth,
+      listScrollW: multiList.scrollWidth,
+    };
+    firstProc.style.width = origW;
+    return out;
+  })()`);
+  assert.ok(
+    overflowCheck.procRight <= overflowCheck.listRight + 1,
+    `展开态过程节点右侧不得溢出容器: procRight=${overflowCheck.procRight} > listRight=${overflowCheck.listRight}`
+  );
+  assert.ok(
+    overflowCheck.proseRight <= overflowCheck.listRight + 1,
+    `展开态正文右侧不得溢出容器: proseRight=${overflowCheck.proseRight} > listRight=${overflowCheck.listRight}`
+  );
+  assert.ok(
+    overflowCheck.listScrollW <= overflowCheck.listClientW + 1,
+    `展开态步骤容器不应产生横向溢出: scrollWidth=${overflowCheck.listScrollW} > clientWidth=${overflowCheck.listClientW}`
+  );
+  console.log('Test 3b (v2.7.1 展开态 w-full 零右侧溢出裁切回归) PASSED');
+
   // 截取深色模式展开态视觉图
   const multiClipExpanded = await evalJs(`(() => {
     const r = document.getElementById('turn-multi').getBoundingClientRect();

@@ -424,5 +424,13 @@
   "Use mujoco-playground-rl to create and train a quadruped joystick locomotion RL task on a new MuJoCo Menagerie robot": "使用 mujoco-playground-rl 为新的 MuJoCo Menagerie 机器人创建并训练四足摇杆运动强化学习任务",
   "Launch a live MuJoCo Studio simulation in this workspace": "在此工作区启动实时 MuJoCo Studio 仿真",
   "Create a SimReady MuJoCo asset in Blender from a product URL or reference photo": "根据产品 URL 或参考照片在 Blender 中创建 SimReady MuJoCo 资产",
-  "Audit an existing MuJoCo model.xml with the 10-scenario physics suite and fix any defects": "使用 10 场景物理测试套件审计现有的 MuJoCo model.xml 并修复缺陷"
+  "Audit an existing MuJoCo model.xml with the 10-scenario physics suite and fix any defects": "使用 10 场景物理测试套件审计现有的 MuJoCo model.xml 并修复缺陷",
+  "Build and manage Whenever workflow automations from Antigravity: write and save workflows, turn them on, and read the results of past runs.": "在 Antigravity 中构建和管理 Whenever 工作流自动化: 编写并保存工作流、启用运行并查看历史运行结果.",
+  "Draft client-ready legal documents through natural conversation. Every document is generated deterministically from your firm's approved precedents in Smarter Drafter.": "通过自然对话起草可交付客户的法律文书. 每份文档均基于律所在 Smarter Drafter 中审定的先例模板确定性生成.",
+  "Work with your Ideals virtual data rooms: find and read documents, manage rooms, folders, users and permissions, and handle Q&A for due diligence.": "操作 Ideals 虚拟数据室: 查找与阅读文档、管理数据室、文件夹、用户与权限，并处理尽职调查问答.",
+  "Research and note up New Zealand case law and legislation, read judgment text, and search persuasive England & Wales authority. A Res Ipsa account is required.": "检索并标注新西兰判例法与法规、阅读判决书正文，并查询英格兰与威尔士参考判例. 需要 Res Ipsa 账号.",
+  "Reliable Polish, Lithuanian and EU legal sources – legal acts and court rulings, including ECJ rulings, plus ECHR case law. Every result has a link your agent can cite.": "可靠的波兰、立陶宛及欧盟法律来源——涵盖法律法规、法院裁决(含欧盟法院裁决)及欧洲人权法院判例，每条结果均附智能体可引用的来源链接.",
+  "Legal research over national and EU law for lawyers: legislation, case law and regulatory decisions, every result linked to its source.": "面向律师的国家法与欧盟法检索工具: 涵盖法规、判例法及监管裁决，每条结果均链接至原始出处.",
+  "Real-time SAST guardrails, supply chain package risk enrichment, and secrets/SCA scanning of agent file edits, powered by Palo Alto Networks Cortex AppSec.": "由 Palo Alto Networks Cortex AppSec 驱动，为智能体文件编辑提供实时 SAST 安全护栏、供应链依赖风险增强及密钥/SCA 扫描.",
+  "Search legislation, regulation, hearings and transcripts, and read your PolicyMate feed, daily briefings and upcoming events.": "检索立法、法规、听证会与实录，并阅读 PolicyMate 动态、每日简报及近期日程."
 }

@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.7.0",
-  "tag": "v2.7.0",
-  "publishedAt": "2026-12-11T18:22:15.005Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.7.0/kupa-cn-toolkit-v2.7.0.zip",
-  "sha256": "eb1d6ee9eda104bd3f0e4e188e2732f39d86459c8f0022a594f87e5e294d459c",
-  "size": 860719,
+  "version": "2.7.1",
+  "tag": "v2.7.1",
+  "publishedAt": "2026-12-12T02:18:00.499Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.7.1/kupa-cn-toolkit-v2.7.1.zip",
+  "sha256": "f05f4ad9e5f74d47a29ce31199be08c6fe07cf32b2348321e4717130a1c462b4",
+  "size": 862368,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.7.0（Apple HIG 全站三步精修 + 深度瘦身 + 云同步状态 10x 提速）：① 体验与交互逻辑重构：桥接分层超时与统一口语报错、所有桌面浮层遵循悬停不抢点击互斥协议、破坏性操作统一 350ms 防误触内联确认、快捷预设删除支持 6 秒全局 Toast 撤销并恢复原顺序、云盘目录只读探测防误写、应用更新改异步轮询防 MCP 超时；② Apple HIG 静态视觉与信息架构打底：主面板与 8 个桌面注入组件收口共享 --kupa-* 单一视觉 Token，优先桥接宿主主题并回退 Apple HIG 灰阶与单一主色，MCP 全页工作台去碎卡片改左右双栏整板、补绘前防白闪、清零 404px 截断与孤字换行，全站兜底 prefers-reduced-transparency / prefers-contrast / forced-colors 并消除 Windows 滚动条箭头；③ Apple HIG 动效与直接操纵精修：统一语义时长阶梯与高阻尼 CSS linear() 弹簧、快捷预设升级 1:1 跟手浮卡拖拽 + 兄弟行 FLIP 实时让位、悬浮窗 4px 阈值保护锚定 + 橡皮筋阻尼与磁吸蓝线预览、消除跨浮层双毛玻璃叠影与 MCP iframe 折叠逐帧抖动、复活配额环/速率 scaleY 柱/幽灵建议过渡、补齐成功 Toast 与减弱动效脉冲降级；④ 架构深度瘦身与性能提速：ZIP/CRC-32、脑区异步清理、stream-json 投影与 agy CLI 发现统一收口单一真源，云同步 getStatus() 凭据批量检测与 stat 键缓存提速 10.3 倍并修复重试退避 unref 中断。"
+  "changelog": "Kupa CN Toolkit v2.7.1（适配 Antigravity v2.40.0 + 执行过程防裁切修复）：① 全面适配 Antigravity v2.40.0：补齐内置浏览器标签页静音（Mute/Unmute Tab）、长对话回到顶部悬浮按钮（Scroll to top）、侧边栏内联插件折叠按钮、远程 SSH 服务端报错提示与 8 个新增合作伙伴插件（Whenever、Smarter Drafter、Ideals、Res Ipsa、Vasara、DirectCase Legal Search、Cortex AppSec、PolicyMate）中文词条，并将内置词库版本同步升至 2.40.0；② 修复展开「执行过程」时右侧文字溢出裁切：为步骤容器与展开态过程节点补齐 width: auto、min-width: 0、max-width: calc(100% - 10px) 与 box-sizing: border-box 约束，根治 w-full/弹性子项叠加左侧时间轴缩进向右溢出的问题；③ 文件定位兼容 Windows 双斜杠盘符 URI：前后端统一规范化 file://c%3A/... 与 file://C:/... 盘符路径并保持 UNC 网络路径不受影响。"
 }

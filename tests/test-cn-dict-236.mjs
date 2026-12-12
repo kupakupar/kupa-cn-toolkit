@@ -897,6 +897,47 @@ try {
   assert.ok(v20.firedInputCount >= 2, '回填英文检索词必须触发原生 input 事件驱动 React 筛选');
   console.log('PASS [3d] v2.3.20 2.39.0 词条与 Settings Search 中文搜索联想回归');
 
+  // 3e. v2.7.1 Antigravity 2.40.0 新增词条（浏览器标签静音、回到顶部、侧栏内联插件、SSH 与新合作伙伴插件）回归
+  const v240Check = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      const box = document.createElement('div');
+      box.id = 'v240-check-box';
+      box.innerHTML = [
+        '<span id="v240-mute">Mute Tab</span>',
+        '<span id="v240-unmute">Unmute Tab</span>',
+        '<span id="v240-top">Scroll to top</span>',
+        '<span id="v240-collapse">Collapse plugins</span>',
+        '<span id="v240-ssh">Could not stop the SSH server</span>',
+        '<p id="v240-whenever">Build and manage Whenever workflow automations from Antigravity: write and save workflows, turn them on, and read the results of past runs.</p>',
+        '<p id="v240-appsec">Real-time SAST guardrails, supply chain package risk enrichment, and secrets/SCA scanning of agent file edits, powered by Palo Alto Networks Cortex AppSec.</p>',
+      ].join('');
+      document.body.appendChild(box);
+      await new Promise((r) => setTimeout(r, 80));
+      const out = {
+        mute: document.getElementById('v240-mute').textContent,
+        unmute: document.getElementById('v240-unmute').textContent,
+        top: document.getElementById('v240-top').textContent,
+        collapse: document.getElementById('v240-collapse').textContent,
+        ssh: document.getElementById('v240-ssh').textContent,
+        whenever: document.getElementById('v240-whenever').textContent,
+        appsec: document.getElementById('v240-appsec').textContent,
+      };
+      box.remove();
+      return out;
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const v240 = v240Check.result.value;
+  assert.equal(v240.mute, '静音标签页');
+  assert.equal(v240.unmute, '取消静音标签页');
+  assert.equal(v240.top, '回到顶部');
+  assert.equal(v240.collapse, '收起插件');
+  assert.equal(v240.ssh, '无法停止 SSH 服务端');
+  assert.ok(v240.whenever.includes('Whenever') && v240.whenever.includes('工作流自动化'), `Whenever 简介应汉化: ${v240.whenever}`);
+  assert.ok(v240.appsec.includes('Cortex AppSec') && v240.appsec.includes('实时 SAST 安全护栏'), `Cortex AppSec 简介应汉化: ${v240.appsec}`);
+  console.log('PASS [3e] v2.7.1 Antigravity 2.40.0 新增词条与合作伙伴插件汉化回归');
+
   // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
   await send('Runtime.evaluate', {
     expression: `(() => {
