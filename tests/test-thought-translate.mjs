@@ -25,7 +25,9 @@ try {
   assert.equal('thoughtTranslateModel' in stDefault, false, '不应残留已移除的 thoughtTranslateModel');
   assert.equal('thoughtTranslateModelId' in stDefault, false, '不应残留已移除的 thoughtTranslateModelId');
   assert.equal('thoughtTranslateTrigger' in stDefault, false, '不应残留已移除的 thoughtTranslateTrigger');
-  assert.equal(stDefault.enablePromptPredict, false, 'enablePromptPredict 默认应为 false（按需开启）');
+  assert.equal('enablePromptPredict' in stDefault, false, '不应残留已移除的 enablePromptPredict');
+  assert.equal('promptPredictModel' in stDefault, false, '不应残留已移除的 promptPredictModel');
+  assert.equal('enableTopbarWidget' in stDefault, false, '不应残留已移除的 enableTopbarWidget');
 
   const afterDisable = cnCore.updateSettings(
     { autoTranslateThinking: false },
@@ -220,40 +222,11 @@ try {
   }
 
 
-  // 2.6 readPanelAssets / readLogoDataUrl 按 mtimeMs 缓存且变更自动失效
-  {
-    const assetRoot = path.join(tmpRoot, 'asset-cache-fixture');
-    fs.mkdirSync(path.join(assetRoot, 'sidecars', 'prompt_panel'), { recursive: true });
-    fs.mkdirSync(path.join(assetRoot, 'assets'), { recursive: true });
-    const htmlFile = path.join(assetRoot, 'sidecars', 'prompt_panel', 'index.html');
-    const cssFile = path.join(assetRoot, 'sidecars', 'prompt_panel', 'styles.css');
-    const logoFile = path.join(assetRoot, 'assets', 'logo.svg');
-    fs.writeFileSync(htmlFile, '<html><body><div>V1</div><script>x()</script></body></html>', 'utf8');
-    fs.writeFileSync(cssFile, '.a{color:red}', 'utf8');
-    fs.writeFileSync(logoFile, '<svg><text>V1</text></svg>', 'utf8');
+  // 2.6 验证已下线的桌面悬浮窗资产读取器已彻底移除
+  assert.equal(mainHost.readPanelAssets, undefined, 'readPanelAssets 必须已移除');
+  assert.equal(mainHost.readLogoDataUrl, undefined, 'readLogoDataUrl 必须已移除');
 
-    const a1 = mainHost.readPanelAssets(assetRoot);
-    assert.equal(a1.bodyHtml, '<div>V1</div>');
-    assert.equal(a1.css, '.a{color:red}');
-    const origReadFileSync = fs.readFileSync;
-    let diskReads = 0;
-    fs.readFileSync = (...args) => {
-      if (String(args[0] || '').startsWith(assetRoot)) diskReads++;
-      return origReadFileSync.apply(fs, args);
-    };
-    try {
-      const a2 = mainHost.readPanelAssets(assetRoot);
-      assert.equal(a2.bodyHtml, '<div>V1</div>');
-      assert.equal(diskReads, 0, '未变更静态面板资产第二次读取必须命中 mtimeMs 缓存，0 次 readFileSync');
-    } finally {
-      fs.readFileSync = origReadFileSync;
-    }
-    fs.writeFileSync(htmlFile, '<html><body><div>V2-UPDATED</div></body></html>', 'utf8');
-    const a3 = mainHost.readPanelAssets(assetRoot);
-    assert.equal(a3.bodyHtml, '<div>V2-UPDATED</div>', '文件体积/mtime 变更后缓存必须自动失效并读取新内容');
-  }
-
-  console.log('Part 2 (lib/llm-translation.cjs 免费翻译 + 冷却并发 + 资产缓存 + 真实探针) 通过 ✓');
+  console.log('Part 2 (lib/llm-translation.cjs 免费翻译 + 冷却并发 + 真实探针) 通过 ✓');
 
   // =========================================================================
   // Part 3: desktop/renderer-widget.js 展开按需翻译 DOM 沙箱完整验证

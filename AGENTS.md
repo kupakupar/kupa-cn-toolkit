@@ -17,14 +17,14 @@
 
 ## 2. 已拍板 Non-Goals（不要回头重做）
 
-- 不恢复旧 `app.asar` 改包链路、`desktop/renderer-ls-rpc.js`、`hooks/command-guard.mjs`、`lib/cdp-task-notify.js`、`mcp/fast-tools-server.mjs`、`lib/workspace-tools.mjs` 薄转发门面或已退役的 `brandTitle` 隐藏品牌名开关（默认恒保留 `Antigravity` 原品牌名）。
+- 不恢复旧 `app.asar` 改包链路、`desktop/renderer-ls-rpc.js`、`hooks/command-guard.mjs`、`lib/cdp-task-notify.js`、`mcp/fast-tools-server.mjs`、`lib/workspace-tools.mjs` 薄转发门面、`lib/cdp-prompt-predict.js` / `lib/prompt-predictor.mjs`（输入框下一句预知）、顶部标题栏悬浮窗壳子（`enableTopbarWidget` / `panel.assets`）或已退役的 `brandTitle` 隐藏品牌名开关（默认恒保留 `Antigravity` 原品牌名）。
 - 不依赖 `lastUsedAt` / `updatedAt` 自动重排快捷提示词预设（顺序恒定固定，仅允许手动置顶或拖动改变）。
-- 顶部标题栏悬浮窗默认关闭（左侧栏原生 MCP App 工作台为主入口），仅在「维护」页按需手动开启。
+- 左侧栏原生 MCP App 工作台为主入口，`desktop/renderer-widget.js` 仅保留轻量全局 Toast 与思考译中共享观测器总线（不再挂载顶部标题栏入口或悬浮窗）。
 - 本机自查报告仅放在 `体检报告/`（已被 `.gitignore` 与 `.ignore` 忽略），绝不提交进版本库。
 
 ## 3. 常驻验证与发布闭环入口
 
-- **一键全量验收（架构守卫 + 25 套单测与无头 Chromium E2E）**：`npm test`
+- **一键全量验收（架构守卫 + 全套单测与无头 Chromium E2E）**：`npm test`
 - **架构守卫快检**：`npm run test:guard`
 - **发布预检 + 生成完整 6 资产发布包（含自更新解压自检）**：
   - 预检：`npm run release:dry`

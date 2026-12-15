@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.7.1",
-  "tag": "v2.7.1",
-  "publishedAt": "2026-12-12T02:18:00.499Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.7.1/kupa-cn-toolkit-v2.7.1.zip",
-  "sha256": "f05f4ad9e5f74d47a29ce31199be08c6fe07cf32b2348321e4717130a1c462b4",
-  "size": 862368,
+  "version": "2.8.0",
+  "tag": "v2.8.0",
+  "publishedAt": "2026-12-15T05:26:59.637Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.8.0/kupa-cn-toolkit-v2.8.0.zip",
+  "sha256": "16fb84cbb68d1648af89da3045582761ad00a6f64ab3019c929fe224d835e4ba",
+  "size": 800641,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.7.1（适配 Antigravity v2.40.0 + 执行过程防裁切修复）：① 全面适配 Antigravity v2.40.0：补齐内置浏览器标签页静音（Mute/Unmute Tab）、长对话回到顶部悬浮按钮（Scroll to top）、侧边栏内联插件折叠按钮、远程 SSH 服务端报错提示与 8 个新增合作伙伴插件（Whenever、Smarter Drafter、Ideals、Res Ipsa、Vasara、DirectCase Legal Search、Cortex AppSec、PolicyMate）中文词条，并将内置词库版本同步升至 2.40.0；② 修复展开「执行过程」时右侧文字溢出裁切：为步骤容器与展开态过程节点补齐 width: auto、min-width: 0、max-width: calc(100% - 10px) 与 box-sizing: border-box 约束，根治 w-full/弹性子项叠加左侧时间轴缩进向右溢出的问题；③ 文件定位兼容 Windows 双斜杠盘符 URI：前后端统一规范化 file://c%3A/... 与 file://C:/... 盘符路径并保持 UNC 网络路径不受影响。"
+  "changelog": "Kupa CN Toolkit v2.8.0（适配 Antigravity v2.41.0 + 深度瘦身清理）：① 全面适配 Antigravity v2.41.0：补齐本地文件定位（Reveal in Explorer/File Manager）、手动刷新套餐与配额（Refresh plan and quota）、Google Drive 附件授权与上传限制、企业组织白名单/拦截提示、Open Browser / 侧边面板等 18 条全新界面词条，以及 4 个新增合作伙伴插件（Firecrawl、Obsidian、Bird、Solve Intelligence）官方原文简介汉化，内置词库版本同步升至 2.41.0；② 彻底移除过时的标题栏悬浮窗入口与浮窗壳子（官方左侧栏全局 MCP App 已完全取代）：desktop/renderer-widget.js 从 1,729 行精简至 554 行轻量 Toast 与思考翻译共享总线，不再向主页面注入 panelAppJs 或 20KB base64 Logo，同步下线 readPanelAssets / readLogoDataUrl / panel.assets；③ 彻底移除闲置的输入框下一句提示词预知模块（cdp-prompt-predict.js 与 prompt-predictor.mjs），桌面注入负载更轻、零冗余进程，历史 state.json 字段读取时自动静默忽略保持完全兼容。"
 }

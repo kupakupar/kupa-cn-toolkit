@@ -219,9 +219,12 @@ export function runArchitectureGuard() {
     assert.ok(!ctxSrc.includes('initAntigravityContextMonitor') && !ctxSrc.includes("process.type !== 'browser'"), 'context_monitor.js 禁止残留 Electron app.asar 注入逻辑');
     assert.ok(cdpInjSrc.includes('cdp-runtime-core.js'), 'lib/cdp-injector.mjs 必须注入 lib/cdp-runtime-core.js');
 
-    // Batch 5 renderer decomposition & panel CSS/state invariants
-    const widgetLines = fs.readFileSync(path.join(REPO_ROOT, 'desktop/renderer-widget.js'), 'utf8').split(/\r?\n/).length;
-    assert.ok(widgetLines < 1800, `desktop/renderer-widget.js 应保持拆解后轻量化 (<1800 行)，当前 ${widgetLines} 行`);
+    // Batch 5 + v2.8.0 renderer decomposition & panel CSS/state invariants
+    const widgetSrc = fs.readFileSync(path.join(REPO_ROOT, 'desktop/renderer-widget.js'), 'utf8');
+    const widgetLines = widgetSrc.split(/\r?\n/).length;
+    assert.ok(widgetLines < 650, `desktop/renderer-widget.js 应保持轻量 Toast/宿主总线 (<650 行)，当前 ${widgetLines} 行`);
+    assert.ok(widgetSrc.includes('window.__kupadeskShowToast') && widgetSrc.includes('window.__kupaDesktopHost'), 'desktop/renderer-widget.js 必须保留 __kupadeskShowToast 与 __kupaDesktopHost 共享总线');
+    assert.ok(!widgetSrc.includes('kupadesk-float-host') && !widgetSrc.includes('data-kupadesk-topbar'), 'desktop/renderer-widget.js 禁止重新引入已下线的悬浮窗/顶栏入口');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'desktop/renderer-thought-translate.js')), '缺少 desktop/renderer-thought-translate.js');
     assert.ok(cdpInjSrc.includes('renderer-thought-translate.js'), 'lib/cdp-injector.mjs 必须注入 renderer-thought-translate.js');
     assert.ok(!cdpInjSrc.includes('renderer-ls-rpc.js'), 'lib/cdp-injector.mjs 禁止注入已下线的 renderer-ls-rpc.js');
@@ -257,7 +260,7 @@ export function runArchitectureGuard() {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/brain-cleaner.mjs')), '缺少 lib/brain-cleaner.mjs');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/conversation-exporter.mjs')), '缺少 lib/conversation-exporter.mjs');
 
-    // Retired module anti-regression guard (v2.3.9 + v2.3.17 + v2.3.20 + v2.6.0 cleanup)
+    // Retired module anti-regression guard (v2.3.9 + v2.3.17 + v2.3.20 + v2.6.0 + v2.8.0 cleanup)
     for (const retired of [
       'lib/cdp-task-notify.js',
       'lib/workspace-tools.mjs',
@@ -271,6 +274,8 @@ export function runArchitectureGuard() {
       'desktop/renderer-ls-rpc.js',
       'lib/cn-runner.cjs',
       'vendor/antigravity-file-reveal-plugin',
+      'lib/cdp-prompt-predict.js',
+      'lib/prompt-predictor.mjs',
     ]) {
       assert.ok(!fs.existsSync(path.join(REPO_ROOT, retired)), `已下线的废弃模块不得重新引入: ${retired}`);
     }
@@ -322,25 +327,23 @@ export function runArchitectureGuard() {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vendor/mcp-ext-apps/ext-apps-client.js')), '缺少 vendor/mcp-ext-apps/ext-apps-client.js');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vendor/mcp-ext-apps/LICENSE.txt')), '缺少 vendor/mcp-ext-apps/LICENSE.txt');
 
-    // Route A prompt-predictor security invariants: official agy CLI stream-json only, zero LS RPC, parity redaction
-    const predBackendSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/prompt-predictor.mjs'), 'utf8');
-    const predClientSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/cdp-prompt-predict.js'), 'utf8');
-    assert.ok(predBackendSrc.includes('--input-format') && predBackendSrc.includes('stream-json'), 'lib/prompt-predictor.mjs 必须走官方 agy CLI stream-json 通道');
-    assert.ok(!predBackendSrc.includes('ls-rpc') && !predBackendSrc.includes('callLocalLsRpc'), 'lib/prompt-predictor.mjs 禁止依赖内部 LS RPC');
-    const extractPatternLines = (src, varName) => {
-      const m = src.match(new RegExp(`const ${varName} = \\[([\\s\\S]*?)\\];`));
-      assert.ok(m, `缺少脱敏规则表 ${varName}`);
-      return m[1]
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .join('\n');
-    };
-    assert.equal(
-      extractPatternLines(predBackendSrc, 'SECRET_PATTERNS'),
-      extractPatternLines(predClientSrc, 'CLIENT_SECRET_PATTERNS'),
-      'lib/prompt-predictor.mjs 与 lib/cdp-prompt-predict.js 脱敏规则必须严格一致'
-    );
+    // v2.8.0 retired floating-window shell & prompt-prediction anti-regression guard
+    for (const slimFile of [
+      'lib/cn-core.cjs',
+      'lib/cdp-injector.mjs',
+      'lib/runtime-config.cjs',
+      'lib/sync-manifest.mjs',
+      'sidecars/prompt_panel/controller.mjs',
+      'mcp/app-server.mjs',
+    ]) {
+      const s = fs.readFileSync(path.join(REPO_ROOT, slimFile), 'utf8');
+      assert.ok(
+        !/\b(?:enableTopbarWidget|enablePromptPredict|promptPredictModel|readPanelAssets|readLogoDataUrl)\b/.test(s),
+        `${slimFile} 禁止重新引入已下线的悬浮窗开关/下一句预知/面板资产读取器`
+      );
+    }
+    const llmTransSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/llm-translation.cjs'), 'utf8');
+    assert.ok(!/\b(?:readPanelAssets|readLogoDataUrl)\b/.test(llmTransSrc), 'lib/llm-translation.cjs 禁止残留已下线的 readPanelAssets / readLogoDataUrl');
 
     assert.ok(lineCount('sidecars/prompt_panel/main.mjs') < 350, `sidecars/prompt_panel/main.mjs 应保持薄入口 (<350 行)`);
     const controllerSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/controller.mjs'), 'utf8');

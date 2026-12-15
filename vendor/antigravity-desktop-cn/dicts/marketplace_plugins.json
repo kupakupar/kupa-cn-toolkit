@@ -432,5 +432,9 @@
   "Reliable Polish, Lithuanian and EU legal sources – legal acts and court rulings, including ECJ rulings, plus ECHR case law. Every result has a link your agent can cite.": "可靠的波兰、立陶宛及欧盟法律来源——涵盖法律法规、法院裁决(含欧盟法院裁决)及欧洲人权法院判例，每条结果均附智能体可引用的来源链接.",
   "Legal research over national and EU law for lawyers: legislation, case law and regulatory decisions, every result linked to its source.": "面向律师的国家法与欧盟法检索工具: 涵盖法规、判例法及监管裁决，每条结果均链接至原始出处.",
   "Real-time SAST guardrails, supply chain package risk enrichment, and secrets/SCA scanning of agent file edits, powered by Palo Alto Networks Cortex AppSec.": "由 Palo Alto Networks Cortex AppSec 驱动，为智能体文件编辑提供实时 SAST 安全护栏、供应链依赖风险增强及密钥/SCA 扫描.",
-  "Search legislation, regulation, hearings and transcripts, and read your PolicyMate feed, daily briefings and upcoming events.": "检索立法、法规、听证会与实录，并阅读 PolicyMate 动态、每日简报及近期日程."
+  "Search legislation, regulation, hearings and transcripts, and read your PolicyMate feed, daily briefings and upcoming events.": "检索立法、法规、听证会与实录，并阅读 PolicyMate 动态、每日简报及近期日程.",
+  "Search and access more data. Search the web, scrape any page into clean Markdown or structured data, and interact with live pages through hosted Firecrawl MCP.": "搜索并获取更多网页数据: 搜索互联网、将任意页面抓取为整洁的 Markdown 或结构化数据，并通过托管 Firecrawl MCP 与实时页面交互.",
+  "Work with local Obsidian vaults using the Obsidian CLI and skills for Markdown, Bases, Canvas, Sync and Publish, web extraction, and templates.": "通过 Obsidian CLI 与相关技能操作本地 Obsidian 知识库，支持 Markdown、Bases、Canvas、同步与发布、网页提取及模板.",
+  "Bird is the communications infrastructure AI agents operate: email, SMS, and WhatsApp Business, with a delivery timestamp or the exact failure reason.": "Bird 是供 AI 智能体调用的通信基础设施: 支持电子邮件、短信和 WhatsApp Business，提供送达时间戳或精确失败原因.",
+  "Search patent publications and non-patent literature, check patent status, and look up patent law and standards with Solve Intelligence.": "使用 Solve Intelligence 检索专利公开文献与非专利文献、核查专利状态，并查询专利法规与标准."
 }

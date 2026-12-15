@@ -234,9 +234,7 @@ await test('真实 Chromium：主面板加载失败重试恢复、预览不误�
           quotaBadge: true,
           processFold: true,
           promptPresets: true,
-          promptPredict: false,
           fileReveal: true,
-          topbarWidget: false,
           customApi: { url: '', model: '', hasKey: false },
         },
         localMt: { ready: false, downloading: false, progress: null },
@@ -362,13 +360,12 @@ await test('真实 Chromium：主面板加载失败重试恢复、预览不误�
   });
 });
 
-await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草稿防丢与 6 秒撤销、右键防裁切、预知 IME 冷却、上下文断连保快照', async () => {
+await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草稿防丢与 6 秒撤销、右键防裁切、上下文断连保快照', async () => {
   const runtimeSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-runtime-core.js'), 'utf8');
   const widgetSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'desktop/renderer-widget.js'), 'utf8');
   const presetsSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-prompt-presets.js'), 'utf8');
   const quotaSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-quota-badge.js'), 'utf8');
   const revealSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-file-reveal.js'), 'utf8');
-  const predictSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-prompt-predict.js'), 'utf8');
   const { RENDERER_INJECT_SOURCE: ctxSrc } = require(path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
 
   await withHeadlessEdge(async ({ send, evalJs }) => {
@@ -418,8 +415,6 @@ await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草�
         promptPresets: true,
         quotaBadge: true,
         fileReveal: true,
-        promptPredict: true,
-        topbarWidget: false,
       };
       let nextId = 10;
       let presets = [
@@ -480,22 +475,18 @@ await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草�
               },
             };
           }
-          if (action === 'prompt.predict') {
-            return { ok: true, data: { suggestion: '继续补充单测验证边界条件', completed: true } };
-          }
           return { ok: true, data: {} };
         },
       };
     })()`);
 
-    // 依次注入 7 个真实脚本
+    // 依次注入 6 个真实脚本
     await evalJs(runtimeSrc);
     await evalJs(widgetSrc);
     await evalJs(ctxSrc);
     await evalJs(quotaSrc);
     await evalJs(presetsSrc);
     await evalJs(revealSrc);
-    await evalJs(predictSrc);
 
     const out = await evalJs(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -573,29 +564,7 @@ await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草�
       const menuClosedByEsc = !document.getElementById('__ag-file-reveal-menu-host');
       const focusRestoredToLink = document.activeElement === link;
 
-      // C. 验证输入预知 IME focusout 清理 + compositionend 60ms 冷却防误触发
-      const ta = document.getElementById('mock-ta');
-      ta.focus();
-      // 模拟上一轮刚完成以触发预测
-      const conv = document.querySelector('[data-testid="conversation-view"]');
-      const cancelBtn = document.createElement('button');
-      cancelBtn.setAttribute('data-testid', 'input-cancel-button');
-      conv.appendChild(cancelBtn);
-      await sleep(60);
-      cancelBtn.remove();
-      await sleep(620);
-      const ghostShown = document.querySelector('[data-kupa-prompt-ghost="1"]')?.getAttribute('data-state') === 'visible';
-      // 触发 compositionstart -> compositionend 后立刻按 Tab（在 60ms 冷却期内不应误填）
-      ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-      ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-      const blockedTabDuringImeCooldown = ta.value === '';
-      await sleep(90);
-      // 冷却结束后按 Tab 应正常填入
-      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-      const acceptedTabAfterCooldown = ta.value === '继续补充单测验证边界条件';
-
-      // D. 验证上下文监测瞬态离线保留有效快照（不洗成 --）
+      // C. 验证上下文监测瞬态离线保留有效快照（不洗成 --）
       const ringHost = document.querySelector('[data-ag-ctx-role="ring"]');
       const pctBeforeOffline = ringHost.shadowRoot.getElementById('mini-pct').textContent;
       window.__testCtxMode = 'offline';
@@ -621,9 +590,6 @@ await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草�
         secondMenuItemFocused,
         menuClosedByEsc,
         focusRestoredToLink,
-        ghostShown,
-        blockedTabDuringImeCooldown,
-        acceptedTabAfterCooldown,
         pctBeforeOffline,
         pctAfterOffline,
         badgeAfterOffline,
@@ -642,9 +608,6 @@ await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草�
     assert.equal(out.secondMenuItemFocused, true, '菜单内按 ArrowDown 应切换焦点到下一项');
     assert.equal(out.menuClosedByEsc, true, '按 Esc 应关闭右键菜单');
     assert.equal(out.focusRestoredToLink, true, 'Esc 关闭右键菜单后应将焦点还回原链接');
-    assert.equal(out.ghostShown, true, '回复结束后应展示输入框下一句预知幽灵建议');
-    assert.equal(out.blockedTabDuringImeCooldown, true, '输入法刚上屏 60ms 内按 Tab 应忽略防误填');
-    assert.equal(out.acceptedTabAfterCooldown, true, '冷却结束后按 Tab 应正常填入建议文本');
     assert.equal(out.pctBeforeOffline, '45%', '初始应显示真实采样占用 45%');
     assert.equal(out.pctAfterOffline, '45%', '瞬态离线后应保留上次有效占用 45% 而非洗成 --');
     assert.equal(out.badgeAfterOffline, '连接中断', '瞬态离线后状态徽章应提示连接中断');

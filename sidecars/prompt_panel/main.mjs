@@ -15,7 +15,6 @@ import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import { createCdpInjector } from '../../lib/cdp-injector.mjs';
 import { parseLsEndpoint } from '../../lib/ls-rpc.mjs';
-import { createPromptPredictorEngine } from '../../lib/prompt-predictor.mjs';
 import { createQuotaUsageService } from '../../lib/quota-usage.mjs';
 import { createSelfUpdater } from '../../lib/self-updater.mjs';
 import { createLoopbackBridgeServer } from './bridge-server.mjs';
@@ -100,10 +99,6 @@ const titleCoordinator = createTitleCoordinator({
   isShutdownFn: () => shutdownCompleted,
 });
 
-const promptPredictor = createPromptPredictorEngine({
-  getConfig: () => controller?.getCachedCnState?.() || cnCore?.readState?.() || {},
-});
-
 const syncCoordinator = createSyncCoordinator({
   getDataDirFn: () => getCnDataDir(),
   onKupaStateUpdated: () => { try { controller?.clearCnStatusCache?.(); syncStaticRuleFilesFromState(); } catch {} },
@@ -117,7 +112,6 @@ controller = createSidecarController({
   quotaUsageService,
   selfUpdater,
   titleCoordinator,
-  promptPredictor,
   syncCoordinator,
   getCdpInjector: () => cdpInjector,
 });
@@ -176,7 +170,6 @@ function shutdown() {
   if (releaseCheckTimer) { clearInterval(releaseCheckTimer); releaseCheckTimer = null; }
   if (stopWatchdog) { stopWatchdog(); stopWatchdog = null; }
   try { cdpInjector?.stop(); } catch {}
-  try { promptPredictor.stop(); } catch {}
   try { syncCoordinator.stop(); } catch {}
   try { llmTranslation?.stopAgyTranslator?.(); } catch {}
   try { llmTranslation?.stopLocalMtWorker?.(); } catch {}
@@ -293,9 +286,6 @@ const API_ROUTES = [
   ['/api/translate/models', 'translate.models', 'POST'],
   ['/api/translate/local', 'translate.local', 'POST'],
   ['/api/translate/test', 'translate.test', 'POST'],
-  ['/api/prompt/predict', 'prompt.predict', 'POST'],
-  ['/api/prompt/predict-status', 'prompt.predictStatus', 'GET'],
-  ['/api/prompt/predict-models', 'prompt.predictModels', 'GET'],
   ['/api/quota/status', 'quota.status', 'GET'],
   ['/api/usage/stats', 'usage.stats', 'GET'],
   ['/api/brain/scan', 'brain.scan', 'GET'],
@@ -311,7 +301,6 @@ for (const [route, actionName, method] of API_ROUTES) {
 }
 
 if (cdpInjector) cdpInjector.start();
-promptPredictor.syncState();
 syncCoordinator.startIfEnabled();
 
 autoTitleInitTimer = setTimeout(() => {

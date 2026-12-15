@@ -143,7 +143,6 @@ export function createSidecarController({
   quotaUsageService = null,
   selfUpdater = null,
   titleCoordinator = null,
-  promptPredictor = null,
   syncCoordinator = null,
   getCdpInjector = () => null,
   getLsConfigFn = getLsConfigFromEnv,
@@ -315,7 +314,6 @@ export function createSidecarController({
         ? titleCoordinator.getRecentConversations(20)
         : [];
     const release = selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: pluginVersion };
-    const promptPredict = promptPredictor && typeof promptPredictor.getStatus === 'function' ? promptPredictor.getStatus() : null;
     const localMt = typeof llmTranslation?.getLocalMtStatus === 'function' ? llmTranslation.getLocalMtStatus() : null;
     const syncSummary = syncCoordinator && typeof syncCoordinator.getSummary === 'function' ? syncCoordinator.getSummary() : null;
 
@@ -326,9 +324,6 @@ export function createSidecarController({
       `${cnTitleStats.pendingEnglishCount || 0}:${cnTitleStats.translating ? 1 : 0}:${cnTitleStats.metaReady ? 1 : 0}`,
       recentConversations.map((c) => `${c.id}:${c.title}`).join(','),
       buildReleaseQuickSig(release),
-      promptPredict
-        ? `${promptPredict.enabled ? 1 : 0}:${promptPredict.available ? 1 : 0}:${promptPredict.running ? 1 : 0}:${promptPredict.warmed ? 1 : 0}:${promptPredict.activeModel || ''}:${promptPredict.cacheSize || 0}:${promptPredict.lastError || ''}`
-        : '',
       localMt
         ? `${localMt.ready ? 1 : 0}:${localMt.downloading ? 1 : 0}:${localMt.progressPct || 0}:${localMt.workerRunning ? 1 : 0}:${localMt.error || ''}`
         : '',
@@ -358,7 +353,6 @@ export function createSidecarController({
       cnTitleStats,
       recentConversations,
       release,
-      ...(promptPredict ? { promptPredict } : {}),
       ...(localMt ? { localMt } : {}),
       ...(syncSummary ? { sync: syncSummary } : {}),
     };
@@ -400,9 +394,6 @@ export function createSidecarController({
         const force = data?.force === true || data?.force === '1' || data?.force === 'true';
         const refreshEnv = data?.refreshEnv === true || data?.refreshEnv === '1' || data?.refreshEnv === 'true';
         return await buildStateResponse(etag, { force, refreshEnv });
-      }
-      case 'panel.assets': {
-        return llmTranslation.readPanelAssets(pluginRoot);
       }
       case 'ctx.metrics': {
         if (!contextMonitorService) {
@@ -539,25 +530,6 @@ export function createSidecarController({
       case 'promptPresets.reorder': {
         return reorderPromptPresetsFn(data || {});
       }
-      case 'prompt.predict': {
-        if (!promptPredictor || typeof promptPredictor.predictNextPrompt !== 'function') {
-          return { suggestion: '', completed: false, disabled: true };
-        }
-        return await promptPredictor.predictNextPrompt(data || {});
-      }
-      case 'prompt.predictStatus': {
-        if (!promptPredictor || typeof promptPredictor.getStatus !== 'function') {
-          return { enabled: false, available: false };
-        }
-        return promptPredictor.getStatus();
-      }
-      case 'prompt.predictModels': {
-        if (!promptPredictor || typeof promptPredictor.listModels !== 'function') {
-          return { available: false, fetched: false, models: [] };
-        }
-        const force = data?.force === true || data?.force === '1' || data?.force === 'true';
-        return await promptPredictor.listModels({ force });
-      }
       case 'file.reveal': {
         if (!cdpLauncher || typeof cdpLauncher.revealFileInExplorer !== 'function') {
           throw actionError(500, '文件定位模块未就绪', 'file_reveal_unavailable');
@@ -653,18 +625,6 @@ export function createSidecarController({
           const prevState = cnCore.readState();
           const cnStatus = cnCore.updateSettings(data || {});
           setCnStatusCache(cnStatus, Date.now());
-
-          const predictChanged =
-            (Object.prototype.hasOwnProperty.call(data || {}, 'enablePromptPredict') &&
-              cnStatus?.state?.enablePromptPredict !== prevState?.enablePromptPredict) ||
-            (Object.prototype.hasOwnProperty.call(data || {}, 'promptPredictModel') &&
-              cnStatus?.state?.promptPredictModel !== prevState?.promptPredictModel);
-          if (predictChanged && promptPredictor && typeof promptPredictor.syncState === 'function') {
-            if (cnStatus?.state?.promptPredictModel !== prevState?.promptPredictModel) {
-              promptPredictor.clearCache?.();
-            }
-            promptPredictor.syncState({ resetBackoff: true });
-          }
 
           const translateChanged = TRANSLATE_SETTING_KEYS.some(
             (k) => Object.prototype.hasOwnProperty.call(data || {}, k) && cnStatus?.state?.[k] !== prevState?.[k]

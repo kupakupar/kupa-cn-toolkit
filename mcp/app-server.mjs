@@ -56,8 +56,6 @@ export const ALLOWED_PANEL_ACTIONS = Object.freeze(
     'brain.clean',
     'export.markdown',
     'file.reveal',
-    'prompt.predictStatus',
-    'prompt.predictModels',
     'release.check',
     'release.apply',
     'sync.action',

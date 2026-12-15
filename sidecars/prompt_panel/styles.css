@@ -1329,13 +1329,6 @@ label.option-row {
 .kd-embedded .option-list.divided > .option-group { padding: 5px 0; }
 .kd-embedded .option-title { line-height: 16.5px; }
 .kd-embedded .option-desc { line-height: 14.5px; }
-.kd-fw-win > .toast {
-  position: absolute;
-  left: 50%;
-  bottom: 14px;
-  max-width: calc(100% - 24px);
-}
-
 /* Header Segmented Tab Control (「功能 | 工具 | 维护」三段式导航，位置恒定不横跳) */
 .tab-seg {
   position: relative;
@@ -1568,11 +1561,6 @@ label.option-row {
 }
 
 /* Maintenance Tab Structured Cards */
-.maint-divider {
-  height: 1px;
-  margin: 10px 0 9px;
-  background: color-mix(in srgb, var(--pi-fg) 7%, transparent);
-}
 .maint-actions-body {
   margin-top: 9px;
   display: flex;

@@ -12,7 +12,6 @@ const cnCore = require(path.join(PLUGIN_ROOT, 'lib/cn-core.cjs'));
 const llmTranslation = require(path.join(PLUGIN_ROOT, 'lib/llm-translation.cjs'));
 const titleTranslator = await import(toFileUrl('lib/title-translator.mjs'));
 const autoTitleMod = await import(toFileUrl('hooks/auto-title.mjs'));
-const { createPromptPredictorEngine } = await import(toFileUrl('lib/prompt-predictor.mjs'));
 const { createSidecarController } = await import(toFileUrl('sidecars/prompt_panel/controller.mjs'));
 const { createTitleCoordinator } = await import(toFileUrl('sidecars/prompt_panel/title-coordinator.mjs'));
 
@@ -486,43 +485,7 @@ try {
     console.log('Test 5 (controller 密钥脱敏、翻译配置透传与 models/test 契约) PASSED');
   }
 
-  // 6. prompt-predictor.mjs 同步杜绝调用不存在的模型
-  {
-    const spawns = [];
-    const predictor = createPromptPredictorEngine({
-      getConfig: () => ({ enablePromptPredict: true, promptPredictModel: 'retired-ghost-model' }),
-      resolveBin: () => 'C:\\fake\\agy.exe',
-      execFileImpl: async () => ({ stdout: 'gemini-4-neon-low\tGemini 4 Neon (Low)\n' }),
-      spawnImpl: makeFakeAgyChild(spawns, () => '提交并发布'),
-      turnTimeoutMs: 5000,
-      warmupTimeoutMs: 5000,
-    });
-    const res = await predictor.predictNextPrompt({
-      turnKey: 'ghost-fallback-1',
-      lastAssistant: '全部修改已完成，是否现在提交？',
-    });
-    assert.equal(res.completed, true);
-    assert.equal(spawns[0].args[1], 'gemini-4-neon-low', '预知引擎也必须将不存在的旧模型自动回退到真实在线模型');
-    predictor.stop();
-
-    const noModelSpawns = [];
-    const predictorNoModels = createPromptPredictorEngine({
-      getConfig: () => ({ enablePromptPredict: true, promptPredictModel: 'auto' }),
-      resolveBin: () => 'C:\\fake\\agy.exe',
-      execFileImpl: async () => ({ stdout: '' }),
-      spawnImpl: makeFakeAgyChild(noModelSpawns, () => '不应调用'),
-    });
-    const noModelRes = await predictorNoModels.predictNextPrompt({
-      turnKey: 'empty-models-1',
-      lastAssistant: '全部修改已完成，是否需要现在提交代码并发布新版本？',
-    });
-    assert.equal(noModelRes.completed, false);
-    assert.equal(noModelSpawns.length, 0, '未拿到真实模型列表时绝不得盲猜并拉起 agy');
-    predictorNoModels.stop();
-    console.log('Test 6 (prompt-predictor 实时模型校验与空列表防盲猜) PASSED');
-  }
-
-  // 7. 本地离线小模型引擎（lib/local-mt.cjs + 占位符保真 + SHA-256 篡改拒绝 + 思考/标题/Controller 集成）
+  // 6. 本地离线小模型引擎（lib/local-mt.cjs + 占位符保真 + SHA-256 篡改拒绝 + 思考/标题/Controller 集成）
   {
     const localMt = require(path.join(PLUGIN_ROOT, 'lib/local-mt.cjs'));
     const localMtWorker = require(path.join(PLUGIN_ROOT, 'lib/local-mt-worker.cjs'));

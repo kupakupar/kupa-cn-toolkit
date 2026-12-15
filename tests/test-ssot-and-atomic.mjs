@@ -50,17 +50,16 @@ try {
   // 2. runtime-config SSOT assertions
   const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(runtimeConfig.getPluginVersion(), pkg.version);
-  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 8);
-  assert.equal(runtimeConfig.extractCdpFeatures({}).promptPredict, false, 'promptPredict 默认必须关闭');
+  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 6);
+  const featsDefault = runtimeConfig.extractCdpFeatures({});
+  assert.deepEqual(Object.keys(featsDefault).sort(), ['cn', 'contextMonitor', 'fileReveal', 'processFold', 'promptPresets', 'quotaBadge']);
   const featsAllOff = runtimeConfig.extractCdpFeatures({
     enableCn: false,
     enableContextMonitor: false,
     enableQuotaBadge: false,
     enableProcessFold: false,
     enableFileReveal: false,
-    enableTopbarWidget: false,
     enablePromptPresets: false,
-    enablePromptPredict: false,
   });
   for (const val of Object.values(featsAllOff)) assert.equal(val, false);
 
@@ -70,7 +69,7 @@ try {
   assert.ok(teardownExpr.includes('__agQuotaBadgeDestroy'));
   assert.ok(teardownExpr.includes('__agProcessFoldDestroy'));
   assert.ok(teardownExpr.includes('__agPromptPresetsDestroy'));
-  assert.ok(teardownExpr.includes('__agPromptPredictDestroy'));
+  assert.equal(teardownExpr.includes('__agPromptPredictDestroy'), false, 'teardown 不应残留已下线的 __agPromptPredictDestroy');
 
   // 3. cn-core strict unified boolean validation (no silent Boolean("false") -> true)
   const dataDir = path.join(tmpDir, 'cn-data');

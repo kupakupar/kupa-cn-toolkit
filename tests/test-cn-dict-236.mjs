@@ -938,6 +938,68 @@ try {
   assert.ok(v240.appsec.includes('Cortex AppSec') && v240.appsec.includes('实时 SAST 安全护栏'), `Cortex AppSec 简介应汉化: ${v240.appsec}`);
   console.log('PASS [3e] v2.7.1 Antigravity 2.40.0 新增词条与合作伙伴插件汉化回归');
 
+  // 3f. v2.8.0 Antigravity 2.41.0 新增词条（本地文件定位、刷新套餐/配额、Google Drive、企业白名单、新合作伙伴插件）回归
+  const v241Check = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      const box = document.createElement('div');
+      box.id = 'v241-check-box';
+      box.innerHTML = [
+        '<span id="v241-reveal">Reveal</span>',
+        '<span id="v241-reveal-exp">Reveal in Explorer</span>',
+        '<span id="v241-reveal-fm">Reveal in File Manager</span>',
+        '<span id="v241-refresh-pq">Refresh plan and quota</span>',
+        '<span id="v241-gdrive">Continue with Google Drive</span>',
+        '<span id="v241-upload-lim">File upload limit exceeded</span>',
+        '<span id="v241-org-ok">Approved by organization</span>',
+        '<span id="v241-org-blk">Blocked by organization</span>',
+        '<span id="v241-open-br">Open Browser</span>',
+        '<span id="v241-open-sp">Open side panel</span>',
+        '<p id="v241-firecrawl">Search and access more data. Search the web, scrape any page into clean Markdown or structured data, and interact with live pages through hosted Firecrawl MCP.</p>',
+        '<p id="v241-obsidian">Work with local Obsidian vaults using the Obsidian CLI and skills for Markdown, Bases, Canvas, Sync and Publish, web extraction, and templates.</p>',
+        '<p id="v241-bird">Bird is the communications infrastructure AI agents operate: email, SMS, and WhatsApp Business, with a delivery timestamp or the exact failure reason.</p>',
+        '<p id="v241-solve">Search patent publications and non-patent literature, check patent status, and look up patent law and standards with Solve Intelligence.</p>',
+      ].join('');
+      document.body.appendChild(box);
+      await new Promise((r) => setTimeout(r, 80));
+      const out = {
+        reveal: document.getElementById('v241-reveal').textContent,
+        revealExp: document.getElementById('v241-reveal-exp').textContent,
+        revealFm: document.getElementById('v241-reveal-fm').textContent,
+        refreshPq: document.getElementById('v241-refresh-pq').textContent,
+        gdrive: document.getElementById('v241-gdrive').textContent,
+        uploadLim: document.getElementById('v241-upload-lim').textContent,
+        orgOk: document.getElementById('v241-org-ok').textContent,
+        orgBlk: document.getElementById('v241-org-blk').textContent,
+        openBr: document.getElementById('v241-open-br').textContent,
+        openSp: document.getElementById('v241-open-sp').textContent,
+        firecrawl: document.getElementById('v241-firecrawl').textContent,
+        obsidian: document.getElementById('v241-obsidian').textContent,
+        bird: document.getElementById('v241-bird').textContent,
+        solve: document.getElementById('v241-solve').textContent,
+      };
+      box.remove();
+      return out;
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const v241 = v241Check.result.value;
+  assert.equal(v241.reveal, '打开所在位置');
+  assert.equal(v241.revealExp, '在资源管理器中显示');
+  assert.equal(v241.revealFm, '在文件管理器中显示');
+  assert.equal(v241.refreshPq, '刷新套餐与配额');
+  assert.equal(v241.gdrive, '通过 Google Drive 继续');
+  assert.equal(v241.uploadLim, '超出文件上传限制');
+  assert.equal(v241.orgOk, '组织已批准');
+  assert.equal(v241.orgBlk, '已被组织拦截');
+  assert.equal(v241.openBr, '打开浏览器');
+  assert.equal(v241.openSp, '打开侧边面板');
+  assert.ok(v241.firecrawl.includes('Firecrawl MCP') && v241.firecrawl.includes('搜索并获取更多网页数据'), `Firecrawl 简介应汉化: ${v241.firecrawl}`);
+  assert.ok(v241.obsidian.includes('Obsidian') && v241.obsidian.includes('知识库'), `Obsidian 简介应汉化: ${v241.obsidian}`);
+  assert.ok(v241.bird.includes('Bird') && v241.bird.includes('通信基础设施'), `Bird 简介应汉化: ${v241.bird}`);
+  assert.ok(v241.solve.includes('Solve Intelligence') && v241.solve.includes('专利公开文献'), `Solve Intelligence 简介应汉化: ${v241.solve}`);
+  console.log('PASS [3f] v2.8.0 Antigravity 2.41.0 新增词条与 4 个合作伙伴插件汉化回归');
+
   // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
   await send('Runtime.evaluate', {
     expression: `(() => {

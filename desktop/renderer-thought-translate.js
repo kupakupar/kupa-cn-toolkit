@@ -78,7 +78,7 @@
       }
       if (
         target.closest &&
-        target.closest('[data-kupa-own="1"], [data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], #kupadesk-float-host, #kupadesk-toast-host, [data-kupadesk-topbar]')
+        target.closest('[data-kupa-own="1"], [data-kd-thought-trans="1"], [data-kd-thought-ctrl="1"], #kupadesk-toast-host')
       ) {
         return true;
       }

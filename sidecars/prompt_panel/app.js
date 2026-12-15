@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.7.1';
+  const PANEL_CTRL_VERSION = '2.8.0';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -71,10 +71,6 @@
       titlePhase: 'idle', // 'idle' | 'scanning' | 'translating' | 'justDone'
       titleProgressText: '',
       titleDoneTimer: null,
-      predictModels: null,
-      predictModelsLoadedAt: 0,
-      predictModelsLoading: false,
-      predictModelsError: '',
       openDrawer: '', // '' | 'translate' | 'titleEngine' | 'syncSnapshots'
       previewTranslateEngine: '', // '' | 'google' | 'local' | 'agy' | 'custom'
       previewSyncBackend: '', // '' | 'local' | 'gdrive'
@@ -483,7 +479,6 @@
         if (pathname === '/api/cdp/status') return invokeFn('cdp.status', {});
         if (pathname === '/api/usage/stats') return invokeFn('usage.stats', { force: qs.get('force') === '1' });
         if (pathname === '/api/brain/scan') return invokeFn('brain.scan', {});
-        if (pathname === '/api/prompt/predict-models') return invokeFn('prompt.predictModels', { force: qs.get('force') === '1' });
         throw new Error(`未知接口: ${pathname}`);
       }
       const res = await fetchWithTimeout(path, { method: 'GET' });
@@ -699,7 +694,7 @@
       }
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
-      const dictVer = cn.bundledCnVersion || '2.40.0';
+      const dictVer = cn.bundledCnVersion || '2.41.0';
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
@@ -729,7 +724,7 @@
       const localMt = d.localMt || {};
 
       const cliVer = ds.clientVersion || cn.clientVersion || '';
-      const dictVer = cn.bundledCnVersion || '2.40.0';
+      const dictVer = cn.bundledCnVersion || '2.41.0';
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
       const brandSub = $('mcp-brand-sub');
       if (brandSub) {
@@ -1260,7 +1255,6 @@
       $('cdp-enable-quota-badge').checked = st.enableQuotaBadge !== false;
       $('cdp-enable-process-fold').checked = st.enableProcessFold !== false;
       $('cdp-enable-reveal').checked = st.enableFileReveal !== false;
-      $('cdp-enable-topbar').checked = st.enableTopbarWidget === true;
 
       setCollapse($('cdp-cn-reload-wrap'), Boolean(cdpConnected && ui.cnNeedsReload && st.enableCn === false));
       const cnReloadBtn = $('cdp-cn-reload-btn');
@@ -1305,7 +1299,7 @@
 
       const rel = d.release || null;
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
-      const dictVer = cn.bundledCnVersion || '2.40.0';
+      const dictVer = cn.bundledCnVersion || '2.41.0';
       const relSuffix = rel?.pendingRestart
         ? `已更新 v${rel.installedVersion}（待重启）`
         : rel?.hasUpdate
@@ -1371,11 +1365,6 @@
 
       $('cn-lang-rule').checked = ruleOk;
       $('cn-prompt-presets').checked = st.enablePromptPresets !== false;
-      const predictOn = st.enablePromptPredict === true;
-      $('cn-prompt-predict').checked = predictOn;
-      setCollapse($('cn-prompt-predict-opts-wrap'), predictOn);
-      renderPromptPredictControls(st, ui.data?.promptPredict || null);
-      if (predictOn) void loadPredictModels();
       $('cn-auto-translate-thinking').checked = st.autoTranslateThinking !== false;
       renderTranslateControls(st);
     }
@@ -2370,77 +2359,6 @@
       }
     }
 
-    function renderPromptPredictControls(st, pp) {
-      const sel = $('cn-prompt-predict-model');
-      const statusEl = $('cn-prompt-predict-status');
-      const curModel = typeof st?.promptPredictModel === 'string' && st.promptPredictModel.trim() ? st.promptPredictModel.trim() : 'auto';
-      const list = Array.isArray(ui.predictModels) ? ui.predictModels : [];
-      if (sel) {
-        const optItems = [{ id: 'auto', label: '自动推荐（低消耗）' }, ...list];
-        if (curModel !== 'auto' && !optItems.some((m) => m.id === curModel)) {
-          optItems.push({ id: curModel, label: curModel });
-        }
-        const renderKey = optItems.map((m) => `${m.id}:${m.label}`).join('|');
-        setHtmlIfChanged(
-          sel,
-          renderKey,
-          optItems.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('')
-        );
-        if (sel.value !== curModel) sel.value = curModel;
-      }
-      if (statusEl) {
-        if (!pp || st?.enablePromptPredict !== true) {
-          statusEl.textContent = '通过官方 agy 后台常驻生成，关闭开关立即停止';
-        } else if (ui.predictModelsError) {
-          statusEl.textContent = `模型列表刷新失败：${ui.predictModelsError}（点击上方「刷新模型」重试）`;
-        } else if (!pp.available) {
-          statusEl.textContent = '未检测到官方 agy 命令行工具，请先完成安装并登录';
-        } else if (pp.lastError) {
-          statusEl.textContent = `异常：${formatUserError(pp.lastError)}`;
-        } else if (pp.warmed) {
-          const modelLabel = pp.activeModel || curModel;
-          statusEl.textContent = `已就绪 · ${modelLabel}${pp.cacheSize > 0 ? `（已缓存 ${pp.cacheSize} 条）` : ''}`;
-        } else if (pp.running || pp.starting) {
-          statusEl.textContent = `后台预热中…（${pp.activeModel || '自动推荐'}）`;
-        } else {
-          statusEl.textContent = '待命 · 回复结束后将自动生成下一句建议';
-        }
-      }
-      const predRefBtn = $('cn-prompt-predict-refresh');
-      if (predRefBtn) {
-        predRefBtn.disabled = ui.predictModelsLoading;
-        predRefBtn.textContent = ui.predictModelsLoading ? '刷新中…' : '刷新模型';
-      }
-    }
-
-    async function loadPredictModels({ force = false, silent = true } = {}) {
-      if (destroyed || ui.predictModelsLoading) return;
-      if (!force && ui.predictModels && Date.now() - ui.predictModelsLoadedAt < 5 * 60_000) return;
-      ui.predictModelsLoading = true;
-      ui.predictModelsError = '';
-      if (ui.data) renderPromptPredictControls(ui.data?.cnToolkit?.state || {}, ui.data?.promptPredict || null);
-      try {
-        const res = await apiGet(`/api/prompt/predict-models${force ? '?force=1' : ''}`);
-        if (destroyed) return;
-        if (Array.isArray(res?.models)) {
-          ui.predictModels = res.models;
-          ui.predictModelsLoadedAt = Date.now();
-          ui.predictModelsError = '';
-          if (!silent) toast(`已刷新 ${res.models.length} 个可用预知模型`, 'success');
-        } else {
-          ui.predictModelsError = res?.error ? formatUserError(res.error) : '未能获取模型列表';
-          if (!silent) toast(ui.predictModelsError, 'warn');
-        }
-      } catch (err) {
-        if (destroyed) return;
-        ui.predictModelsError = formatUserError(err, '获取模型列表失败');
-        if (!silent) toast(`刷新预知模型失败：${ui.predictModelsError}`, 'error');
-      } finally {
-        ui.predictModelsLoading = false;
-        if (ui.data) renderPromptPredictControls(ui.data?.cnToolkit?.state || {}, ui.data?.promptPredict || null);
-      }
-    }
-
     function renderAll() {
       if (destroyed || !ui.data) return;
       $('loading').classList.add('hidden');
@@ -2985,13 +2903,6 @@
         e.target
       )
     );
-    $('cdp-enable-topbar').addEventListener('change', (e) =>
-      saveCnSetting(
-        { enableTopbarWidget: e.target.checked },
-        e.target.checked ? '已开启标题栏悬浮入口' : '已隐藏标题栏悬浮入口，仍可通过左侧栏打开',
-        e.target
-      )
-    );
 
     // ---------- 卡片 2 事件 ----------
     $('cn-auto-title').addEventListener('change', (e) => {
@@ -3136,21 +3047,6 @@
         e.target
       )
     );
-    $('cn-prompt-predict').addEventListener('change', (e) => {
-      const checked = e.target.checked;
-      setCollapse($('cn-prompt-predict-opts-wrap'), checked);
-      if (checked) void loadPredictModels();
-      void saveCnSetting(
-        { enablePromptPredict: checked },
-        checked ? '已开启输入框下一句预知（官方 agy CLI）' : '已关闭输入框下一句预知并停止后台进程',
-        e.target
-      );
-    });
-    $('cn-prompt-predict-refresh').addEventListener('click', () => void loadPredictModels({ force: true, silent: false }));
-    $('cn-prompt-predict-model').addEventListener('change', (e) => {
-      const val = String(e.target.value || 'auto').trim() || 'auto';
-      void saveCnSetting({ promptPredictModel: val }, `已切换预知模型：${val === 'auto' ? '自动推荐' : val}`);
-    });
     $('cn-auto-translate-thinking').addEventListener('change', (e) => {
       const checked = e.target.checked;
       if (!checked && !$('cn-auto-title')?.checked && ui.openDrawer === 'translate') {

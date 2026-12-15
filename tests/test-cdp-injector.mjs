@@ -359,7 +359,6 @@ await test('createCdpBundleBuilder 生成全量与按需裁剪的合法 JS 注�
     enableCn: true,
     enableContextMonitor: true,
     enableFileReveal: true,
-    enableTopbarWidget: true,
   });
   new vm.Script(full.source, { filename: 'cdp-bundle-full.js' });
   assert.ok(full.source.includes('window.__kupadeskDesktopBridge'));
@@ -368,18 +367,21 @@ await test('createCdpBundleBuilder 生成全量与按需裁剪的合法 JS 注�
   assert.ok(full.source.includes('__agCtxMonitorInstalled'));
   assert.ok(full.source.includes('__AG_FILE_REVEAL_PLUGIN_START__'));
   assert.ok(full.source.includes('__kupadeskDesktopMounted'));
+  assert.equal(full.source.includes('__kupadeskMountPanel'), false, '桌面注入包不应再内嵌侧边面板 app.js');
+  assert.equal(full.source.includes('__kupadeskPanelEmbedded'), false, '桌面注入包不应再依赖已废弃的 __kupadeskPanelEmbedded 浮窗豁免');
+  assert.equal(full.source.includes('window.__kupadeskLogoDataUrl'), false, '桌面注入包不应再内嵌 Logo base64');
+  assert.equal(full.source.includes('__agPromptPredictDestroy'), false, '桌面注入包不应再包含已下线的下一句预知');
 
   const minimal = builder.buildBundle({
     enableCn: false,
     enableContextMonitor: false,
     enableFileReveal: false,
-    enableTopbarWidget: false,
   });
   new vm.Script(minimal.source, { filename: 'cdp-bundle-minimal.js' });
   assert.ok(!minimal.source.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
   assert.ok(!minimal.source.includes('__AG_FILE_REVEAL_PLUGIN_START__'));
-  assert.equal(minimal.features.topbarWidget, false);
-  assert.ok(minimal.source.includes('"topbarWidget":false'));
+  assert.equal('topbarWidget' in minimal.features, false);
+  assert.equal('promptPredict' in minimal.features, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -419,11 +421,10 @@ await test('DevToolsActivePort 解析、目标过滤与真实 WebSocket 全链�
           cn: st.enableCn !== false,
           contextMonitor: st.enableContextMonitor !== false,
           fileReveal: st.enableFileReveal !== false,
-          topbarWidget: st.enableTopbarWidget !== false,
         },
       };
     },
-    getState: () => ({ enableCn: true, enableContextMonitor: true, enableFileReveal: true, enableTopbarWidget: true }),
+    getState: () => ({ enableCn: true, enableContextMonitor: true, enableFileReveal: true }),
     onBridgeCall: async (action, payload, ctx) => {
       assert.equal(ctx?.trustedHub, true, '必须仅允许已校验可信 Hub 调用');
       bridgeCalls.push({ action, payload });
@@ -607,14 +608,21 @@ await test('cdp-launcher.cjs 隔离目录下快捷方式配置/还原与文件�
 // ---------------------------------------------------------------------------
 // 5. cn-core.cjs 状态新字段持久化与校验
 // ---------------------------------------------------------------------------
-await test('cn-core.cjs 支持 enableCn/enableContextMonitor/enableFileReveal/enableTopbarWidget 持久化', async () => {
+await test('cn-core.cjs 支持 enableCn/enableContextMonitor/enableFileReveal 持久化并兼容忽略历史废字段', async () => {
   const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-state-'));
   try {
+    // 模拟历史 state.json 残留已下线字段，读取时应静默忽略且不报错
+    fs.writeFileSync(
+      path.join(tmpData, 'state.json'),
+      JSON.stringify({ enableCn: true, enableTopbarWidget: true, enablePromptPredict: true, promptPredictModel: 'auto' }),
+      'utf8'
+    );
     const def = cnCore.readState(tmpData);
     assert.equal(def.enableCn, true);
     assert.equal(def.enableContextMonitor, true);
     assert.equal(def.enableFileReveal, true);
-    assert.equal(def.enableTopbarWidget, false);
+    assert.equal('enableTopbarWidget' in def, false);
+    assert.equal('enablePromptPredict' in def, false);
     assert.equal(def.cdpPort, 0);
 
     cnCore.updateSettings({ enableCn: false, enableFileReveal: false, cdpPort: 9222 }, { dataDir: tmpData });
@@ -651,7 +659,6 @@ await test('cdp-injector 性能回归：非 Hub 负缓存防自激、增量切�
     enableProcessFold: true,
     enableFileReveal: true,
     enablePromptPresets: true,
-    enableTopbarWidget: true,
   };
   let getStateCalls = 0;
 
