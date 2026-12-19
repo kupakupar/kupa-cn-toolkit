@@ -60,6 +60,22 @@ try {
     assert.equal(at0.pools[1].remainingPct, 0);
     assert.equal(at0.pools[1].status, 'critical');
     assert.equal(formatResetCountdown('2026-11-28T16:00:30Z', now), '即将重置');
+
+    // Gemini Helium + (Extra) 思考档位归属 gemini 家族且正确剥离后缀
+    const heliumParsed = parseQuotaPools({
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            { label: 'Gemini Helium (Extra)', modelOrAlias: { model: 'gemini-helium-xhigh' }, quotaInfo: { remainingFraction: 0.88, resetTime: '2026-11-28T18:30:00Z' } },
+            { label: 'Helium (High)', modelOrAlias: { model: 'gemini-helium-high' }, quotaInfo: { remainingFraction: 0.88, resetTime: '2026-11-28T18:30:00Z' } },
+          ],
+        },
+      },
+    }, { nowMs: now });
+    assert.equal(heliumParsed.pools.length, 1);
+    assert.deepEqual(heliumParsed.pools[0].families, ['gemini']);
+    assert.ok(heliumParsed.pools[0].sampleModels.includes('Gemini Helium'), '应剥离 (Extra) 后缀保留规范模型名 Gemini Helium');
+    assert.ok(heliumParsed.pools[0].sampleModels.includes('Helium'), '短名称 Helium 亦应归入 gemini 家族');
   });
 
   await run('2. detectCacheDrops flags sustained drop (>=2 consecutive turns) & ignores single shard cold-miss / short model switch', () => {

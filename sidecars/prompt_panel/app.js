@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.8.0';
+  const PANEL_CTRL_VERSION = '2.8.1';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -694,7 +694,7 @@
       }
 
       const cliVer = ds?.clientVersion || cn.clientVersion || '';
-      const dictVer = cn.bundledCnVersion || '2.41.0';
+      const dictVer = cn.bundledCnVersion || '2.42.0';
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
       const metaEl = $('client-meta');
       const verTag = cliVer ? `Antigravity v${cliVer}` : 'Antigravity';
@@ -724,7 +724,7 @@
       const localMt = d.localMt || {};
 
       const cliVer = ds.clientVersion || cn.clientVersion || '';
-      const dictVer = cn.bundledCnVersion || '2.41.0';
+      const dictVer = cn.bundledCnVersion || '2.42.0';
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
       const brandSub = $('mcp-brand-sub');
       if (brandSub) {
@@ -1299,7 +1299,7 @@
 
       const rel = d.release || null;
       const toolVer = d.pluginVersion || PANEL_CTRL_VERSION;
-      const dictVer = cn.bundledCnVersion || '2.41.0';
+      const dictVer = cn.bundledCnVersion || '2.42.0';
       const relSuffix = rel?.pendingRestart
         ? `已更新 v${rel.installedVersion}（待重启）`
         : rel?.hasUpdate

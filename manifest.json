@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.8.0",
-  "tag": "v2.8.0",
-  "publishedAt": "2026-12-15T05:26:59.637Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.8.0/kupa-cn-toolkit-v2.8.0.zip",
-  "sha256": "16fb84cbb68d1648af89da3045582761ad00a6f64ab3019c929fe224d835e4ba",
-  "size": 800641,
+  "version": "2.8.1",
+  "tag": "v2.8.1",
+  "publishedAt": "2026-12-19T16:54:50.018Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.8.1/kupa-cn-toolkit-v2.8.1.zip",
+  "sha256": "587b1990ef86330c01838c588b287c73a8ef3017331f3b3c858df0cae1c2586f",
+  "size": 804236,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.8.0（适配 Antigravity v2.41.0 + 深度瘦身清理）：① 全面适配 Antigravity v2.41.0：补齐本地文件定位（Reveal in Explorer/File Manager）、手动刷新套餐与配额（Refresh plan and quota）、Google Drive 附件授权与上传限制、企业组织白名单/拦截提示、Open Browser / 侧边面板等 18 条全新界面词条，以及 4 个新增合作伙伴插件（Firecrawl、Obsidian、Bird、Solve Intelligence）官方原文简介汉化，内置词库版本同步升至 2.41.0；② 彻底移除过时的标题栏悬浮窗入口与浮窗壳子（官方左侧栏全局 MCP App 已完全取代）：desktop/renderer-widget.js 从 1,729 行精简至 554 行轻量 Toast 与思考翻译共享总线，不再向主页面注入 panelAppJs 或 20KB base64 Logo，同步下线 readPanelAssets / readLogoDataUrl / panel.assets；③ 彻底移除闲置的输入框下一句提示词预知模块（cdp-prompt-predict.js 与 prompt-predictor.mjs），桌面注入负载更轻、零冗余进程，历史 state.json 字段读取时自动静默忽略保持完全兼容。"
+  "changelog": "Kupa CN Toolkit v2.8.1（全面适配 Antigravity v2.42.0 与 Gemini Helium）：① 补齐 Antigravity v2.42.0 全部 64 条全新界面中文词条，覆盖分区设置页（Preferences / 独立 Voice 与 Permissions 页 / 桌面控制 / 对话宽度等）、浏览器拾取器 Add to Chat 与多文件上传审批、图片全屏灯箱缩放控制、对话内定时自动化卡片（Timezone / Automation details）、待审核插件（Needs review）与本地 Shell Hook 确认弹窗、MCP 工具 Show tool arguments 参数展开、文件查看器文本方向（Text direction）与语音听写报错说明，内置词库版本同步升至 2.42.0；② 补齐 20 条市场插件官方原文简介汉化，涵盖 v2.42.0 全部新增合作伙伴插件（Algolia DocSearch、AI Puffer、Braintrust、comethru、Designkit、GC AI、Graphify、Learnosity Build Aide、Matrixify、Remote Desktop Commander、Subframe、Tiiny Host、Tolstoy、Tripo 3D、Wixel）、更新后的 Gemini API 插件简介以及 Kling AI / Why Won't AI / TestMu AI / Passim AI；③ 同步适配 Gemini Helium 新模型与 v2.42.0 设置页中文搜索联想分区路径（偏好设置 / 智能体 / 系统），agy CLI 优选列表优先支持全套餐可用的 gemini-helium-low，配额解析与底栏徽标完整识别 Helium 与 Extra 思考档位。"
 }

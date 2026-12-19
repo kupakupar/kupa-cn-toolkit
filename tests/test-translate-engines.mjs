@@ -100,6 +100,18 @@ try {
     assert.equal(exactRes.modelId, 'claude-sonnet-5-5-low');
     assert.equal(exactRes.fallbackFrom, '');
 
+    // Gemini Helium 在线时自动模式应优先选中低耗全套餐可用的 gemini-helium-low
+    const withHelium = agyCli.parseAgyModelsOutput(
+      [
+        'gemini-4-neon-low\tGemini 4 Neon (Low)',
+        'gemini-helium-low\tGemini Helium (Low)',
+        'gemini-helium-xhigh\tGemini Helium (Extra)',
+      ].join('\n')
+    );
+    const heliumPick = agyCli.resolveValidatedAgyModel('auto', withHelium);
+    assert.equal(heliumPick.ok, true);
+    assert.equal(heliumPick.modelId, 'gemini-helium-low', '在线包含 Gemini Helium 时 auto 应优先选中 gemini-helium-low');
+
     // 真实 stream runner 使用校验后模型在 tmpdir 启动，切换模型时自动轮换
     const spawns = [];
     const runner = agyCli.createAgyStreamRunner({

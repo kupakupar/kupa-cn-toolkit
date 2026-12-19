@@ -1000,6 +1000,87 @@ try {
   assert.ok(v241.solve.includes('Solve Intelligence') && v241.solve.includes('专利公开文献'), `Solve Intelligence 简介应汉化: ${v241.solve}`);
   console.log('PASS [3f] v2.8.0 Antigravity 2.41.0 新增词条与 4 个合作伙伴插件汉化回归');
 
+  // 3g. v2.8.1 Antigravity 2.42.0 新增词条（分区设置、待审核插件、MCP参数展开、图片缩放、自动化卡片、语音听写、20条市场插件）与设置搜索新分区回归
+  const v242Check = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      const box = document.createElement('div');
+      box.id = 'v242-check-box';
+      box.innerHTML = [
+        '<span id="v242-prefs">Preferences</span>',
+        '<span id="v242-review">Needs review</span>',
+        '<span id="v242-args">Show tool arguments</span>',
+        '<span id="v242-zoomin">Zoom in</span>',
+        '<span id="v242-zoomrst">Reset zoom</span>',
+        '<span id="v242-tz">Timezone</span>',
+        '<span id="v242-dir">Text direction</span>',
+        '<span id="v242-upload">Approve upload</span>',
+        '<span id="v242-voice">Voice dictation</span>',
+        '<span id="v242-relaunch">Inactive — Relaunch to apply</span>',
+        '<p id="v242-algolia">Search current public developer documentation for libraries, frameworks, SDKs, and APIs, and get relevant excerpts with source links.</p>',
+        '<p id="v242-tripo">Generate and edit 3D models from text or images, including texturing, segmentation, rigging and animation, for games, apps and 3D printing with the Tripo API.</p>',
+        '<p id="v242-gemini-api">Build applications and shell workflows with the Gemini Interactions API, Decisions API, Live API, Genie 4 interactive worlds, and Gemini API CLI, including text, image, video, speech, and music generation, managed agents, and real-time multimodal streaming.</p>',
+        '<p id="v242-kling">Create and edit images with Kling Image 4.0, generate Kling 4.0 and Flash videos with supported HDR settings, reuse Elements, and track tasks.</p>',
+        '<input id="v242-settings-search" data-testid="settings-search-input" aria-label="Search settings" type="text" />',
+      ].join('');
+      document.body.appendChild(box);
+      await new Promise((r) => setTimeout(r, 80));
+
+      const sInput = document.getElementById('v242-settings-search');
+      sInput.focus();
+      sInput.value = '语音';
+      sInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+      const pop = document.getElementById('kupa-settings-cn-suggest-pop');
+      const voiceSuggest = pop ? pop.textContent : '';
+
+      sInput.value = '权限';
+      sInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+      const permSuggest = pop ? pop.textContent : '';
+
+      const out = {
+        prefs: document.getElementById('v242-prefs').textContent,
+        review: document.getElementById('v242-review').textContent,
+        args: document.getElementById('v242-args').textContent,
+        zoomin: document.getElementById('v242-zoomin').textContent,
+        zoomrst: document.getElementById('v242-zoomrst').textContent,
+        tz: document.getElementById('v242-tz').textContent,
+        dir: document.getElementById('v242-dir').textContent,
+        upload: document.getElementById('v242-upload').textContent,
+        voice: document.getElementById('v242-voice').textContent,
+        relaunch: document.getElementById('v242-relaunch').textContent,
+        algolia: document.getElementById('v242-algolia').textContent,
+        tripo: document.getElementById('v242-tripo').textContent,
+        geminiApi: document.getElementById('v242-gemini-api').textContent,
+        kling: document.getElementById('v242-kling').textContent,
+        voiceSuggest,
+        permSuggest,
+      };
+      box.remove();
+      return out;
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const v242 = v242Check.result.value;
+  assert.equal(v242.prefs, '偏好设置');
+  assert.equal(v242.review, '待审核');
+  assert.equal(v242.args, '显示工具参数');
+  assert.equal(v242.zoomin, '放大');
+  assert.equal(v242.zoomrst, '重置缩放');
+  assert.equal(v242.tz, '时区');
+  assert.equal(v242.dir, '文本方向');
+  assert.equal(v242.upload, '批准上传');
+  assert.equal(v242.voice, '语音听写');
+  assert.equal(v242.relaunch, '未生效 — 重新启动以应用');
+  assert.ok(v242.algolia.includes('公开开发者文档'), `Algolia 简介应汉化: ${v242.algolia}`);
+  assert.ok(v242.tripo.includes('3D 模型') && v242.tripo.includes('Tripo API'), `Tripo 3D 简介应汉化: ${v242.tripo}`);
+  assert.ok(v242.geminiApi.includes('Genie 4 交互式世界') && v242.geminiApi.includes('音乐生成'), `Gemini API 新简介应汉化: ${v242.geminiApi}`);
+  assert.ok(v242.kling.includes('Kling Image 4.0') && v242.kling.includes('追踪任务进度'), `Kling AI 简介应汉化: ${v242.kling}`);
+  assert.ok(v242.voiceSuggest.includes('偏好设置 › 语音'), `2.42.0 设置搜索应展示 偏好设置 › 语音: ${v242.voiceSuggest}`);
+  assert.ok(v242.permSuggest.includes('智能体 › 权限'), `2.42.0 设置搜索应展示 智能体 › 权限: ${v242.permSuggest}`);
+  console.log('PASS [3g] v2.8.1 Antigravity 2.42.0 新增词条、20 条市场插件与设置搜索分区回归');
+
   // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
   await send('Runtime.evaluate', {
     expression: `(() => {

@@ -572,11 +572,11 @@ function makeMockState(overrides = {}) {
       officialConfigured: true,
       shortcuts: [],
     },
-    desktop: { installed: false, clientVersion: '2.41.0', writable: true },
+    desktop: { installed: false, clientVersion: '2.42.0', writable: true },
     cnToolkit: {
       hasCnLanguageRule: true,
-      clientVersion: '2.41.0',
-      bundledCnVersion: '2.41.0',
+      clientVersion: '2.42.0',
+      bundledCnVersion: '2.42.0',
       writable: true,
       state: {
         enableCn: true,
