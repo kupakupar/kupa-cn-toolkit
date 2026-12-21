@@ -284,19 +284,23 @@
 
                       <div id="cn-translate-local-panel" class="sub-option-row sub-option-row-model hidden">
                         <div class="sub-option-head">
-                          <span class="sub-option-label">本地离线小模型（英译中）</span>
+                          <span class="sub-option-label">本地离线模型（英译中）</span>
                           <span id="cn-local-mt-badge" class="field-badge">未下载</span>
                         </div>
+                        <select id="cn-local-mt-profile" class="native-select native-select-full" aria-label="本地离线模型版本">
+                          <option value="hymt3">混元 Hy-MT3 1.8B（高质推荐 · 约 1.28 GB）</option>
+                          <option value="bergamot">Bergamot v2.2（极轻备选 · 约 56 MB）</option>
+                        </select>
                         <div id="cn-local-mt-progress-wrap" class="local-mt-progress-track hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                           <div id="cn-local-mt-progress-fill" class="local-mt-progress-fill" style="width: 0%"></div>
                         </div>
                         <div class="translate-action-row translate-action-row-start">
-                          <button type="button" id="cn-local-mt-download-btn" class="primary-btn sm">下载离线模型 (56 MB)</button>
+                          <button type="button" id="cn-local-mt-download-btn" class="primary-btn sm">下载 Hy-MT3 (1.28 GB)</button>
                           <button type="button" id="cn-local-mt-cancel-btn" class="ghost-btn sm hidden">取消下载</button>
                           <button type="button" id="cn-local-mt-test-btn" class="secondary-btn sm hidden">测试翻译</button>
                           <button type="button" id="cn-local-mt-remove-btn" class="ghost-btn sm hidden">删除模型</button>
                         </div>
-                        <div id="cn-translate-local-status" class="diag-line">纯本机离线运行，免密钥、无限额、空闲自动释放内存</div>
+                        <div id="cn-translate-local-status" class="diag-line">腾讯第三代专用翻译模型，支持 GPU 加速与空闲 5 分钟自动卸载</div>
                       </div>
 
                       <div id="cn-translate-agy-panel" class="sub-option-row sub-option-row-model hidden">

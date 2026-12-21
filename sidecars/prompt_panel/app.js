@@ -1,5 +1,5 @@
 (() => {
-  const PANEL_CTRL_VERSION = '2.8.1';
+  const PANEL_CTRL_VERSION = '2.9.0';
   if (
     typeof window !== 'undefined' &&
     window.__kupadeskPanelEmbedded &&
@@ -73,6 +73,7 @@
       titleDoneTimer: null,
       openDrawer: '', // '' | 'translate' | 'titleEngine' | 'syncSnapshots'
       previewTranslateEngine: '', // '' | 'google' | 'local' | 'agy' | 'custom'
+      previewLocalMtProfile: '', // '' | 'hymt3' | 'bergamot'
       previewSyncBackend: '', // '' | 'local' | 'gdrive'
       translateAgyModels: null,
       translateAgyLoadedAt: 0,
@@ -766,8 +767,11 @@
       if (kTrVal && kTrSub) {
         kTrVal.className = 'mcp-kpi-val';
         const eng = st.translateEngine || 'google';
+        const activeProfile = getActiveLocalMtProfile(st);
+        const activeProfileSt = getLocalMtProfileStatus(localMt, activeProfile);
+        const profileMeta = getLocalMtProfileMeta(activeProfile);
         const engNames = {
-          local: '本地离线小模型',
+          local: activeProfile === 'hymt3' ? '混元 Hy-MT3 1.8B' : 'Bergamot v2.2',
           google: '免费在线翻译',
           free: '免费在线翻译',
           agy: '官方 agy CLI',
@@ -775,11 +779,13 @@
         };
         kTrVal.textContent = engNames[eng] || '免费在线翻译';
         if (eng === 'local') {
-          kTrSub.textContent = localMt.ready
-            ? '离线就绪 · 无限额免联网'
-            : localMt.downloading
-              ? `离线模型下载中 ${localMt.progressPct || 0}%`
-              : '点击展开下载本地离线小模型';
+          kTrSub.textContent = activeProfileSt.ready
+            ? activeProfileSt.backend === 'ollama'
+              ? '本机 Ollama 复用 · 离线免限额'
+              : `${activeProfile === 'hymt3' ? `${activeProfileSt.backend || '本地'} 加速` : '56 MB 轻量'} · 离线免限额`
+            : activeProfileSt.downloading
+              ? `${profileMeta.shortName} 下载中 ${activeProfileSt.progressPct || 0}%`
+              : `点击展开下载 ${profileMeta.shortName}`;
         } else if (eng === 'agy') {
           kTrSub.textContent = `模型：${st.translateModel && st.translateModel !== 'auto' ? st.translateModel : '自动推荐'}`;
         } else if (eng === 'custom') {
@@ -1369,8 +1375,52 @@
       renderTranslateControls(st);
     }
 
-    function formatEngineShortLabel(engine, model, customModel) {
-      if (engine === 'local') return '本地离线小模型';
+    function getLocalMtProfileMeta(profile) {
+      if (profile === 'bergamot') {
+        return {
+          id: 'bergamot',
+          name: 'Bergamot v2.2',
+          shortName: 'Bergamot',
+          sizeLabel: '56 MB',
+          idleHint: '极轻版离线 NMT（约 56 MB，纯应急，更新插件后保留）',
+        };
+      }
+      return {
+        id: 'hymt3',
+        name: '混元 Hy-MT3 1.8B',
+        shortName: 'Hy-MT3 1.8B',
+        sizeLabel: '1.28 GB',
+        idleHint: '腾讯第三代专用翻译模型（约 1.28 GB，支持 GPU/Ollama 加速与空闲自动卸载）',
+      };
+    }
+
+    function getActiveLocalMtProfile(st) {
+      const raw = String(st?.localMtProfile || '').trim().toLowerCase();
+      if (raw === 'hymt3' || raw === 'bergamot') return raw;
+      return st?.translateEngine === 'local' ? 'bergamot' : 'hymt3';
+    }
+
+    function getViewingLocalMtProfile(st) {
+      if (ui.previewLocalMtProfile === 'hymt3' || ui.previewLocalMtProfile === 'bergamot') {
+        return ui.previewLocalMtProfile;
+      }
+      return getActiveLocalMtProfile(st);
+    }
+
+    function getLocalMtProfileStatus(localMt, profile) {
+      if (!localMt || typeof localMt !== 'object') {
+        return { ready: false, downloading: false, progressPct: 0, error: '', workerRunning: false, backend: '', phase: '' };
+      }
+      const nested = localMt.profiles && localMt.profiles[profile];
+      if (nested && typeof nested === 'object') return nested;
+      if (!localMt.activeProfile || localMt.activeProfile === profile) return localMt;
+      return { ready: false, downloading: false, progressPct: 0, error: '', workerRunning: false, backend: '', phase: '' };
+    }
+
+    function formatEngineShortLabel(engine, model, customModel, localProfile = 'hymt3') {
+      if (engine === 'local') {
+        return localProfile === 'bergamot' ? '离线模型（Bergamot v2.2）' : '离线模型（混元 Hy-MT3 1.8B）';
+      }
       if (engine === 'agy') {
         const m = String(model || 'auto').trim();
         return m && m !== 'auto' ? `官方 agy（${m}）` : '官方 agy（自动推荐）';
@@ -1382,8 +1432,8 @@
       return '免费在线翻译';
     }
 
-    function formatEngineCompactLabel(engine, model, customModel) {
-      if (engine === 'local') return '本地离线小模型';
+    function formatEngineCompactLabel(engine, model, customModel, localProfile = 'hymt3') {
+      if (engine === 'local') return localProfile === 'bergamot' ? 'Bergamot v2.2' : 'Hy-MT3 1.8B';
       if (engine === 'agy') {
         const m = String(model || 'auto').trim();
         return m && m !== 'auto' ? m : '官方 agy';
@@ -1432,8 +1482,13 @@
       const customKeyMask = typeof st.customTranslateApiKeyMask === 'string' ? st.customTranslateApiKeyMask : '';
       const localMt = ui.data?.localMt || null;
 
+      const activeLocalProfile = getActiveLocalMtProfile(st);
+      const viewLocalProfile = getViewingLocalMtProfile(st);
+      const viewLocalMeta = getLocalMtProfileMeta(viewLocalProfile);
+      const viewLocalSt = getLocalMtProfileStatus(localMt, viewLocalProfile);
+
       // 思考译中摘要 & 展开区（预览分段与已生效引擎解耦，避免点看未就绪项破坏当前可用翻译）
-      $('cn-translate-engine-summary').textContent = `当前：${formatEngineShortLabel(eng, agyModel, customModel)}`;
+      $('cn-translate-engine-summary').textContent = `当前：${formatEngineShortLabel(eng, agyModel, customModel, activeLocalProfile)}`;
       const translateOpen = ui.openDrawer === 'translate';
       const cfgToggle = $('cn-translate-config-toggle');
       cfgToggle.setAttribute('aria-expanded', translateOpen ? 'true' : 'false');
@@ -1456,19 +1511,30 @@
         btn.setAttribute('aria-checked', on ? 'true' : 'false');
         btn.setAttribute('tabindex', on ? '0' : '-1');
       }
-      const lmReady = Boolean(localMt?.ready);
-      const lmDownloading = Boolean(localMt?.downloading || ui.localStartingDownload);
-      const isPreviewOnly = Boolean(ui.previewTranslateEngine && ui.previewTranslateEngine !== eng);
+      const lmReady = Boolean(viewLocalSt?.ready);
+      const lmDownloading = Boolean(viewLocalSt?.downloading || ui.localStartingDownload);
+      const anyLocalDownloading = Boolean(
+        ui.localStartingDownload ||
+        localMt?.downloading ||
+        localMt?.profiles?.hymt3?.downloading ||
+        localMt?.profiles?.bergamot?.downloading
+      );
+      const isPreviewOnly = Boolean(
+        (ui.previewTranslateEngine && ui.previewTranslateEngine !== eng) ||
+        (viewEng === 'local' && ui.previewLocalMtProfile && ui.previewLocalMtProfile !== activeLocalProfile)
+      );
       $('cn-translate-engine-hint').textContent = isPreviewOnly
         ? viewEng === 'local'
-          ? '预览配置：下载完成后自动启用，当前仍由原引擎翻译'
+          ? `预览 ${viewLocalMeta.shortName}：下载完成后自动切换，当前仍由原引擎翻译`
           : '预览配置：点击「保存配置」后正式切换，当前仍由原引擎翻译'
         : viewEng === 'google'
           ? lmReady
-            ? '免费接口高峰期可能限额，建议切换已就绪的离线模型'
-            : '免费接口高峰期可能限额，推荐使用本地离线小模型（56 MB 无限额）'
+            ? `免费接口高峰期可能限额，建议切换已就绪的 ${viewLocalMeta.shortName}`
+            : '免费接口高峰期可能限额，推荐混元 Hy-MT3 1.8B（高质离线无限额）'
           : viewEng === 'local'
-            ? '纯本机离线翻译，免密钥、无限额、无需联网'
+            ? viewLocalProfile === 'hymt3'
+              ? '腾讯混元第三代 1.8B 专用翻译模型，支持 GPU / Ollama 加速与自动卸载'
+              : '纯本机极轻 NMT（56 MB），免密钥无限额，如需高准确度可切至 Hy-MT3 1.8B'
             : viewEng === 'agy'
               ? '使用官方 agy 实时校验可用模型'
               : '支持本机 Ollama 与兼容 OpenAI 接口';
@@ -1477,10 +1543,23 @@
       $('cn-translate-agy-panel').classList.toggle('hidden', viewEng !== 'agy');
       $('cn-translate-custom-panel').classList.toggle('hidden', viewEng !== 'custom');
 
-      // 本地离线小模型状态区
-      const lmPct = Math.max(0, Math.min(100, Number(localMt?.progressPct || 0)));
+      // 本地离线模型档位与状态区
+      const lmProfSel = $('cn-local-mt-profile');
+      if (lmProfSel) {
+        if (lmProfSel.value !== viewLocalProfile) lmProfSel.value = viewLocalProfile;
+        lmProfSel.disabled = anyLocalDownloading || ui.translateOp === 'removingLocal';
+      }
+      const lmPct = Math.max(0, Math.min(100, Number(viewLocalSt?.progressPct || 0)));
       const lmBadge = $('cn-local-mt-badge');
-      lmBadge.textContent = lmDownloading ? `下载中 ${lmPct}%` : lmReady ? '已就绪 · 56 MB' : '未下载';
+      lmBadge.textContent = lmDownloading
+        ? `下载中 ${lmPct}%`
+        : lmReady
+          ? viewLocalSt?.backend === 'ollama'
+            ? '已就绪 · Ollama'
+            : viewLocalProfile === 'hymt3'
+              ? `已就绪 · ${viewLocalSt?.backend || viewLocalMeta.sizeLabel}`
+              : '已就绪 · 56 MB'
+          : '未下载';
       const lmProgWrap = $('cn-local-mt-progress-wrap');
       lmProgWrap.classList.toggle('hidden', !lmDownloading);
       lmProgWrap.setAttribute('aria-valuenow', String(lmPct));
@@ -1493,7 +1572,9 @@
       const lmDlBtn = $('cn-local-mt-download-btn');
       lmDlBtn.classList.toggle('hidden', lmReady && !lmDownloading);
       lmDlBtn.disabled = lmDownloading;
-      lmDlBtn.textContent = lmDownloading ? `下载中 ${lmPct}%…` : '下载离线模型 (56 MB)';
+      lmDlBtn.textContent = lmDownloading
+        ? `下载中 ${lmPct}%…`
+        : `下载 ${viewLocalMeta.shortName} (${viewLocalMeta.sizeLabel})`;
       const lmCancelBtn = $('cn-local-mt-cancel-btn');
       lmCancelBtn.classList.toggle('hidden', !lmDownloading);
       const lmTestBtn = $('cn-local-mt-test-btn');
@@ -1502,26 +1583,40 @@
       lmTestBtn.disabled = translateOpBusy;
       lmTestBtn.textContent = ui.translateOp === 'testingLocal' ? '测试中…' : '测试翻译';
       const lmRmBtn = $('cn-local-mt-remove-btn');
-      lmRmBtn.classList.toggle('hidden', !lmReady || lmDownloading);
+      const canRemoveFiles = Boolean(lmReady && !lmDownloading && viewLocalSt?.backend !== 'ollama');
+      lmRmBtn.classList.toggle('hidden', !canRemoveFiles);
       lmRmBtn.disabled = translateOpBusy;
       lmRmBtn.textContent = ui.translateOp === 'removingLocal' ? '删除中…' : '删除模型';
       const lmStatusEl = $('cn-translate-local-status');
       if (ui.localStatusMsg) {
         lmStatusEl.textContent = ui.localStatusMsg;
       } else if (lmDownloading) {
-        lmStatusEl.textContent = `正在下载本地离线小模型并自动校验完整性：${lmPct}%`;
-      } else if (localMt?.error) {
-        lmStatusEl.textContent = `异常：${formatUserError(localMt.error)}`;
+        if (viewLocalProfile === 'hymt3') {
+          const phaseLabel = viewLocalSt?.phase === 'runtime' ? 'llama.cpp 推理运行时' : '混元 Hy-MT3 1.8B 权重';
+          lmStatusEl.textContent = `正在下载 ${phaseLabel}并校验 SHA-256：${lmPct}%（支持镜像自动回退）`;
+        } else {
+          lmStatusEl.textContent = `正在下载 Bergamot 离线小模型并校验完整性：${lmPct}%`;
+        }
+      } else if (viewLocalSt?.error) {
+        lmStatusEl.textContent = `异常：${formatUserError(viewLocalSt.error)}`;
       } else if (lmReady) {
-        lmStatusEl.textContent = localMt?.workerRunning
-          ? '已就绪 · 离线翻译引擎运行中（空闲 5 分钟自动释放内存）'
-          : '已就绪 · 首次翻译约 0.2 秒热启，无限额免密钥';
+        if (viewLocalSt?.backend === 'ollama') {
+          lmStatusEl.textContent = `已就绪 · 自动复用本机 Ollama 模型（${viewLocalSt.ollamaModel || 'Hy-MT3'}），零额外占盘`;
+        } else if (viewLocalProfile === 'hymt3') {
+          lmStatusEl.textContent = viewLocalSt?.workerRunning
+            ? `已就绪 · Hy-MT3 1.8B 运行中（${viewLocalSt.backend || '本地'}，空闲 5 分钟自动卸载）`
+            : `已就绪 · 首次翻译约 1 秒按需拉起（${viewLocalSt.backend || '本地'}，空闲 5 分钟释放显存/内存）`;
+        } else {
+          lmStatusEl.textContent = viewLocalSt?.workerRunning
+            ? '已就绪 · Bergamot 离线引擎运行中（空闲 5 分钟自动释放内存）'
+            : '已就绪 · 首次翻译约 0.2 秒热启，无限额免密钥';
+        }
       } else {
-        lmStatusEl.textContent = '按需下载英译中离线小模型（约 56 MB，更新插件后保留）';
+        lmStatusEl.textContent = viewLocalMeta.idleHint;
       }
-      if (localMt?.downloading && !ui.localPollTimer) {
+      if (anyLocalDownloading && !ui.localPollTimer) {
         startLocalMtPolling();
-      } else if (!localMt?.downloading && ui.localPollTimer) {
+      } else if (!anyLocalDownloading && ui.localPollTimer) {
         stopLocalMtPolling();
       }
 
@@ -1597,11 +1692,13 @@
       setCollapse($('translate-danger-confirm-wrap'), trConfirmOpen, ui.confirmOpenerEl);
       if (trConfirmOpen) {
         const isRmModel = ui.pendingTranslateConfirm === 'removeLocalMt';
-        const willFallback = isRmModel && (eng === 'local' || titleEng === 'local');
+        const otherProfile = viewLocalProfile === 'hymt3' ? 'bergamot' : 'hymt3';
+        const otherReady = Boolean(getLocalMtProfileStatus(localMt, otherProfile)?.ready);
+        const willFallback = isRmModel && (eng === 'local' || titleEng === 'local') && viewLocalProfile === activeLocalProfile && !otherReady;
         $('translate-danger-confirm-text').textContent = isRmModel
           ? willFallback
-            ? '将删除约 56 MB 的本地离线小模型文件，当前翻译引擎会自动切回「免费在线翻译」。'
-            : '将删除约 56 MB 的本地离线小模型文件，之后需要时可重新下载。'
+            ? `将删除约 ${viewLocalMeta.sizeLabel} 的 ${viewLocalMeta.name} 离线文件，当前翻译引擎会自动切回「免费在线翻译」。`
+            : `将删除约 ${viewLocalMeta.sizeLabel} 的 ${viewLocalMeta.name} 离线文件，之后需要时可重新下载。`
           : '将永久移除已保存的自定义 API 密钥（已隐藏无法找回），之后如需使用需要重新填写。';
         $('translate-danger-confirm-btn').textContent = isRmModel ? '确认删除模型' : '确认移除密钥';
         $('translate-danger-confirm-btn').disabled = Boolean(translateOpBusy || !ui.confirmArmed);
@@ -1610,11 +1707,11 @@
       // 对话标题引擎摘要 & 展开区
       const titleTagEl = $('cn-title-engine-tag');
       if (titleEng === 'inherit') {
-        titleTagEl.textContent = formatEngineCompactLabel(eng, agyModel, customModel);
-        titleTagEl.title = `跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel)}`;
+        titleTagEl.textContent = formatEngineCompactLabel(eng, agyModel, customModel, activeLocalProfile);
+        titleTagEl.title = `跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel, activeLocalProfile)}`;
       } else {
-        titleTagEl.textContent = formatEngineCompactLabel(titleEng, titleAgyModel, customModel);
-        titleTagEl.title = `标题独立引擎：${formatEngineShortLabel(titleEng, titleAgyModel, customModel)}`;
+        titleTagEl.textContent = formatEngineCompactLabel(titleEng, titleAgyModel, customModel, activeLocalProfile);
+        titleTagEl.title = `标题独立引擎：${formatEngineShortLabel(titleEng, titleAgyModel, customModel, activeLocalProfile)}`;
       }
       const titleEngineOpen = ui.openDrawer === 'titleEngine';
       const titleToggle = $('cn-title-engine-toggle');
@@ -1626,13 +1723,15 @@
       if (titleEngSel && titleEngSel.value !== titleEng) titleEngSel.value = titleEng;
       $('cn-title-agy-model-row').classList.toggle('hidden', titleEng !== 'agy');
       renderAgyModelSelect($('cn-title-agy-model-select'), titleAgyModel, agyList);
+      const activeProfSt = getLocalMtProfileStatus(localMt, activeLocalProfile);
+      const activeProfMeta = getLocalMtProfileMeta(activeLocalProfile);
       $('cn-title-engine-note').textContent =
         titleEng === 'inherit'
-          ? `当前跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel)}`
+          ? `当前跟随思考译中：${formatEngineShortLabel(eng, agyModel, customModel, activeLocalProfile)}`
           : titleEng === 'local'
-            ? lmReady
-              ? '使用本地离线小模型（免密钥、无限额、毫秒级译名）'
-              : '尚未下载本地离线小模型，请在下方点击「下载离线模型」'
+            ? activeProfSt?.ready
+              ? `使用 ${activeProfMeta.name}（免密钥、无限额、本地离线译名）`
+              : `尚未下载 ${activeProfMeta.name}，请在下方点击「下载」`
             : titleEng === 'agy'
               ? '走官方 agy 实时校验模型，后台自动将英文标题译为中文'
               : titleEng === 'custom'
@@ -2090,24 +2189,32 @@
         if (localMtPollInFlight) return;
         localMtPollInFlight = true;
         try {
-          const st = await apiPost('/api/translate/local', { op: 'status' });
+          const curSt = ui.data?.cnToolkit?.state || {};
+          const targetProfile = getViewingLocalMtProfile(curSt);
+          const meta = getLocalMtProfileMeta(targetProfile);
+          const st = await apiPost('/api/translate/local', { op: 'status', profile: targetProfile });
           if (destroyed) return;
           ui.localPollFailStreak = 0;
           if (ui.data) ui.data.localMt = st;
-          if (!st?.downloading) {
+          const profSt = getLocalMtProfileStatus(st, targetProfile);
+          if (!profSt?.downloading) {
             stopLocalMtPolling();
-            if (st?.ready) {
-              ui.localStatusMsg = '本地离线小模型已下载并校验完成';
-              if (ui.previewTranslateEngine === 'local') {
+            if (profSt?.ready) {
+              ui.localStatusMsg = `${meta.name} 已下载并校验完成`;
+              if (ui.previewTranslateEngine === 'local' || ui.previewLocalMtProfile === targetProfile) {
                 ui.previewTranslateEngine = '';
-                void saveCnSetting({ translateEngine: 'local' }, '本地离线小模型已就绪并自动启用');
+                ui.previewLocalMtProfile = '';
+                void saveCnSetting(
+                  { translateEngine: 'local', localMtProfile: targetProfile },
+                  `${meta.name} 已就绪并自动启用`
+                );
               } else {
-                toast('本地离线小模型已就绪', 'success');
+                toast(`${meta.name} 已就绪`, 'success');
               }
-            } else if (st?.error) {
-              const cleanErr = formatUserError(st.error, '下载失败，请稍后重试');
+            } else if (profSt?.error) {
+              const cleanErr = formatUserError(profSt.error, '下载失败，请稍后重试');
               ui.localStatusMsg = `下载失败：${cleanErr}`;
-              toast(`下载失败：${cleanErr}`, 'error');
+              toast(`${meta.shortName} 下载失败：${cleanErr}`, 'error');
             }
           }
           if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
@@ -2126,20 +2233,28 @@
 
     async function startLocalMtDownload() {
       if (destroyed || ui.localStartingDownload) return;
+      const curSt = ui.data?.cnToolkit?.state || {};
+      const targetProfile = getViewingLocalMtProfile(curSt);
+      const meta = getLocalMtProfileMeta(targetProfile);
       ui.localStartingDownload = true;
-      ui.localStatusMsg = '正在准备下载本地离线小模型…';
-      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      ui.localStatusMsg = `正在准备下载 ${meta.name}（约 ${meta.sizeLabel}）…`;
+      if (ui.data) renderTranslateControls(curSt);
       try {
-        const st = await apiPost('/api/translate/local', { op: 'download', background: true });
+        const st = await apiPost('/api/translate/local', { op: 'download', profile: targetProfile, background: true });
         if (destroyed) return;
         if (ui.data) ui.data.localMt = st;
-        if (st?.ready) {
-          ui.localStatusMsg = '本地离线小模型已就绪';
-          if (ui.previewTranslateEngine === 'local') {
+        const profSt = getLocalMtProfileStatus(st, targetProfile);
+        if (profSt?.ready) {
+          ui.localStatusMsg = `${meta.name} 已就绪`;
+          if (ui.previewTranslateEngine === 'local' || ui.previewLocalMtProfile === targetProfile) {
             ui.previewTranslateEngine = '';
-            void saveCnSetting({ translateEngine: 'local' }, '本地离线小模型已就绪并自动启用');
+            ui.previewLocalMtProfile = '';
+            void saveCnSetting(
+              { translateEngine: 'local', localMtProfile: targetProfile },
+              `${meta.name} 已就绪并自动启用`
+            );
           } else {
-            toast('本地离线小模型已就绪', 'success');
+            toast(`${meta.name} 已就绪`, 'success');
           }
         } else {
           ui.localStatusMsg = '';
@@ -2149,7 +2264,7 @@
         if (destroyed) return;
         const cleanErr = formatUserError(err, '下载失败，请检查网络后重试');
         ui.localStatusMsg = `下载失败：${cleanErr}`;
-        toast(`离线模型下载失败：${cleanErr}`, 'error');
+        toast(`${meta.shortName} 下载失败：${cleanErr}`, 'error');
       } finally {
         ui.localStartingDownload = false;
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
@@ -2159,12 +2274,14 @@
     async function cancelLocalMtDownloadAction() {
       if (destroyed) return;
       stopLocalMtPolling();
+      const targetProfile = getViewingLocalMtProfile(ui.data?.cnToolkit?.state || {});
+      const meta = getLocalMtProfileMeta(targetProfile);
       try {
-        const st = await apiPost('/api/translate/local', { op: 'cancel' });
+        const st = await apiPost('/api/translate/local', { op: 'cancel', profile: targetProfile });
         if (destroyed) return;
         if (ui.data) ui.data.localMt = st;
-        ui.localStatusMsg = '已取消本地离线小模型下载';
-        toast('已取消离线模型下载', 'info');
+        ui.localStatusMsg = `已取消 ${meta.name} 下载`;
+        toast(`已取消 ${meta.shortName} 下载`, 'info');
       } catch (err) {
         if (destroyed) return;
         toast(`取消下载失败：${formatUserError(err)}`, 'error');
@@ -2175,18 +2292,20 @@
 
     async function testLocalMtTranslate() {
       if (destroyed || ui.translateOp !== 'idle') return;
+      const targetProfile = getViewingLocalMtProfile(ui.data?.cnToolkit?.state || {});
+      const meta = getLocalMtProfileMeta(targetProfile);
       ui.translateOp = 'testingLocal';
-      ui.localStatusMsg = '正在离线翻译测试…';
+      ui.localStatusMsg = `正在使用 ${meta.shortName} 离线翻译测试…`;
       if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
       try {
-        const res = await apiPost('/api/translate/test', { engine: 'local' });
+        const res = await apiPost('/api/translate/test', { engine: 'local', localMtProfile: targetProfile });
         if (destroyed) return;
-        ui.localStatusMsg = `✓ 离线翻译正常（${res.latencyMs || 0}ms）：${res.translated || 'OK'}`;
-        toast(`本地小模型测试通过：${res.translated || 'OK'}`, 'success');
+        ui.localStatusMsg = `✓ ${res.modelLabel || meta.shortName} 正常（${res.latencyMs || 0}ms）：${res.translated || 'OK'}`;
+        toast(`${meta.shortName} 测试通过：${res.translated || 'OK'}`, 'success');
       } catch (err) {
         if (destroyed) return;
         ui.localStatusMsg = `测试失败：${err.message}`;
-        toast(`本地小模型测试失败：${err.message}`, 'error');
+        toast(`${meta.shortName} 测试失败：${err.message}`, 'error');
       } finally {
         if (ui.translateOp === 'testingLocal') ui.translateOp = 'idle';
         if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
@@ -2195,24 +2314,38 @@
 
     async function removeLocalMtFiles() {
       if (destroyed || ui.translateOp !== 'idle') return;
+      const curSt = ui.data?.cnToolkit?.state || {};
+      const targetProfile = getViewingLocalMtProfile(curSt);
+      const otherProfile = targetProfile === 'hymt3' ? 'bergamot' : 'hymt3';
+      const meta = getLocalMtProfileMeta(targetProfile);
       ui.translateOp = 'removingLocal';
-      ui.localStatusMsg = '正在删除本地离线小模型…';
-      if (ui.data) renderTranslateControls(ui.data?.cnToolkit?.state || {});
+      ui.localStatusMsg = `正在删除 ${meta.name} 离线文件…`;
+      if (ui.data) renderTranslateControls(curSt);
       try {
-        const st = await apiPost('/api/translate/local', { op: 'remove' });
+        const st = await apiPost('/api/translate/local', { op: 'remove', profile: targetProfile });
         if (destroyed) return;
         if (ui.data) ui.data.localMt = st;
-        const curSt = ui.data?.cnToolkit?.state || {};
+        const otherReady = Boolean(getLocalMtProfileStatus(st, otherProfile)?.ready);
+        const activeProf = getActiveLocalMtProfile(curSt);
         const fallbackPatch = {};
-        if (curSt.translateEngine === 'local') fallbackPatch.translateEngine = 'google';
-        if (curSt.titleTranslateEngine === 'local') fallbackPatch.titleTranslateEngine = 'inherit';
+        if (targetProfile === activeProf && (curSt.translateEngine === 'local' || curSt.titleTranslateEngine === 'local')) {
+          if (otherReady) {
+            fallbackPatch.localMtProfile = otherProfile;
+          } else {
+            if (curSt.translateEngine === 'local') fallbackPatch.translateEngine = 'google';
+            if (curSt.titleTranslateEngine === 'local') fallbackPatch.titleTranslateEngine = 'inherit';
+          }
+        }
         if (Object.keys(fallbackPatch).length > 0) {
           await saveCnSetting(fallbackPatch, '');
-          ui.localStatusMsg = '已删除本地离线小模型，翻译引擎已自动切回免费在线';
-          toast('已删除离线模型并自动切回免费在线翻译', 'info');
+          const fbMsg = fallbackPatch.localMtProfile
+            ? `已删除 ${meta.shortName}，自动切至已就绪的 ${getLocalMtProfileMeta(otherProfile).shortName}`
+            : `已删除 ${meta.shortName}，翻译引擎已自动切回免费在线`;
+          ui.localStatusMsg = fbMsg;
+          toast(fbMsg, 'info');
         } else {
-          ui.localStatusMsg = '已删除本地离线小模型，释放约 56 MB 磁盘空间';
-          toast('已删除本地离线小模型', 'info');
+          ui.localStatusMsg = `已删除 ${meta.name}，释放约 ${meta.sizeLabel} 磁盘空间`;
+          toast(`已删除 ${meta.shortName}`, 'info');
         }
       } catch (err) {
         if (destroyed) return;
@@ -3083,9 +3216,20 @@
         ui.localStatusMsg = '';
         if (isConfirmOpen('translateDanger')) resetConfirms();
         const st = ui.data?.cnToolkit?.state || {};
-        if (eng === 'local' && !ui.data?.localMt?.ready) {
-          ui.previewTranslateEngine = 'local';
-          if (ui.data) renderTranslateControls(st);
+        if (eng === 'local') {
+          const targetProf = getViewingLocalMtProfile(st);
+          const profSt = getLocalMtProfileStatus(ui.data?.localMt, targetProf);
+          if (!profSt?.ready) {
+            ui.previewTranslateEngine = 'local';
+            if (ui.data) renderTranslateControls(st);
+            return;
+          }
+          ui.previewTranslateEngine = '';
+          ui.previewLocalMtProfile = '';
+          void saveCnSetting(
+            { translateEngine: 'local', localMtProfile: targetProf },
+            `已切换翻译引擎：${getLocalMtProfileMeta(targetProf).name}`
+          );
           return;
         }
         if (eng === 'custom' && (!st.customTranslateBaseUrl || !st.customTranslateModel)) {
@@ -3094,10 +3238,30 @@
           return;
         }
         ui.previewTranslateEngine = '';
+        ui.previewLocalMtProfile = '';
         if (eng === 'agy') void loadTranslateAgyModels();
         void saveCnSetting({ translateEngine: eng }, `已切换翻译引擎：${label}`);
       });
     }
+    $('cn-local-mt-profile').addEventListener('change', () => {
+      const nextProf = $('cn-local-mt-profile').value === 'bergamot' ? 'bergamot' : 'hymt3';
+      ui.localStatusMsg = '';
+      if (isConfirmOpen('translateDanger')) resetConfirms();
+      const st = ui.data?.cnToolkit?.state || {};
+      const profSt = getLocalMtProfileStatus(ui.data?.localMt, nextProf);
+      if (profSt?.ready) {
+        ui.previewLocalMtProfile = '';
+        const patch = { localMtProfile: nextProf };
+        if (ui.previewTranslateEngine === 'local') {
+          ui.previewTranslateEngine = '';
+          patch.translateEngine = 'local';
+        }
+        void saveCnSetting(patch, `已切换本地离线模型：${getLocalMtProfileMeta(nextProf).name}`);
+      } else {
+        ui.previewLocalMtProfile = nextProf;
+        if (ui.data) renderTranslateControls(st);
+      }
+    });
     $('cn-local-mt-download-btn').addEventListener('click', () => void startLocalMtDownload());
     $('cn-local-mt-cancel-btn').addEventListener('click', () => void cancelLocalMtDownloadAction());
     $('cn-local-mt-test-btn').addEventListener('click', () => void testLocalMtTranslate());
@@ -3448,11 +3612,12 @@
         custom: '自定义 API',
       };
       const st = ui.data?.cnToolkit?.state || {};
-      if (val === 'local' && !ui.data?.localMt?.ready) {
+      const activeProf = getActiveLocalMtProfile(st);
+      if (val === 'local' && !getLocalMtProfileStatus(ui.data?.localMt, activeProf)?.ready) {
         ui.previewTranslateEngine = 'local';
         ui.openDrawer = 'translate';
         if (ui.data) renderTranslateControls(st);
-        toast('请先在下方下载本地离线小模型，完成后再启用', 'info');
+        toast(`请先在下方下载 ${getLocalMtProfileMeta(activeProf).shortName}，完成后再启用`, 'info');
         return;
       }
       if (val === 'custom' && (!st.customTranslateBaseUrl || !st.customTranslateModel)) {

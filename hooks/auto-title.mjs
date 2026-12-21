@@ -29,6 +29,7 @@ function readHookStateFast(overrideDir) {
     autoChineseTitle: true,
     translateEngine: 'google',
     translateModel: 'auto',
+    localMtProfile: 'hymt3',
     titleTranslateEngine: 'inherit',
     titleTranslateModel: 'auto',
     customTranslateBaseUrl: '',
@@ -47,6 +48,12 @@ function readHookStateFast(overrideDir) {
         autoChineseTitle: typeof parsed.autoChineseTitle === 'boolean' ? parsed.autoChineseTitle : true,
         translateEngine: typeof parsed.translateEngine === 'string' ? parsed.translateEngine.trim() : 'google',
         translateModel: typeof parsed.translateModel === 'string' ? parsed.translateModel.trim() : 'auto',
+        localMtProfile:
+          typeof parsed.localMtProfile === 'string' && parsed.localMtProfile.trim()
+            ? parsed.localMtProfile.trim().toLowerCase()
+            : parsed.translateEngine === 'local'
+              ? 'bergamot'
+              : 'hymt3',
         titleTranslateEngine:
           typeof parsed.titleTranslateEngine === 'string' ? parsed.titleTranslateEngine.trim() : 'inherit',
         titleTranslateModel:

@@ -1031,9 +1031,11 @@
           refreshAllThoughtCtrls();
           return;
         }
-        await bridgeCall('translate.local', { op: 'download', background: true });
+        const activeProf = status?.activeProfile === 'bergamot' ? 'bergamot' : 'hymt3';
+        const dlLabel = activeProf === 'bergamot' ? 'Bergamot 极轻模型 (56 MB)' : '混元 Hy-MT3 1.8B (1.28 GB)';
+        await bridgeCall('translate.local', { op: 'download', profile: activeProf, background: true });
         if (destroyed) return;
-        showHostToast('正在后台下载离线小模型 (56 MB)，完成后将自动切换并重译', 'info');
+        showHostToast(`正在后台下载 ${dlLabel}，完成后将自动切换并重译`, 'info');
         let attempts = 0;
         const poll = async () => {
           localMtPollTimer = null;
@@ -1044,25 +1046,26 @@
           }
           attempts += 1;
           try {
-            const cur = await bridgeCall('translate.local', { op: 'status' });
+            const cur = await bridgeCall('translate.local', { op: 'status', profile: activeProf });
             if (destroyed) {
               switchingToLocalMt = false;
               localMtDownloadPct = 0;
               return;
             }
-            if (Number.isFinite(Number(cur?.progress?.pct))) {
-              localMtDownloadPct = Math.max(0, Math.min(99, Math.round(Number(cur.progress.pct))));
+            const rawPct = Number.isFinite(Number(cur?.progressPct)) ? Number(cur.progressPct) : Number(cur?.progress?.pct);
+            if (Number.isFinite(rawPct)) {
+              localMtDownloadPct = Math.max(0, Math.min(99, Math.round(rawPct)));
               refreshAllThoughtCtrls();
             }
             if (cur?.ready) {
-              await activateAndRetry('离线小模型下载完成，已自动切换并重译');
+              await activateAndRetry(`${dlLabel} 下载完成，已自动切换并重译`);
               stopLocalMtSwitchPoll();
               refreshAllThoughtCtrls();
               return;
             }
             if (!cur?.downloading && cur?.error) {
-              const errMsg = window.__kupaRuntime?.formatUserError?.(cur.error, '小模型下载失败') || cur.error;
-              showHostToast(`小模型下载失败：${errMsg}`, 'error');
+              const errMsg = window.__kupaRuntime?.formatUserError?.(cur.error, '离线模型下载失败') || cur.error;
+              showHostToast(`离线模型下载失败：${errMsg}`, 'error');
               stopLocalMtSwitchPoll();
               refreshAllThoughtCtrls();
               return;
@@ -1072,17 +1075,17 @@
               refreshAllThoughtCtrls();
               return;
             }
-            if (attempts >= 60) {
+            if (attempts >= 300) {
               stopLocalMtSwitchPoll();
               refreshAllThoughtCtrls();
-              showHostToast('离线小模型仍在后台下载，可在左侧面板查看进度', 'info');
+              showHostToast('离线模型仍在后台下载，可在左侧面板查看进度', 'info');
               return;
             }
           } catch (_pollErr) {
-            if (attempts >= 60) {
+            if (attempts >= 300) {
               stopLocalMtSwitchPoll();
               refreshAllThoughtCtrls();
-              showHostToast('离线小模型仍在后台下载，可在左侧面板查看进度', 'info');
+              showHostToast('离线模型仍在后台下载，可在左侧面板查看进度', 'info');
               return;
             }
           }

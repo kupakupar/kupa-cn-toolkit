@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -559,7 +560,7 @@ try {
       localMtWorkerFactory: makeMockMtWorker,
     });
     assert.equal(rLocal.engine, 'local');
-    assert.equal(rLocal.modelLabel, '本地离线小模型');
+    assert.equal(rLocal.modelLabel, 'Bergamot v2.2');
     assert.deepEqual(rLocal.translations, ['离线译:Debug __KDC0__ flow', '离线译:Check worker']);
 
     const titleMeta = {};
@@ -609,8 +610,242 @@ try {
     console.log('Test 7 (本地离线小模型占位符保真、SHA-256 门禁与全链路集成) PASSED');
   }
 
+  // 8. 混元 Hy-MT3 1.8B 双档离线引擎：状态迁移、专用模板、HTTPS/SHA-256 校验、GPU->CPU 回退、Ollama 自动复用与双档删除隔离
+  {
+    const localMt = require(path.join(PLUGIN_ROOT, 'lib/local-mt.cjs'));
+    const localHyMt = require(path.join(PLUGIN_ROOT, 'lib/local-hymt.cjs'));
+
+    // 8a. localMtProfile 默认 hymt3，旧版已选 local 无 profile 字段平滑迁移至 bergamot
+    const migDirNew = path.join(tmpBase, 'mig-new');
+    fs.mkdirSync(migDirNew, { recursive: true });
+    assert.equal(cnCore.readState(migDirNew).localMtProfile, 'hymt3', '新状态默认离线档位应为 hymt3');
+
+    const migDirLegacy = path.join(tmpBase, 'mig-legacy');
+    fs.mkdirSync(migDirLegacy, { recursive: true });
+    fs.writeFileSync(path.join(migDirLegacy, 'state.json'), JSON.stringify({ translateEngine: 'local' }), 'utf8');
+    assert.equal(cnCore.readState(migDirLegacy).localMtProfile, 'bergamot', '旧版已启用 local 无 localMtProfile 时应兼容迁移至 bergamot');
+    assert.throws(
+      () => cnCore.updateSettings({ localMtProfile: 'invalid-prof' }, { dataDir: migDirNew, manualDir: 'C:/missing' }),
+      /无效的本地离线模型档位/
+    );
+
+    // 8b. 官方无 system-prompt 专用模板与输出清理
+    assert.equal(localHyMt.isHyMtModelName('hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M'), true);
+    assert.equal(localHyMt.isHyMtModelName('Hy-MT2-1.8B'), true);
+    assert.equal(localHyMt.isHyMtModelName('deepseek-chat'), false);
+    const pCode = localHyMt.buildHyMtUserPrompt('Fix __KDC0__ race condition', { mode: 'thought' });
+    assert.ok(pCode.includes('__KDC0__') && pCode.includes('原样保留'));
+    const pTitle = localHyMt.buildHyMtUserPrompt('Refactor Auth Middleware', { mode: 'title' });
+    assert.ok(pTitle.includes('简洁自然'));
+    assert.equal(localHyMt.cleanHyMtOutput('<think>hmm</think>\n「重构鉴权中间件。」', { mode: 'title' }), '重构鉴权中间件');
+
+    // 8c. 下载安全：拒绝 HTTP 降级重定向与篡改 SHA-256，且清理临时 .part 文件
+    const secDir = path.join(tmpBase, 'hymt-sec');
+    fs.mkdirSync(secDir, { recursive: true });
+    await assert.rejects(
+      () =>
+        localHyMt.downloadHyMtModel({
+          dataDir: secDir,
+          skipRuntime: true,
+          fetchFn: async () => ({
+            ok: false,
+            status: 302,
+            headers: { get: () => 'http://evil.example.com/model.gguf' },
+          }),
+        }),
+      /HTTPS/
+    );
+    await assert.rejects(
+      () =>
+        localHyMt.downloadHyMtModel({
+          dataDir: secDir,
+          skipRuntime: true,
+          fetchFn: async () => ({
+            ok: true,
+            status: 200,
+            arrayBuffer: async () => new Uint8Array([9, 8, 7, 6]).buffer,
+          }),
+        }),
+      /SHA-256/
+    );
+    const hySub = path.join(secDir, 'local-mt', 'hymt3');
+    const badParts = fs.existsSync(hySub) ? fs.readdirSync(hySub).filter((f) => f.endsWith('.part')) : [];
+    assert.equal(badParts.length, 0, 'Hy-MT3 校验失败必须清理 .part 文件');
+
+    // 8d. 自定义 API 识别 Hy-MT 模型自动切用无 system 角色模板
+    const customCapturedBodies = [];
+    const customHyRes = await llmTranslation.requestModelTranslation({
+      engine: 'custom',
+      customBaseUrl: 'http://127.0.0.1:11434/v1',
+      customModel: 'hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M',
+      userPrompt: localHyMt.buildHyMtUserPrompt('Check cache hit rate'),
+      fetchFn: async (_url, init) => {
+        customCapturedBodies.push(JSON.parse(String(init.body || '{}')));
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ choices: [{ message: { content: '检查缓存命中率' } }] }),
+        };
+      },
+    });
+    assert.equal(customHyRes.text, '检查缓存命中率');
+    assert.equal(customCapturedBodies[0].messages.length, 1, '自定义 API 调用 Hy-MT 模型时不得附带 system 角色消息');
+    assert.equal(customCapturedBodies[0].messages[0].role, 'user');
+
+    // 8e. 真实本地回环 HTTP 服务端模拟 llama-server：验证 GPU 失败自动回退 CPU、零 system 角色与并发翻译
+    const fakeDataDir = path.join(tmpBase, 'hymt-e2e');
+    const fakeHyDir = path.join(fakeDataDir, 'local-mt', 'hymt3');
+    const fakeBinDir = path.join(fakeHyDir, 'bin');
+    fs.mkdirSync(fakeBinDir, { recursive: true });
+    const fakeExeName = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
+    fs.writeFileSync(path.join(fakeBinDir, fakeExeName), 'stub-exe', 'utf8');
+    fs.writeFileSync(
+      path.join(fakeBinDir, 'runtime-meta.json'),
+      JSON.stringify({
+        releaseTag: localHyMt.LLAMA_RELEASE_TAG,
+        accel: 'Vulkan GPU',
+        serverExe: fakeExeName,
+        archiveSize: 100,
+      }),
+      'utf8'
+    );
+    // Create sparse file matching exact expected model size for inspectInstalledHyMt
+    const fakeModelFd = fs.openSync(path.join(fakeHyDir, localHyMt.HYMT3_MODEL_SPEC.name), 'w');
+    fs.ftruncateSync(fakeModelFd, localHyMt.HYMT3_MODEL_SPEC.size);
+    fs.closeSync(fakeModelFd);
+
+    const seenServerCalls = [];
+    const spawnAttempts = [];
+    const activeMockServers = [];
+    const fakeSpawnLlama = (_exe, args) => {
+      const portIdx = args.indexOf('--port');
+      const nglIdx = args.indexOf('--n-gpu-layers');
+      const port = Number(args[portIdx + 1]);
+      const ngl = String(args[nglIdx + 1]);
+      spawnAttempts.push({ port, ngl });
+
+      const child = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.exitCode = null;
+      child.kill = () => {
+        child.exitCode = 0;
+        child.emit('exit', 0);
+      };
+
+      // First attempt with GPU ('auto') simulates broken Vulkan driver exit -> must auto-fallback to ngl=0!
+      if (ngl === 'auto') {
+        setImmediate(() => {
+          child.stderr.emit('data', 'vulkan init failed');
+          child.exitCode = 1;
+          child.emit('exit', 1);
+        });
+        return child;
+      }
+
+      const srv = http.createServer((req, res) => {
+        if (req.url === '/health') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status: 'ok' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          const parsed = JSON.parse(body || '{}');
+          seenServerCalls.push(parsed);
+          const promptText = String(parsed?.messages?.[0]?.content || '');
+          const tail = promptText.split('\n\n').pop() || '';
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ choices: [{ message: { content: `混元译:${tail}` } }] }));
+        });
+      });
+      srv.listen(port, '127.0.0.1');
+      activeMockServers.push(srv);
+      const origKill = child.kill;
+      child.kill = () => {
+        try { srv.close(); } catch {}
+        origKill();
+      };
+      return child;
+    };
+
+    try {
+      localHyMt._resetHyMtTestState();
+      const hyBatch = await localMt.translateBatchLocalMt(
+        ['Fix __KDC0__ deadlock', 'Verify retry queue'],
+        {
+          dataDir: fakeDataDir,
+          profile: 'hymt3',
+          mode: 'thought',
+          spawnImpl: fakeSpawnLlama,
+          idleTimeoutMs: 60_000,
+        }
+      );
+      assert.equal(spawnAttempts.length, 2, 'GPU 启动失败时应自动以 CPU (-ngl 0) 重试一次');
+      assert.equal(spawnAttempts[0].ngl, 'auto');
+      assert.equal(spawnAttempts[1].ngl, '0');
+      assert.equal(seenServerCalls.length, 2);
+      assert.equal(seenServerCalls[0].messages.length, 1, 'Hy-MT3 推理必须发送无 system 角色的单 user 消息');
+      assert.equal(seenServerCalls[0].messages[0].role, 'user');
+      assert.deepEqual(hyBatch.translations, ['混元译:Fix __KDC0__ deadlock', '混元译:Verify retry queue']);
+      assert.equal(hyBatch.profile, 'hymt3');
+
+      // 8f. 双档删除隔离：仅删 Bergamot 绝不误删 hymt3 目录，仅删 hymt3 保留 Bergamot 文件
+      const bgFile = path.join(fakeDataDir, 'local-mt', 'bergamot-translator-3.0.wasm');
+      fs.writeFileSync(bgFile, 'dummy-wasm', 'utf8');
+      localMt.removeLocalMtModel({ dataDir: fakeDataDir, profile: 'bergamot' });
+      assert.equal(fs.existsSync(bgFile), false, '删除 bergamot 应移除其权重文件');
+      assert.equal(fs.existsSync(fakeHyDir), true, '删除 bergamot 绝不得误删 hymt3 目录');
+
+      fs.writeFileSync(bgFile, 'dummy-wasm-2', 'utf8');
+      localMt.removeLocalMtModel({ dataDir: fakeDataDir, profile: 'hymt3' });
+      assert.equal(fs.existsSync(fakeHyDir), false, '删除 hymt3 应清空 hymt3 目录');
+      assert.equal(fs.existsSync(bgFile), true, '删除 hymt3 绝不得误删 bergamot 文件');
+
+      // 8g. 本机 Ollama 已拉取 hy-mt3 时自动复用，免下本地 GGUF
+      localHyMt._resetHyMtTestState();
+      const ollamaCalls = [];
+      const ollamaMockFetch = async (url, init) => {
+        const u = String(url);
+        if (u.endsWith('/api/tags')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ models: [{ name: 'hf.co/tencent/Hy-MT3-1.8B-GGUF:Q4_K_M' }] }),
+          };
+        }
+        if (u.endsWith('/api/chat')) {
+          const parsed = JSON.parse(String(init.body || '{}'));
+          ollamaCalls.push(parsed);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ message: { content: 'Ollama混元译:检查缓存' } }),
+          };
+        }
+        throw new Error(`unexpected url ${u}`);
+      };
+      const olRes = await localMt.translateBatchLocalMt(['Check cache'], {
+        dataDir: fakeDataDir,
+        profile: 'hymt3',
+        fetchFn: ollamaMockFetch,
+      });
+      assert.equal(olRes.translations[0], 'Ollama混元译:检查缓存');
+      assert.equal(ollamaCalls.length, 1);
+      assert.equal(ollamaCalls[0].keep_alive, '5m');
+      assert.equal(localMt.getLocalMtStatus({ dataDir: fakeDataDir, profile: 'hymt3' }).backend, 'ollama');
+    } finally {
+      localHyMt._resetHyMtTestState();
+      for (const s of activeMockServers) {
+        try { s.close(); } catch {}
+      }
+    }
+    console.log('Test 8 (Hy-MT3 1.8B 双档引擎、专用模板、GPU->CPU 回退、删除隔离与 Ollama 自动复用) PASSED');
+  }
+
   console.log('\nALL TRANSLATE ENGINE TESTS PASSED!');
 } finally {
   llmTranslation.stopAgyTranslator();
+  llmTranslation.stopLocalMtWorker();
   fs.rmSync(tmpBase, { recursive: true, force: true });
 }

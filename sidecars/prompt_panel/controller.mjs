@@ -126,6 +126,7 @@ function sanitizeCnToolkitForClient(cnCore, cnToolkit) {
 const TRANSLATE_SETTING_KEYS = Object.freeze([
   'translateEngine',
   'translateModel',
+  'localMtProfile',
   'titleTranslateEngine',
   'titleTranslateModel',
   'customTranslateBaseUrl',
@@ -314,7 +315,11 @@ export function createSidecarController({
         ? titleCoordinator.getRecentConversations(20)
         : [];
     const release = selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: pluginVersion };
-    const localMt = typeof llmTranslation?.getLocalMtStatus === 'function' ? llmTranslation.getLocalMtStatus() : null;
+    const activeLocalProfile = cnToolkit?.state?.localMtProfile || 'hymt3';
+    const localMt =
+      typeof llmTranslation?.getLocalMtStatus === 'function'
+        ? llmTranslation.getLocalMtStatus({ profile: activeLocalProfile })
+        : null;
     const syncSummary = syncCoordinator && typeof syncCoordinator.getSummary === 'function' ? syncCoordinator.getSummary() : null;
 
     const quickSig = [
@@ -325,7 +330,7 @@ export function createSidecarController({
       recentConversations.map((c) => `${c.id}:${c.title}`).join(','),
       buildReleaseQuickSig(release),
       localMt
-        ? `${localMt.ready ? 1 : 0}:${localMt.downloading ? 1 : 0}:${localMt.progressPct || 0}:${localMt.workerRunning ? 1 : 0}:${localMt.error || ''}`
+        ? `${localMt.activeProfile || ''}:${localMt.ready ? 1 : 0}:${localMt.downloading ? 1 : 0}:${localMt.progressPct || 0}:${localMt.workerRunning ? 1 : 0}:${localMt.backend || ''}:${localMt.error || ''}:${localMt.profiles?.hymt3?.ready ? 1 : 0}:${localMt.profiles?.bergamot?.ready ? 1 : 0}`
         : '',
       syncCoordinator && typeof syncCoordinator.buildQuickSig === 'function' ? syncCoordinator.buildQuickSig(syncSummary) : '',
       JSON.stringify(cdp),
@@ -439,26 +444,28 @@ export function createSidecarController({
       }
       case 'translate.local': {
         const op = String(data?.op || 'status').trim();
+        const savedProfile = cnCore?.readState?.()?.localMtProfile || 'hymt3';
+        const profile = typeof data?.profile === 'string' && data.profile.trim() ? data.profile.trim().toLowerCase() : savedProfile;
         if (op === 'download') {
           if (typeof llmTranslation?.downloadLocalMtModel !== 'function') {
             throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');
           }
           if (data?.background === true) {
-            void llmTranslation.downloadLocalMtModel().catch(() => {});
-            return llmTranslation.getLocalMtStatus();
+            void llmTranslation.downloadLocalMtModel({ profile }).catch(() => {});
+            return llmTranslation.getLocalMtStatus({ profile });
           }
           try {
-            return await llmTranslation.downloadLocalMtModel();
+            return await llmTranslation.downloadLocalMtModel({ profile });
           } catch (err) {
             throw actionError(502, err?.message || '离线小模型下载失败', 'local_mt_download_failed');
           }
         }
         if (op === 'cancel') {
           if (typeof llmTranslation?.cancelLocalMtDownload === 'function') {
-            return llmTranslation.cancelLocalMtDownload();
+            return llmTranslation.cancelLocalMtDownload({ profile });
           }
           return typeof llmTranslation?.getLocalMtStatus === 'function'
-            ? llmTranslation.getLocalMtStatus()
+            ? llmTranslation.getLocalMtStatus({ profile })
             : { ready: false, downloading: false, progressPct: 0, canceled: false };
         }
         if (op === 'remove') {
@@ -466,13 +473,16 @@ export function createSidecarController({
             throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');
           }
           try {
-            return llmTranslation.removeLocalMtModel();
+            return llmTranslation.removeLocalMtModel({ profile });
           } catch (err) {
             throw actionError(400, err?.message || '清理离线小模型失败', 'local_mt_remove_failed');
           }
         }
+        if (typeof llmTranslation?.refreshLocalMtOllamaStatus === 'function') {
+          await llmTranslation.refreshLocalMtOllamaStatus({ force: Boolean(data?.force) }).catch(() => {});
+        }
         return typeof llmTranslation?.getLocalMtStatus === 'function'
-          ? llmTranslation.getLocalMtStatus()
+          ? llmTranslation.getLocalMtStatus({ profile })
           : { ready: false, downloading: false, progressPct: 0 };
       }
       case 'translate.test': {
@@ -500,11 +510,18 @@ export function createSidecarController({
           typeof data?.customModel === 'string' && data.customModel.trim()
             ? data.customModel.trim()
             : undefined;
+        const localMtProfile =
+          typeof data?.localMtProfile === 'string' && data.localMtProfile.trim()
+            ? data.localMtProfile.trim().toLowerCase()
+            : typeof data?.profile === 'string' && data.profile.trim()
+              ? data.profile.trim().toLowerCase()
+              : undefined;
         try {
           return await llmTranslation.testTranslateConfig({
             state: fullState,
             engine,
             model,
+            localMtProfile,
             customBaseUrl,
             customApiKey,
             customModel,

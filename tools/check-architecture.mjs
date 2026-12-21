@@ -345,6 +345,13 @@ export function runArchitectureGuard() {
     const llmTransSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/llm-translation.cjs'), 'utf8');
     assert.ok(!/\b(?:readPanelAssets|readLogoDataUrl)\b/.test(llmTransSrc), 'lib/llm-translation.cjs 禁止残留已下线的 readPanelAssets / readLogoDataUrl');
 
+    // v2.9.0 built-in Hy-MT3 offline engine security invariants
+    assert.ok(fs.existsSync(path.join(REPO_ROOT, 'lib/local-hymt.cjs')), '缺少高质离线翻译模块 lib/local-hymt.cjs');
+    const hyMtSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/local-hymt.cjs'), 'utf8');
+    assert.ok(hyMtSrc.includes("u.protocol !== 'https:'"), 'lib/local-hymt.cjs 必须强制 HTTPS 下载与重定向协议校验');
+    assert.ok(hyMtSrc.includes("'127.0.0.1'") && !hyMtSrc.includes("'0.0.0.0'"), 'lib/local-hymt.cjs 仅允许绑定 127.0.0.1 回环端口');
+    assert.ok(hyMtSrc.includes('extractZipEntries') && !hyMtSrc.includes('0xedb88320'), 'lib/local-hymt.cjs 必须复用 lib/zip-codec.mjs 解压 ZIP');
+
     assert.ok(lineCount('sidecars/prompt_panel/main.mjs') < 350, `sidecars/prompt_panel/main.mjs 应保持薄入口 (<350 行)`);
     const controllerSrc = fs.readFileSync(path.join(REPO_ROOT, 'sidecars/prompt_panel/controller.mjs'), 'utf8');
     assert.ok(!/['"]sidecar_sdk['"]/.test(controllerSrc), 'sidecars/prompt_panel/controller.mjs 禁止直接依赖 sidecar_sdk 以保证单测可独立运行');

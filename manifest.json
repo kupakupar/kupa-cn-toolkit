@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "2.8.1",
-  "tag": "v2.8.1",
-  "publishedAt": "2026-12-19T16:54:50.018Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.8.1/kupa-cn-toolkit-v2.8.1.zip",
-  "sha256": "587b1990ef86330c01838c588b287c73a8ef3017331f3b3c858df0cae1c2586f",
-  "size": 804236,
+  "version": "2.9.0",
+  "tag": "v2.9.0",
+  "publishedAt": "2026-12-21T06:25:41.205Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v2.9.0/kupa-cn-toolkit-v2.9.0.zip",
+  "sha256": "69cbec0b13e1ca64abdf25ef09d69ea19470ec3c7567fc6c60a866e9ddbd0120",
+  "size": 819751,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v2.8.1（全面适配 Antigravity v2.42.0 与 Gemini Helium）：① 补齐 Antigravity v2.42.0 全部 64 条全新界面中文词条，覆盖分区设置页（Preferences / 独立 Voice 与 Permissions 页 / 桌面控制 / 对话宽度等）、浏览器拾取器 Add to Chat 与多文件上传审批、图片全屏灯箱缩放控制、对话内定时自动化卡片（Timezone / Automation details）、待审核插件（Needs review）与本地 Shell Hook 确认弹窗、MCP 工具 Show tool arguments 参数展开、文件查看器文本方向（Text direction）与语音听写报错说明，内置词库版本同步升至 2.42.0；② 补齐 20 条市场插件官方原文简介汉化，涵盖 v2.42.0 全部新增合作伙伴插件（Algolia DocSearch、AI Puffer、Braintrust、comethru、Designkit、GC AI、Graphify、Learnosity Build Aide、Matrixify、Remote Desktop Commander、Subframe、Tiiny Host、Tolstoy、Tripo 3D、Wixel）、更新后的 Gemini API 插件简介以及 Kling AI / Why Won't AI / TestMu AI / Passim AI；③ 同步适配 Gemini Helium 新模型与 v2.42.0 设置页中文搜索联想分区路径（偏好设置 / 智能体 / 系统），agy CLI 优选列表优先支持全套餐可用的 gemini-helium-low，配额解析与底栏徽标完整识别 Helium 与 Extra 思考档位。"
+  "changelog": "Kupa CN Toolkit v2.9.0（内置高质离线翻译引擎 · 腾讯混元 Hy-MT3 1.8B 升级）：① 离线翻译引擎升级为「双档位」：新增推荐档位「混元 Hy-MT3 1.8B（Apache-2.0，GGUF Q4_K_M，约 1.28 GB）」，相比老款 56 MB Bergamot NMT 语义准确度与技术术语理解实现跨越式提升，并保留 Bergamot v2.2 作为 56 MB 极轻备选；② 零手动配置一键开箱：支持自动检测并复用本机已拉取 Hy-MT 的 Ollama，未装 Ollama 时按需下载官方 ggml-org/llama.cpp 精简服务端（仅 18–30 MB，Windows/Linux 自动启用 Vulkan GPU 加速、macOS 自动 Metal GPU、无 GPU 自动回退 CPU），严格流式 SHA-256 与体积校验、支持 HuggingFace 与 hf-mirror.com 镜像自动回退、仅绑定 127.0.0.1 且空闲 5 分钟自动卸载释放全部显存与内存；③ 严格遵循 Hy-MT3 官方无 system-prompt 专用翻译指令与 __KDCn__ 行内代码占位符保真规则，并在「自定义 API / Ollama」中同步自动适配所有 Hy-MT 系列模型；④ 旧版已开启离线小模型的用户平滑保留 Bergamot 配置不中断，面板可一键切换并升级 Hy-MT3 1.8B，档位偏好同步纳入跨机云同步（模型大文件自动排除）。"
 }
