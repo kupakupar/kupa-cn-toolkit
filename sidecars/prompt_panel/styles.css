@@ -27,6 +27,8 @@
   --pi-glass-blur: blur(18px) saturate(1.6);
   --pi-select-bg: #ffffff;
   --pi-select-fg: #1d1d1f;
+  --pi-option-bg: #ffffff;
+  --pi-option-fg: #1d1d1f;
   /* Text (WCAG AA >= 4.5:1) */
   --pi-fg: var(--foreground, #1d1d1f);
   --pi-fg-2: var(--secondary-foreground, #3a3a3c);
@@ -70,8 +72,10 @@
   --pi-surface: var(--card, #1c1e24);
   --pi-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --pi-glass: color-mix(in srgb, var(--pi-bg) 86%, transparent);
-  --pi-select-bg: #1c1e24;
+  --pi-select-bg: #1e2027;
   --pi-select-fg: #f5f5f7;
+  --pi-option-bg: #1e2027;
+  --pi-option-fg: #f5f5f7;
   --pi-fg: var(--foreground, #f5f5f7);
   --pi-fg-2: var(--secondary-foreground, #c7c9d1);
   --pi-fg-muted: var(--muted-foreground, #9698a3);
@@ -920,13 +924,130 @@ label.option-row {
 }
 .native-select option,
 .native-select optgroup {
-  background-color: var(--pi-select-bg);
-  color: var(--pi-select-fg);
+  background-color: var(--pi-option-bg);
+  color: var(--pi-option-fg);
   color-scheme: inherit;
+}
+:root[data-theme="dark"] .native-select,
+:root[data-theme="dark"] .native-select option,
+:root[data-theme="dark"] .native-select optgroup {
+  color-scheme: dark;
 }
 .native-select:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--pi-primary) 55%, transparent);
   outline-offset: 1px;
+}
+
+@supports (appearance: base-select) {
+  .native-select {
+    appearance: base-select;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    line-height: 1.25;
+  }
+  .native-select::picker-icon {
+    content: "";
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin-inline-start: auto;
+    background: currentColor;
+    opacity: 0.65;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: transform var(--dur-micro) var(--ease-spring), opacity var(--dur-micro) var(--ease-micro);
+  }
+  .native-select:hover:not(:disabled)::picker-icon {
+    opacity: 0.92;
+  }
+  .native-select:open::picker-icon {
+    transform: rotate(180deg);
+    opacity: 1;
+  }
+  .native-select::picker(select) {
+    appearance: base-select;
+    box-sizing: border-box;
+    margin: 4px 0;
+    padding: 4px;
+    min-width: anchor-size(width);
+    max-width: min(max(anchor-size(width), 340px), calc(100vw - 24px));
+    max-height: min(260px, 50vh);
+    overflow-y: auto;
+    border-radius: var(--r-md);
+    border: 1px solid var(--pi-card-border);
+    background-color: var(--pi-option-bg);
+    color: var(--pi-option-fg);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+    opacity: 0;
+    transform: translate3d(0, -3px, 0) scale(0.985);
+    transform-origin: top center;
+    transition:
+      opacity var(--dur-micro) var(--ease-enter),
+      transform var(--dur-fast) var(--ease-spring),
+      display var(--dur-micro) allow-discrete,
+      overlay var(--dur-micro) allow-discrete;
+  }
+  .native-select::picker(select):popover-open {
+    opacity: 1;
+    transform: none;
+  }
+  @starting-style {
+    .native-select::picker(select):popover-open {
+      opacity: 0;
+      transform: translate3d(0, -3px, 0) scale(0.985);
+    }
+  }
+  :root:not([data-theme="dark"]) .native-select::picker(select) {
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08);
+  }
+  .native-select option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 5px 9px;
+    border-radius: var(--r-sm);
+    background-color: transparent;
+    color: var(--pi-option-fg);
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    white-space: normal;
+    word-break: break-word;
+    cursor: pointer;
+    transition: background-color var(--dur-instant) var(--ease-micro), color var(--dur-instant) var(--ease-micro);
+  }
+  .native-select option::checkmark {
+    content: "✓";
+    flex: none;
+    width: 13px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--pi-primary);
+    text-align: center;
+  }
+  .native-select option:not(:checked)::checkmark {
+    visibility: hidden;
+  }
+  .native-select option:hover,
+  .native-select option:focus-visible {
+    background-color: var(--pi-hover);
+    color: var(--pi-option-fg);
+    outline: none;
+  }
+  .native-select option:checked {
+    background-color: color-mix(in srgb, var(--pi-primary) 16%, transparent);
+    color: var(--pi-option-fg);
+    font-weight: 500;
+  }
+  .native-select option:checked:hover,
+  .native-select option:checked:focus-visible {
+    background-color: color-mix(in srgb, var(--pi-primary) 24%, transparent);
+  }
 }
 
 /* Apple GPU Sliding-Thumb Segmented Control */
@@ -1670,11 +1791,15 @@ label.option-row {
  * 严格隔离，零影响 404px 悬浮窗与右侧辅栏 Sidecar
  * ========================================================================== */
 html[data-mcp-global="1"] {
+  color-scheme: light;
   --pi-bg: var(--color-background-primary, #f5f5f7);
   --pi-card: var(--color-background-secondary, #ffffff);
   --pi-surface: var(--color-background-tertiary, #f0f1f4);
-  --pi-select-bg: var(--color-background-secondary, #ffffff);
+  /* 下拉框与选项菜单必须保持 100% 不透明，防止宿主半透明变量在原生弹层叠加白底造成不可读 */
+  --pi-select-bg: #ffffff;
   --pi-select-fg: var(--color-text-primary, #1d1d1f);
+  --pi-option-bg: #ffffff;
+  --pi-option-fg: #1d1d1f;
   --pi-fg: var(--color-text-primary, #1d1d1f);
   --pi-fg-2: var(--color-text-secondary, #3a3a3c);
   --pi-fg-muted: var(--color-text-tertiary, #5a5a62);
@@ -1689,11 +1814,14 @@ html[data-mcp-global="1"] {
   --pad-x: 28px;
 }
 html[data-mcp-global="1"][data-theme="dark"] {
+  color-scheme: dark;
   --pi-bg: var(--color-background-primary, #0c0d10);
   --pi-card: var(--color-background-secondary, #141519);
   --pi-surface: var(--color-background-tertiary, #1c1e24);
-  --pi-select-bg: var(--color-background-tertiary, #1c1e24);
+  --pi-select-bg: #1e2027;
   --pi-select-fg: var(--color-text-primary, #f5f5f7);
+  --pi-option-bg: #1e2027;
+  --pi-option-fg: #f5f5f7;
   --pi-fg: var(--color-text-primary, #f5f5f7);
   --pi-fg-2: var(--color-text-secondary, #c7c9d1);
   --pi-fg-muted: var(--color-text-tertiary, #9698a3);
@@ -2185,6 +2313,8 @@ html[data-mcp-global="1"] .export-actions {
     --pi-glass-blur: none;
     --pi-select-bg: Canvas;
     --pi-select-fg: CanvasText;
+    --pi-option-bg: Canvas;
+    --pi-option-fg: CanvasText;
     --pi-fg: CanvasText;
     --pi-fg-2: CanvasText;
     --pi-fg-muted: CanvasText;
@@ -2200,6 +2330,16 @@ html[data-mcp-global="1"] .export-actions {
   }
   .card, .mcp-kpi-card, .secondary-btn, .warn-btn, .tab-seg, .segmented, .text-input, .native-select {
     border: 1px solid ButtonBorder;
+  }
+  @supports (appearance: base-select) {
+    .native-select::picker(select) {
+      border: 1px solid ButtonBorder;
+      box-shadow: none;
+    }
+    .native-select option:checked {
+      background-color: Highlight;
+      color: HighlightText;
+    }
   }
   .tab-seg-thumb, .seg-thumb, .switch-track {
     border: 1px solid ButtonBorder;

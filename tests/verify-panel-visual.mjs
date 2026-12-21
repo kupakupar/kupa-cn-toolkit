@@ -615,6 +615,25 @@ try {
       assert.equal(mFeatures.kpiCardsVisible, 4, `${vp.name} MCP 全页模式必须展示全部 4 张 KPI 卡`);
       assert.equal(mFeatures.kpiDesktopVal, '已开启', `${vp.name} 桌面实时增强 KPI 应显示已开启`);
       assert.ok(mFeatures.kpiUsageVal && mFeatures.kpiUsageVal !== '--', `${vp.name} 今日用量 KPI 应自动拉取并显示真实数值 (got: ${mFeatures.kpiUsageVal})`);
+      const selectProbe = await evalJs(`(() => {
+        const root = document.documentElement;
+        const prev = root.style.getPropertyValue('--color-background-tertiary');
+        root.style.setProperty('--color-background-tertiary', ${JSON.stringify(vp.theme === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.05)')});
+        const sel = document.getElementById('cn-title-engine-select');
+        const st = getComputedStyle(sel);
+        const optBgVar = getComputedStyle(root).getPropertyValue('--pi-option-bg').trim();
+        const optFgVar = getComputedStyle(root).getPropertyValue('--pi-option-fg').trim();
+        const out = { bg: st.backgroundColor, fg: st.color, scheme: st.colorScheme, optBgVar, optFgVar };
+        if (prev) root.style.setProperty('--color-background-tertiary', prev);
+        else root.style.removeProperty('--color-background-tertiary');
+        return out;
+      })()`);
+      assert.ok(!selectProbe.bg.startsWith('rgba('), `${vp.name} 下拉框背景必须 100% 不透明，防止原生弹层叠加白底: ${selectProbe.bg}`);
+      assert.equal(selectProbe.scheme, vp.theme, `${vp.name} 下拉框 color-scheme 必须与主题一致`);
+      if (vp.theme === 'dark') {
+        assert.notEqual(selectProbe.bg, 'rgb(255, 255, 255)', `${vp.name} 深色模式下下拉框背景不得回退为纯白`);
+        assert.notEqual(selectProbe.optBgVar.toLowerCase(), '#ffffff', `${vp.name} 深色模式下 --pi-option-bg 不得为纯白`);
+      }
     }
     if (vp.shotPrefix) await saveShot(`${vp.shotPrefix}-features.png`);
 
