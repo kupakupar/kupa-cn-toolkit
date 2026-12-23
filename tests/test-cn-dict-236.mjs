@@ -1081,6 +1081,79 @@ try {
   assert.ok(v242.permSuggest.includes('智能体 › 权限'), `2.42.0 设置搜索应展示 智能体 › 权限: ${v242.permSuggest}`);
   console.log('PASS [3g] v2.8.1 Antigravity 2.42.0 新增词条、20 条市场插件与设置搜索分区回归');
 
+  // 3h. v2.9.2 Antigravity 2.43.0 适配：Usage 上下文消歧（设置=用量 vs 插件文档=使用方法）、新增词条与 41 条市场插件简介、设置搜索 Models/Usage 拆分回归
+  const v243Check = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      const box = document.createElement('div');
+      box.id = 'v243-check-box';
+      box.innerHTML = [
+        '<nav><button id="v243-settings-usage">Usage</button></nav>',
+        '<div class="prose"><h2 id="v243-readme-usage">Usage</h2></div>',
+        '<span id="v243-trust">Workspace Trust</span>',
+        '<span id="v243-restricted">Restricted Mode</span>',
+        '<span id="v243-wrap">Word Wrap</span>',
+        '<span id="v243-wall">Home wallpaper</span>',
+        '<span id="v243-shelf">Robotics &amp; Hardware Engineering</span>',
+        '<p id="v243-cad">3D mechanical &amp; electrical CAD, PCB layout, FEA, CFD, thermal, and circuit simulation with an interactive 3D STEP/STL/GLB viewer. Build parametric parts and assemblies, run real physics solvers, and automate DFM checks.</p>',
+        '<p id="v243-zapier">Automate workflows across 10,000+ apps. Run one-off actions or build automations for YouTube, Instagram, Gmail, Facebook Pages, LinkedIn, Slack, Pinterest.</p>',
+        '<input id="v243-settings-search" data-testid="settings-search-input" aria-label="Search settings" type="text" />',
+      ].join('');
+      document.body.appendChild(box);
+      await new Promise((r) => setTimeout(r, 80));
+
+      const sInput = document.getElementById('v243-settings-search');
+      sInput.focus();
+      sInput.value = '用量';
+      sInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+      const pop = document.getElementById('kupa-settings-cn-suggest-pop');
+      const usageSuggest = pop ? pop.textContent : '';
+
+      sInput.value = '编排器';
+      sInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+      const modelsSuggest = pop ? pop.textContent : '';
+
+      sInput.value = '信任';
+      sInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 40));
+      const trustSuggest = pop ? pop.textContent : '';
+
+      const out = {
+        settingsUsage: document.getElementById('v243-settings-usage').textContent,
+        readmeUsage: document.getElementById('v243-readme-usage').textContent,
+        trust: document.getElementById('v243-trust').textContent,
+        restricted: document.getElementById('v243-restricted').textContent,
+        wrap: document.getElementById('v243-wrap').textContent,
+        wall: document.getElementById('v243-wall').textContent,
+        shelf: document.getElementById('v243-shelf').textContent,
+        cad: document.getElementById('v243-cad').textContent,
+        zapier: document.getElementById('v243-zapier').textContent,
+        usageSuggest,
+        modelsSuggest,
+        trustSuggest,
+      };
+      box.remove();
+      return out;
+    })()`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const v243 = v243Check.result.value;
+  assert.equal(v243.settingsUsage, '用量', `设置侧栏 Usage 应译为 用量: ${v243.settingsUsage}`);
+  assert.equal(v243.readmeUsage, '使用方法', `插件 Markdown 标题 Usage 应保留 使用方法: ${v243.readmeUsage}`);
+  assert.equal(v243.trust, '工作区信任');
+  assert.equal(v243.restricted, '受限模式');
+  assert.equal(v243.wrap, '自动换行');
+  assert.equal(v243.wall, '主页壁纸');
+  assert.equal(v243.shelf, '机器人与硬件工程');
+  assert.ok(v243.cad.includes('交互式 3D') && v243.cad.includes('DFM'), `CAD and Simulation 简介应汉化: ${v243.cad}`);
+  assert.ok(v243.zapier.includes('10,000') && v243.zapier.includes('自动化工作流'), `Zapier 简介应汉化: ${v243.zapier}`);
+  assert.ok(v243.usageSuggest.includes('智能体 › 用量'), `2.43.0 设置搜索应展示 智能体 › 用量: ${v243.usageSuggest}`);
+  assert.ok(v243.modelsSuggest.includes('智能体 › 模型'), `2.43.0 设置搜索应展示 智能体 › 模型: ${v243.modelsSuggest}`);
+  assert.ok(v243.trustSuggest.includes('工作区信任'), `2.43.0 设置搜索应包含工作区信任: ${v243.trustSuggest}`);
+  console.log('PASS [3h] v2.9.2 Antigravity 2.43.0 Usage 消歧、新增词条、市场插件简介与设置拆分回归');
+
   // 4. Test __agCnLocalizationDestroy lifecycle & clean re-mount without duplicate observers
   await send('Runtime.evaluate', {
     expression: `(() => {

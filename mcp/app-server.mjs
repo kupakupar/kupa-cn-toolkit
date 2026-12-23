@@ -464,6 +464,12 @@ export function createMcpAppServer({
       title: 'Kupa CN Toolkit',
       description:
         '打开 Kupa CN Toolkit 中文增强与效率工具箱全屏控制台（支持界面汉化、多引擎/内置离线小模型思考与标题译中、12 周用量热力图、对话导出 Markdown、脑区安全瘦身、快捷提示词预设与跨机云同步）。',
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         properties: {

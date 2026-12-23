@@ -87,6 +87,12 @@ try {
     const invokeTool = toolsRes.result.tools.find((t) => t.name === 'kupa_panel_invoke');
     assert.ok(openTool && invokeTool);
     assert.equal(openTool._meta.ui.resourceUri, APP_URI);
+    assert.deepEqual(openTool.annotations, {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
     assert.deepEqual(openTool._meta['com.google.antigravity/ui'].entrypoints, [
       { type: 'global', title: 'Kupa CN Toolkit' },
     ]);

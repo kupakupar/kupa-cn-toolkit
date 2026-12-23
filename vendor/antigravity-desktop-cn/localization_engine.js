@@ -3254,6 +3254,18 @@ function getDynamicProductUiTranslation(value, node = null) {
             }
         }
 
+        // Antigravity 2.43.0 将设置中 Models & Usage 拆分为独立 Models 与 Usage：
+        // 插件 Markdown 文档标题内的 Usage 保留「使用方法」，设置导航/标题与配额场景统一译为「用量」。
+        if (normalized === "Usage" && node) {
+            const hostEl = node.nodeType === 1 ? node : node.parentElement;
+            if (hostEl && typeof hostEl.closest === "function" &&
+                hostEl.closest('h1, h2, h3, h4') &&
+                hostEl.closest('.prose, .markdown-body, [class*="markdown"], [data-testid*="plugin-readme"]')) {
+                return "使用方法";
+            }
+            return "用量";
+        }
+
         let match = null;
         if (normalized.includes('terminal sandbox') || /terminal\\s+sandbox/i.test(normalized)) {
             match = normalized.match(/^(.+?)\\s+needs?\\s+the\\s+terminal\\s+sandbox,\\s*which\\s+isn't\\s+available\\s+on\\s+this\\s+host\\.$/i);
@@ -8019,7 +8031,7 @@ function getDynamicProductUiTranslation(value, node = null) {
                     return;
                 } else if ((dynRes = getAutomationScheduleRowWordTranslation(node, valNorm)) || (dynRes = getWeekdayLetterTranslation(node, valNorm)) || (dynRes = getModelSelectorUiTranslation(node, valNorm))) {
                     newVal = dynRes;
-                } else if (map.has(valNorm) && !/^(?:Build With\\b|All (?:automations|scheduled tasks)\\b|Allow reading\\b|No suggestions|Previous match|0 results|Visit$|Browsers?$|enabled$)/i.test(valNorm) && isIsolatedUiControlLabel(node, valNorm, originalVal)) {
+                } else if (map.has(valNorm) && !/^(?:Build With\\b|All (?:automations|scheduled tasks)\\b|Allow reading\\b|No suggestions|Previous match|0 results|Visit$|Browsers?$|enabled$|Usage$)/i.test(valNorm) && isIsolatedUiControlLabel(node, valNorm, originalVal)) {
                     newVal = map.get(valNorm);
                     if ((valNorm === 'Modified in' || valNorm === 'Also modified in') && /\\s$/.test(originalVal)) {
                         newVal += ' ';
@@ -9036,15 +9048,16 @@ function getDynamicProductUiTranslation(value, node = null) {
     const SETTINGS_CN_STYLE_ID = 'kupa-settings-cn-suggest-style';
     const SETTINGS_CN_POP_ID = 'kupa-settings-cn-suggest-pop';
     const SETTINGS_CN_ENTRIES = [
-        ['模型配额与用量', '智能体 › 模型与用量', 'quota', '额度 限流 5小时 每周 余额 重置 储备 credits usage models helium neon carbon hydrogen'],
-        ['编排器与执行模型设置', '智能体 › 模型与用量', 'orchestrator', '编排器 规划器 执行器 planner executor helium hydrogen neon carbon'],
-        ['Gemini API 密钥', '智能体 › 模型与用量 › API 密钥', 'gemini api key', '个人密钥 byok ai studio key api 密钥'],
-        ['权限与自动执行', '智能体 › 权限', 'permissions', '审批 终端 自动执行 安全 预设 turbo allow deny 放行'],
+        ['模型配额与用量', '智能体 › 用量', 'quota', '用量 配额 额度 限流 5小时 每周 余额 重置 储备 套餐 credits usage plan'],
+        ['模型与编排器设置', '智能体 › 模型', 'models', '模型 编排器 规划器 执行器 planner executor orchestrator helium neon carbon hydrogen'],
+        ['Gemini API 密钥', '智能体 › 模型 › API 密钥', 'gemini api key', '个人密钥 byok ai studio key api 密钥'],
+        ['权限与自动执行', '智能体 › 权限', 'permissions', '审批 终端 自动执行 安全 预设 turbo allow deny 放行 mcp 只读'],
+        ['工作区信任与受限模式', '智能体 › 权限', 'workspace trust', '工作区 信任 受限模式 文件夹 安全 restricted trusted folder'],
         ['终端命令自动执行', '智能体 › 权限', 'terminal command auto execution', '命令行 自动运行 shell pwsh powershell'],
         ['目录外文件访问策略', '智能体 › 权限', 'outside of folders', '文件访问 沙箱 越界 路径 权限'],
         ['网络访问规则与允许站点', '智能体 › 权限', 'network access rules', '白名单 网站 联网 approved sites'],
         ['语音听写与语音模式', '偏好设置 › 语音', 'voice', '麦克风 听写 音量 说话 语言 实时语音 speech microphone dictation volume live'],
-        ['外观与深浅色主题', '偏好设置 › 外观', 'theme', '深色 浅色 暗黑 颜色 皮肤 外观 dark light mode color'],
+        ['外观、主题预设与壁纸', '偏好设置 › 外观', 'theme', '深色 浅色 暗黑 颜色 皮肤 外观 预设 壁纸 主页壁纸 聊天壁纸 强对比度 dark light mode color preset wallpaper contrast'],
         ['字体、对话宽度与界面缩放', '偏好设置 › 外观', 'font', '字号 缩放 zoom 宽度 界面大小 appearance width'],
         ['快捷键与按键绑定', '偏好设置 › 快捷键', 'shortcuts', '热键 键盘 绑定 keybindings hotkeys keyboard'],
         ['通知与提示音', '偏好设置 › 通知', 'notifications', '声音 铃声 提醒 弹窗 sound chime alerts'],

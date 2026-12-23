@@ -1561,6 +1561,43 @@ try {
     assert.equal(fs.existsSync(dummyZipPath), false, '忽略暂存时必须同步回收暂存二进制 ZIP 避免泄漏磁盘');
     cleanEng.stop();
 
+    // 11d2. Antigravity 2.43.0 /theme 自定义主题插件（含位图 PNG 壁纸）跨平台 platform='any' Blob 往返同步
+    const themeHostA = makeFakeHome('theme-host-a');
+    const themeHostB = makeFakeHome('theme-host-b');
+    const themeCloud = path.join(tmpRoot, 'cloud-theme-media');
+    fs.mkdirSync(themeCloud, { recursive: true });
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+    writeFile(path.join(themeHostA.roots.configDir, 'plugins', 'aurora-theme', 'plugin.json'), '{"name":"aurora-theme","description":"Aurora Theme"}\n');
+    writeFile(
+      path.join(themeHostA.roots.configDir, 'plugins', 'aurora-theme', 'themes', 'aurora.json'),
+      JSON.stringify({ id: 'aurora', label: 'Aurora', mode: 'dark', wallpapers: { chat: { src: 'assets/chat-bg.png', opacity: 0.7 } } })
+    );
+    fs.mkdirSync(path.join(themeHostA.roots.configDir, 'plugins', 'aurora-theme', 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(themeHostA.roots.configDir, 'plugins', 'aurora-theme', 'assets', 'chat-bg.png'), fakePng);
+
+    const themeBundle = collectLocalSyncBundle({ homeDir: themeHostA.homeDir, dataDir: themeHostA.roots.dataDir });
+    const themeCand = themeBundle.binaryPluginCandidates.find((c) => c.id === 'aurora-theme');
+    assert.ok(themeCand && themeCand.platformTag === 'any', '含位图壁纸的 /theme 插件应进入跨平台 any Blob 通道');
+
+    const themeEngA = createSyncEngine({ homeDir: themeHostA.homeDir, dataDir: themeHostA.roots.dataDir, credOpts: { useOsStore: false } });
+    themeEngA.configure({ enabled: true, backend: 'local', role: 'primary', localDir: themeCloud, autoWatch: false });
+    const themePush1 = await themeEngA.push({ force: true });
+    assert.deepEqual(themePush1.uploadedBinaryPlugins, ['aurora-theme']);
+    writeFile(path.join(themeHostA.roots.geminiDir, 'GEMINI.md'), '# text update only\n');
+    const themePush2 = await themeEngA.push({ force: true });
+    assert.equal(themePush2.binaryPluginCount, 1);
+    assert.deepEqual(themePush2.uploadedBinaryPlugins, [], '壁纸未变更时再次推送应 0 字节去重');
+    themeEngA.stop();
+
+    const themeEngB = createSyncEngine({ homeDir: themeHostB.homeDir, dataDir: themeHostB.roots.dataDir, credOpts: { useOsStore: false } });
+    themeEngB.configure({ enabled: true, backend: 'local', role: 'secondary', localDir: themeCloud, autoWatch: false });
+    const themePull = await themeEngB.pull({ force: true });
+    assert.deepEqual(themePull.appliedBinaryPlugins, ['aurora-theme']);
+    const pulledPng = fs.readFileSync(path.join(themeHostB.roots.configDir, 'plugins', 'aurora-theme', 'assets', 'chat-bg.png'));
+    assert.equal(Buffer.compare(pulledPng, fakePng), 0, '副机拉取后位图壁纸二进制字节必须完整无损');
+    assert.equal(themeEngB.getStatus().binaryPlugins[0].platform, 'any');
+    themeEngB.stop();
+
     // 11e. GDrive nextPageToken pagination, 503 retry & invalid_grant Chinese error
     let pageCalls = 0;
     let flakyCalls = 0;
