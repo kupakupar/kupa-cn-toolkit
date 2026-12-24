@@ -617,6 +617,8 @@ export function createSidecarController({
         }
         const reinjectResult = await cdpInjector.reinjectAll({
           reloadPages: Boolean(data?.reloadPages),
+          forceInvalidate: Boolean(data?.forceInvalidate),
+          forceFullEval: true,
         });
         return { ...(await buildStateResponse('', { force: true })), reinjectResult };
       }

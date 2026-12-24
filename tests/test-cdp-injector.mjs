@@ -379,6 +379,11 @@ await test('createCdpBundleBuilder 生成全量与按需裁剪的合法 JS 注�
   assert.equal('processFold' in minimal.features, false);
   assert.equal('topbarWidget' in minimal.features, false);
   assert.equal('promptPredict' in minimal.features, false);
+
+  // invalidate() must cleanly reset bundle cache without throwing ReferenceError
+  assert.doesNotThrow(() => builder.invalidate(), 'invalidate() 不应抛出异常');
+  const rebuilt = builder.buildBundle({ enableContextMonitor: true, enableQuotaBadge: true }, { ownerId: 'owner-check-1' });
+  assert.ok(rebuilt.source.includes('owner-check-1'), 'buildBundle 应写入 __kupaCdpOwnerId 归属标识');
 });
 
 // ---------------------------------------------------------------------------
@@ -796,6 +801,71 @@ await test('cdp-injector 性能回归：非 Hub 负缓存防自激、增量切�
       navNonProbeEvals[0].params.expression.length < 4 * 1024,
       `导航后轻量同步必须 <4KB，实际 ${navNonProbeEvals[0].params.expression.length}B`
     );
+
+    // 7. 显式 reinjectAll({ forceFullEval: true, forceInvalidate: true }) 必须真正整包重注且 invalidate() 无异常
+    const cmdCountBeforeForce = mockCdp.receivedCmds.length;
+    const forceRes = await injector.reinjectAll({ reloadPages: false, forceInvalidate: true, forceFullEval: true });
+    assert.equal(forceRes.ok, true);
+    const forceEvals = mockCdp.receivedCmds
+      .slice(cmdCountBeforeForce)
+      .filter((c) => c.method === 'Runtime.evaluate');
+    assert.equal(forceEvals.length, 2);
+    for (const ev of forceEvals) {
+      assert.ok(String(ev.params?.expression || '').includes('Kupa CN Toolkit CDP Runtime Bundle'), 'forceFullEval 必须下发完整注入包以恢复被外部卸载的模块');
+    }
+  } finally {
+    injector.stop();
+    await mockCdp.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 7. 热升级竞态自愈：旧 Sidecar 退出误执行 teardown 后，新 Sidecar 自动检测并整包自愈重注；退出时带 ownerId 守卫
+// ---------------------------------------------------------------------------
+await test('热升级竞态自愈：外部 teardown 清空 __kupadeskDesktopMounted 后自动整包重注，stop() 带 ownerId 防误杀', async () => {
+  let simulatedWiped = false;
+  const mockCdp = createMockCdpServer({
+    getProbeExtra: (tid) => {
+      if (tid !== 'hub-1') return null;
+      return { injectedOk: !simulatedWiped, bundleSig: '' };
+    },
+  });
+  const port = await mockCdp.listen();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-cdp-heal-'));
+  const portFile = path.join(tmpDir, 'DevToolsActivePort');
+  fs.writeFileSync(portFile, `${port}\n/devtools/browser/heal-id\n`, 'utf8');
+
+  const injector = createCdpInjector({
+    pluginRoot: PLUGIN_ROOT,
+    activePortFileOverride: portFile,
+    discoverIntervalMs: 200,
+    postAttachHealDelaysMs: [140],
+    getState: () => ({ enableContextMonitor: true, enableQuotaBadge: true, enableFileReveal: true, enablePromptPresets: true }),
+  });
+
+  const countFullBundleEvals = () =>
+    mockCdp.receivedCmds.filter(
+      (c) => c.method === 'Runtime.evaluate' && String(c.params?.expression || '').includes('Kupa CN Toolkit CDP Runtime Bundle')
+    ).length;
+
+  try {
+    injector.start();
+    await waitFor(() => injector.getStatus().connected && injector.getStatus().attachedCount === 1, 5000);
+    assert.equal(countFullBundleEvals(), 1, '首次挂载应完成整包注入');
+
+    // 模拟旧版 Sidecar 延迟退出误删页面模块（injectedOk 变为 false）
+    simulatedWiped = true;
+    await waitFor(() => countFullBundleEvals() >= 2, 3000);
+    simulatedWiped = false;
+
+    const cmdsBeforeStop = mockCdp.receivedCmds.length;
+    injector.stop();
+    await new Promise((r) => setTimeout(r, 40));
+    const stopTeardowns = mockCdp.receivedCmds
+      .slice(cmdsBeforeStop)
+      .filter((c) => c.method === 'Runtime.evaluate' && String(c.params?.expression || '').includes('__kupaCdpOwnerId'));
+    assert.equal(stopTeardowns.length, 1, 'stop() 下发的 teardown 必须附带 __kupaCdpOwnerId 归属校验防误杀新进程');
   } finally {
     injector.stop();
     await mockCdp.close();

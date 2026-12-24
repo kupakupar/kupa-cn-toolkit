@@ -15,6 +15,7 @@
 - **视觉 Token 与无障碍不变量**：主面板与 MCP 工作台样式集中在 `sidecars/prompt_panel/styles.css`，全部桌面注入组件共享 `lib/cdp-runtime-core.js`（`window.__kupaRuntime.ui`）的 `--kupa-*` 单一真源；优先桥接宿主主题变量并回退 Apple HIG 灰阶与单一主色（`#0066cc` / `#2997ff`），毛玻璃仅用于悬浮控制层、正文与密集列表保持实底与同心圆角，动态数值启用 `tabular-nums`，全站兜底 `prefers-reduced-transparency` / `prefers-contrast` / `forced-colors` 与 `:focus-visible`，滚动容器不启用会触发 Windows 箭头的 `scrollbar-width: thin`。
 - **动效与交互手感不变量**：全站共用语义时长阶梯（按压 `90ms` / 微交互与退场 `130ms` / 进场 `190ms` / 面板与 FLIP `230ms` / 数据 `280ms`）与高阻尼 CSS `linear()` 弹簧；浮层进退场方向/锚点守恒、跨浮层切换瞬时让位无双毛玻璃叠影；数据条/进度条走 `scaleX`/`scaleY` + DOM 节点复用，MCP App 通过 `autoResize: false` + 260ms 防抖尺寸上报消除折叠期间的逐帧 iframe 抖动；开启 `prefers-reduced-motion: reduce` 时浮层与菜单同步收尾不滞留、加载态降级为柔和脉冲而非静止缺口弧。
 - **离线翻译不变量**：`lib/local-mt.cjs` 直连 `lib/local-hymt.cjs`（腾讯混元 `Hy-MT3-1.8B` Q4_K_M + 托管 `llama-server` / 自动复用本机 Ollama）；托管 `llama-server` 仅绑定 `127.0.0.1` 随机端口并在 5 分钟空闲后自动卸载，权重与运行时二进制均强校验固定字节长度与 SHA-256；调用任意 `Hy-MT` 系列模型均严格遵守官方零 `system` 提示词模板。
+- **CDP 热升级不变量**：每个 `createCdpInjector` 实例写入唯一 `window.__kupaCdpOwnerId`，`stop()` 卸载前严格校验归属权以防旧 Sidecar 延迟退出误杀新 Sidecar 刚注入的模块；`probeSessionHub` 核验真实挂活标记 `window.__kupadeskDesktopMounted === true`，首次附加后自动巡检自愈；显式 `cdp.reinject` 强制 `forceFullEval: true`。
 
 ## 2. 已拍板 Non-Goals（不要回头重做）
 

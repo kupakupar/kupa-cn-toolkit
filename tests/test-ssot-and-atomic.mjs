@@ -69,6 +69,19 @@ try {
   assert.equal(teardownExpr.includes('__agProcessFoldDestroy'), false, 'teardown 不应残留已退役的 __agProcessFoldDestroy');
   assert.equal(teardownExpr.includes('__agPromptPredictDestroy'), false, 'teardown 不应残留已下线的 __agPromptPredictDestroy');
 
+  // Owner-guarded teardown: dying old sidecar must NOT wipe a newer sidecar's live modules
+  const vm = require('node:vm');
+  const guardedExpr = runtimeConfig.buildCdpTeardownExpression(['__kupadeskDesktopDestroy'], { expectedOwnerId: 'owner-old' });
+  let destroyCalls = 0;
+  const sbNewOwner = { window: { __kupaCdpOwnerId: 'owner-new', __kupadeskDesktopDestroy: () => { destroyCalls++; } } };
+  const skipRes = vm.runInNewContext(guardedExpr, sbNewOwner);
+  assert.equal(skipRes.skipped, true, '页面已由新 Sidecar 接管时旧进程 teardown 必须跳过');
+  assert.equal(destroyCalls, 0);
+  const sbSameOwner = { window: { __kupaCdpOwnerId: 'owner-old', __kupadeskDesktopDestroy: () => { destroyCalls++; } } };
+  const runRes = vm.runInNewContext(guardedExpr, sbSameOwner);
+  assert.equal(runRes.skipped, false, 'ownerId 匹配时应正常执行 teardown');
+  assert.equal(destroyCalls, 1);
+
   // 3. cn-core strict unified boolean validation (no silent Boolean("false") -> true)
   const dataDir = path.join(tmpDir, 'cn-data');
   for (const key of ['enableContextMonitor', 'enableQuotaBadge', 'enableFileReveal', 'enablePromptPresets', 'autoChineseTitle', 'cnLanguageRule']) {

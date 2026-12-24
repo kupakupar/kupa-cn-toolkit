@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "3.0.0",
-  "tag": "v3.0.0",
-  "publishedAt": "2026-12-24T19:23:09.022Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v3.0.0/kupa-cn-toolkit-v3.0.0.zip",
-  "sha256": "d818a3f85e556b2e009b5dbd74e7c6510c927a48decc0bd7ffa27a0f4af0cd25",
-  "size": 498360,
+  "version": "3.0.1",
+  "tag": "v3.0.1",
+  "publishedAt": "2026-12-24T19:38:23.817Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v3.0.1/kupa-cn-toolkit-v3.0.1.zip",
+  "sha256": "06ebafa0f011c89013787db2fa9a891b9d6b9cf3f053b91f77aa68f7eb328d05",
+  "size": 499169,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v3.0.0（面向 Antigravity 官方简体中文版的里程碑大瘦身）：① 移除 DOM 界面汉化引擎与静态词库（交由 Antigravity v2.43.1 原生简体中文承接，彻底免除 DOM 扫描开销）；② 移除「执行过程自动收纳」模块（避免与官方原生折叠结构冲突）；③ 移除旧款 Bergamot v2.2 轻量引擎，离线翻译收敛为单一腾讯混元 Hy-MT3 1.8B（支持 GPU/Ollama 加速与空闲 5 分钟自动卸载，删除模型同步清扫旧残留）；④ 上下文监控独立迁入 lib/context-monitor.js，剩余 4 项桌面增强全部支持热同步免重载；⑤ 扩展思考译中标题识别以适配官方中文界面的「思考耗时/思考用时/思考时间/思维链/思路」文案；代码量净减 ~2.1 万行、安装包瘦身至 ~498 KB。"
+  "changelog": "Kupa CN Toolkit v3.0.1（修复热升级竞态误卸载与重新同步异常）：① 为 CDP 注入器引入实例级 window.__kupaCdpOwnerId 归属校验，插件热重载/升级时旧 Sidecar 退出不再误杀新 Sidecar 刚注入的全部桌面模块；② 探针检查真实挂活标记 __kupadeskDesktopMounted 并在首次挂载后 1.8s/4.5s 自动做两次轻量自愈巡检，即便从 v2.x/v3.0.0 升级也能自动恢复被旧进程误卸载的模块；③ 点击「重新同步模块」（cdp.reinject）强制整包重注并修复 bundleBuilder.invalidate() 残留变量导致的 ReferenceError。"
 }
