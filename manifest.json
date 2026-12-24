@@ -1,13 +1,13 @@
 {
   "name": "kupa-cn-toolkit",
   "displayName": "Kupa CN Toolkit",
-  "version": "3.0.1",
-  "tag": "v3.0.1",
-  "publishedAt": "2026-12-24T19:38:23.817Z",
-  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v3.0.1/kupa-cn-toolkit-v3.0.1.zip",
-  "sha256": "06ebafa0f011c89013787db2fa9a891b9d6b9cf3f053b91f77aa68f7eb328d05",
-  "size": 499169,
+  "version": "3.1.0",
+  "tag": "v3.1.0",
+  "publishedAt": "2026-12-24T20:13:48.016Z",
+  "downloadUrl": "https://github.com/kupakupar/kupa-cn-toolkit/releases/download/v3.1.0/kupa-cn-toolkit-v3.1.0.zip",
+  "sha256": "2100ee35e0d44e8cbb5dc81748fb36dca7aaf10d5c338a2e96d78b39ea8b6615",
+  "size": 501753,
   "requiresAsarReinstall": false,
   "zeroAsarPatch": true,
-  "changelog": "Kupa CN Toolkit v3.0.1（修复热升级竞态误卸载与重新同步异常）：① 为 CDP 注入器引入实例级 window.__kupaCdpOwnerId 归属校验，插件热重载/升级时旧 Sidecar 退出不再误杀新 Sidecar 刚注入的全部桌面模块；② 探针检查真实挂活标记 __kupadeskDesktopMounted 并在首次挂载后 1.8s/4.5s 自动做两次轻量自愈巡检，即便从 v2.x/v3.0.0 升级也能自动恢复被旧进程误卸载的模块；③ 点击「重新同步模块」（cdp.reinject）强制整包重注并修复 bundleBuilder.invalidate() 残留变量导致的 ReferenceError。"
+  "changelog": "Kupa CN Toolkit v3.1.0（自研 CUDA VMM 极速本地翻译底座 + 零延迟休眠唤醒）：① 开源自研原生 C++20 专属翻译底座 native/kupa-mt-engine（313 KB 单文件），采用 NVIDIA CUDA VMM 虚拟内存热插拔：空闲 60 秒后 12 ms 极速休眠释放全部 ~1.78 GB 模型与 KV 显存（零 CPU/GPU 拖累），再次请求 76 ms PCIe DMA 原址唤醒，彻底告别 4~9.5 秒冷启动；② 新增锁步多序列 GPU 批推理 /v1/translate-batch，4 整段思考块单次前向 167 ms（休眠唤醒含批译仅 ~234~433 ms）；③ 接入 Sidecar 启动后台 --start-sleeping 静默预热与思考块悬停 pointerenter 提前预唤醒，点开即热态秒出；④ 非 NVIDIA 电脑自动无缝回退优化后的 llama-server（--flash-attn on --fit off --no-kv-unified --no-warmup --sleep-idle-seconds 180 + BELOW_NORMAL 优先级）。"
 }

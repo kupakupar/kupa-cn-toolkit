@@ -36,6 +36,7 @@ const { syncAllStaticRules } = require('../../lib/rule-templates.cjs');
 
 const AUTO_TITLE_INIT_DELAY_MS = 10_000;
 const AUTO_TITLE_POLL_MS = 45_000;
+const LOCAL_MT_PREWARM_DELAY_MS = 4_000;
 const RELEASE_CHECK_INIT_DELAY_MS = 20_000;
 const RELEASE_CHECK_POLL_MS = 6 * 60 * 60 * 1000;
 
@@ -156,6 +157,7 @@ void bridgeServer.start().catch(() => {});
 
 let autoTitleInitTimer = null;
 let autoTitleTimer = null;
+let localMtPrewarmTimer = null;
 let releaseCheckInitTimer = null;
 let releaseCheckTimer = null;
 let stopWatchdog = null;
@@ -166,6 +168,7 @@ function shutdown() {
   if (autoHealTimer) { clearTimeout(autoHealTimer); autoHealTimer = null; }
   if (autoTitleInitTimer) { clearTimeout(autoTitleInitTimer); autoTitleInitTimer = null; }
   if (autoTitleTimer) { clearInterval(autoTitleTimer); autoTitleTimer = null; }
+  if (localMtPrewarmTimer) { clearTimeout(localMtPrewarmTimer); localMtPrewarmTimer = null; }
   if (releaseCheckInitTimer) { clearTimeout(releaseCheckInitTimer); releaseCheckInitTimer = null; }
   if (releaseCheckTimer) { clearInterval(releaseCheckTimer); releaseCheckTimer = null; }
   if (stopWatchdog) { stopWatchdog(); stopWatchdog = null; }
@@ -308,6 +311,19 @@ autoTitleInitTimer = setTimeout(() => {
   void titleCoordinator.autoTranslateRecentTitles();
 }, AUTO_TITLE_INIT_DELAY_MS);
 autoTitleInitTimer.unref?.();
+
+localMtPrewarmTimer = setTimeout(() => {
+  localMtPrewarmTimer = null;
+  if (shutdownCompleted || !llmTranslation || typeof llmTranslation.warmupLocalMt !== 'function') return;
+  try {
+    const st = cnCore?.readState?.();
+    const usesLocal = st && (st.translateEngine === 'local' || st.titleTranslateEngine === 'local');
+    if (usesLocal && llmTranslation.getLocalMtStatus?.().ready) {
+      void llmTranslation.warmupLocalMt({ startSleeping: true }).catch(() => {});
+    }
+  } catch {}
+}, LOCAL_MT_PREWARM_DELAY_MS);
+localMtPrewarmTimer.unref?.();
 autoTitleTimer = setInterval(() => {
   void titleCoordinator.autoTranslateRecentTitles();
 }, AUTO_TITLE_POLL_MS);

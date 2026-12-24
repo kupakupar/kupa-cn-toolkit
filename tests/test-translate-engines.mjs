@@ -782,6 +782,124 @@ try {
       assert.equal(ollamaCalls.length, 1);
       assert.equal(ollamaCalls[0].keep_alive, '5m');
       assert.equal(localMt.getLocalMtStatus({ dataDir: fakeDataDir }).backend, 'ollama');
+
+      // 6j. 自研 kupa-mt-engine (CUDA VMM 极速底座) 自动识别、--start-sleeping 预热、POST /wake 与 /v1/translate-batch 单次批量推理
+      if (process.platform === 'win32' && process.arch === 'x64') {
+        localHyMt._resetHyMtTestState();
+        const kupaDataDir = path.join(tmpBase, 'hymt-kupa-vmm');
+        const kupaHyDir = path.join(kupaDataDir, 'local-mt', 'hymt3');
+        const kupaEngDir = path.join(kupaHyDir, 'kupa-engine');
+        const kupaCudaBin = path.join(kupaEngDir, 'cuda-bin');
+        fs.mkdirSync(kupaCudaBin, { recursive: true });
+        fs.writeFileSync(path.join(kupaEngDir, 'kupa-mt-engine.exe'), 'stub-vmm-exe', 'utf8');
+        for (const dll of ['llama.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-cuda.dll', 'cublas64_13.dll', 'cublasLt64_13.dll']) {
+          fs.writeFileSync(path.join(kupaCudaBin, dll), 'stub-dll', 'utf8');
+        }
+        const kModelFd = fs.openSync(path.join(kupaHyDir, localHyMt.HYMT3_MODEL_SPEC.name), 'w');
+        fs.ftruncateSync(kModelFd, localHyMt.HYMT3_MODEL_SPEC.size);
+        fs.closeSync(kModelFd);
+
+        const kupaDisk = localHyMt.inspectInstalledHyMt(kupaDataDir);
+        assert.equal(kupaDisk.ready, true, '存在自研 CUDA VMM 底座与模型时应识别为就绪');
+        assert.equal(kupaDisk.kupaEngine.available, true);
+
+        const seenSpawnArgs = [];
+        let wakeHits = 0;
+        let batchHits = 0;
+        const fakeSpawnKupaVmm = (_exe, args) => {
+          seenSpawnArgs.push(args);
+          const port = Number(args[args.indexOf('--port') + 1]);
+          const child = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.exitCode = null;
+          const srv = http.createServer((req, res) => {
+            if (req.url === '/health') {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ status: 'ok', engine: 'kupa-mt-cuda-vmm', sleeping: true }));
+              return;
+            }
+            if (req.url === '/wake' && req.method === 'POST') {
+              wakeHits++;
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, sleeping: false, wake_ms: 71.5 }));
+              return;
+            }
+            if (req.url === '/v1/translate-batch' && req.method === 'POST') {
+              let body = '';
+              req.on('data', (c) => { body += c; });
+              req.on('end', () => {
+                batchHits++;
+                const parsed = JSON.parse(body || '{}');
+                const translations = (parsed.prompts || []).map((p) => `VMM批译:${String(p).split('\n\n').pop() || ''}`);
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ translations }));
+              });
+              return;
+            }
+            res.writeHead(404);
+            res.end();
+          });
+          srv.listen(port, '127.0.0.1');
+          activeMockServers.push(srv);
+          child.kill = () => {
+            try { srv.close(); } catch {}
+            child.exitCode = 0;
+            child.emit('exit', 0);
+          };
+          return child;
+        };
+
+        const prewarmRes = await localMt.warmupLocalMt({
+          dataDir: kupaDataDir,
+          startSleeping: true,
+          fetchFn: noOllamaFetch,
+          spawnImpl: fakeSpawnKupaVmm,
+        });
+        assert.equal(prewarmRes.ok, true);
+        assert.equal(prewarmRes.engineKind, 'kupa-mt-cuda-vmm');
+        assert.ok(seenSpawnArgs[0].includes('--start-sleeping'), '后台静默预热应携带 --start-sleeping 避免开机占显存');
+        assert.equal(wakeHits, 0, 'startSleeping 预热后不应立即触发 /wake');
+
+        const wakeRes = await localMt.warmupLocalMt({
+          dataDir: kupaDataDir,
+          startSleeping: false,
+          fetchFn: noOllamaFetch,
+          spawnImpl: fakeSpawnKupaVmm,
+        });
+        assert.equal(wakeRes.ok, true);
+        assert.equal(wakeHits, 1, '悬停提前唤醒应向已运行底座发送 POST /wake');
+
+        const batchOut = await localMt.translateBatchLocalMt(['Alpha __KDC0__', 'Beta task', 'Gamma check'], {
+          dataDir: kupaDataDir,
+          fetchFn: noOllamaFetch,
+          spawnImpl: fakeSpawnKupaVmm,
+        });
+        assert.equal(batchHits, 1, '多段翻译应合并为 1 次 /v1/translate-batch 锁步批推理请求');
+        assert.deepEqual(batchOut.translations, ['VMM批译:Alpha __KDC0__', 'VMM批译:Beta task', 'VMM批译:Gamma check']);
+
+        // controller translate.local op:'wake' 路由契约
+        let ctrlWakeCalls = 0;
+        const ctrlWake = createSidecarController({
+          pluginRoot: PLUGIN_ROOT,
+          cnCore: {
+            ...cnCore,
+            readState: () => cnCore.readState(kupaDataDir),
+            inspectEnvironment: (o) => cnCore.inspectEnvironment({ ...o, dataDir: kupaDataDir, manualDir: 'C:/missing' }),
+            updateSettings: (p, o) => cnCore.updateSettings(p, { ...o, dataDir: kupaDataDir, manualDir: 'C:/missing' }),
+          },
+          llmTranslation: {
+            ...llmTranslation,
+            getLocalMtStatus: () => ({ ready: true, downloading: false, progressPct: 100, backend: 'CUDA VMM 极速底座' }),
+            warmupLocalMt: async () => {
+              ctrlWakeCalls++;
+              return { ok: true, engineKind: 'kupa-mt-cuda-vmm' };
+            },
+          },
+        });
+        const wAct = await ctrlWake.handlePanelAction('translate.local', { op: 'wake', background: false });
+        assert.equal(wAct.ok, true);
+        assert.equal(ctrlWakeCalls, 1);
+      }
     } finally {
       localHyMt._resetHyMtTestState();
       for (const s of activeMockServers) {

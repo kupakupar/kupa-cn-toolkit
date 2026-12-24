@@ -464,6 +464,18 @@ export function createSidecarController({
             ? llmTranslation.getLocalMtStatus()
             : { ready: false, downloading: false, progressPct: 0, canceled: false };
         }
+        if (op === 'wake' || op === 'warmup') {
+          if (typeof llmTranslation?.warmupLocalMt === 'function') {
+            const startSleeping = data?.startSleeping === true;
+            if (data?.background !== false) {
+              void llmTranslation.warmupLocalMt({ startSleeping }).catch(() => {});
+              return { ok: true, scheduled: true, ...llmTranslation.getLocalMtStatus() };
+            }
+            const res = await llmTranslation.warmupLocalMt({ startSleeping }).catch((e) => ({ ok: false, error: e?.message || 'wake_failed' }));
+            return { ...res, ...llmTranslation.getLocalMtStatus() };
+          }
+          return { ok: false, ready: false };
+        }
         if (op === 'remove') {
           if (typeof llmTranslation?.removeLocalMtModel !== 'function') {
             throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');

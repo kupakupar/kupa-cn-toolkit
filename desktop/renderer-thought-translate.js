@@ -2243,6 +2243,26 @@
       }
     }
 
+    let lastLocalMtPrewakeAt = 0;
+    const maybePrewakeLocalMt = () => {
+      if (destroyed) return;
+      if (!isThoughtAutoTranslateEnabled() || getThoughtTranslateEngine() !== 'local') return;
+      const now = Date.now();
+      if (now - lastLocalMtPrewakeAt < 20_000) return;
+      lastLocalMtPrewakeAt = now;
+      try {
+        void invokeBridge('translate.local', { op: 'wake', background: true });
+      } catch (_e) {}
+    };
+
+    const onDocPointerEnter = (e) => {
+      if (destroyed) return;
+      const target = e.target;
+      const btn = target && typeof target.closest === 'function' ? target.closest('button') : null;
+      if (!btn || !isThoughtTriggerButton(btn)) return;
+      maybePrewakeLocalMt();
+    };
+
     const onDocClick = (e) => {
       if (destroyed) return;
       const target = e.target;
@@ -2251,11 +2271,13 @@
       }
       const btn = target && typeof target.closest === 'function' ? target.closest('button') : null;
       if (!btn || !isThoughtTriggerButton(btn)) return;
+      maybePrewakeLocalMt();
       setTimeout(() => {
         if (!destroyed) scanExpandedThoughts();
       }, 30);
     };
 
+    document.addEventListener('pointerenter', onDocPointerEnter, true);
     document.addEventListener('click', onDocClick, true);
     document.addEventListener('selectionchange', onThoughtSelectionChange);
 
@@ -2294,6 +2316,7 @@
         try { unsubThoughtTheme(); } catch (_e) {}
         unsubThoughtTheme = null;
       }
+      document.removeEventListener('pointerenter', onDocPointerEnter, true);
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('selectionchange', onThoughtSelectionChange);
       document.removeEventListener('DOMContentLoaded', onDomReady);
