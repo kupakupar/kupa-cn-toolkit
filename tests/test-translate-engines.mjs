@@ -498,138 +498,24 @@ try {
     console.log('Test 5 (controller 密钥脱敏、翻译配置透传与 models/test 契约) PASSED');
   }
 
-  // 6. 本地离线小模型引擎（lib/local-mt.cjs + 占位符保真 + SHA-256 篡改拒绝 + 思考/标题/Controller 集成）
-  {
-    const localMt = require(path.join(PLUGIN_ROOT, 'lib/local-mt.cjs'));
-    const localMtWorker = require(path.join(PLUGIN_ROOT, 'lib/local-mt-worker.cjs'));
-
-    // 7a. 占位符无损映射，绝不误伤正文普通词
-    const enc = localMtWorker.encodePlaceholders('Check __KDC0__ and __KDC12__ with KDC99 text');
-    assert.equal(enc.encoded, 'Check KDC0 and KDC12 with KDC99 text');
-    const dec = localMtWorker.decodePlaceholders('检查 KDC0 和 KDC12 以及 KDC99 文本', enc.present);
-    assert.equal(dec, '检查 __KDC0__ 和 __KDC12__ 以及 KDC99 文本');
-
-    // 7b. 下载校验：篡改内容触发 SHA-256 拒绝且清理 .part 临时文件
-    const badDlDir = path.join(tmpBase, 'local-mt-bad-dl');
-    fs.mkdirSync(badDlDir, { recursive: true });
-    await assert.rejects(
-      () =>
-        localMt.downloadLocalMtModel({
-          dataDir: badDlDir,
-          fetchFn: async () => ({
-            ok: true,
-            status: 200,
-            arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
-          }),
-        }),
-      /SHA-256/
-    );
-    const mtSub = path.join(badDlDir, 'local-mt');
-    const leftoverParts = fs.existsSync(mtSub) ? fs.readdirSync(mtSub).filter((f) => f.endsWith('.part')) : [];
-    assert.equal(leftoverParts.length, 0, '校验失败必须清理 .part 临时文件');
-
-    // 7c. 通过注入 mock workerFactory 验证思考译中 + 对话标题 + testTranslateConfig 完整闭环
-    const makeMockMtWorker = () => {
-      const w = new EventEmitter();
-      w.terminated = false;
-      w.postMessage = (msg) => {
-        if (msg.type === 'shutdown') {
-          w.terminated = true;
-          return;
-        }
-        if (msg.type === 'translate') {
-          setImmediate(() => {
-            w.emit('message', {
-              type: 'result',
-              id: msg.id,
-              translations: msg.texts.map((t) => `离线译:${t}`),
-            });
-          });
-        }
-      };
-      w.terminate = async () => {
-        w.terminated = true;
-      };
-      setImmediate(() => w.emit('message', { type: 'ready' }));
-      return w;
-    };
-
-    llmTranslation.clearThoughtTranslateCache();
-    const rLocal = await llmTranslation.translateBatchToZhCN(['Debug __KDC0__ flow', 'Check worker'], {
-      state: { translateEngine: 'local' },
-      localMtWorkerFactory: makeMockMtWorker,
-    });
-    assert.equal(rLocal.engine, 'local');
-    assert.equal(rLocal.modelLabel, 'Bergamot v2.2');
-    assert.deepEqual(rLocal.translations, ['离线译:Debug __KDC0__ flow', '离线译:Check worker']);
-
-    const titleMeta = {};
-    const localTitles = await titleTranslator.translateTitlesBatch(['Fix Login Bug', 'Optimize Cache'], {
-      state: { titleTranslateEngine: 'local' },
-      localMtWorkerFactory: makeMockMtWorker,
-      metaOut: titleMeta,
-    });
-    assert.equal(titleMeta.engine, 'local');
-    assert.deepEqual(localTitles, ['离线译:Fix Login Bug', '离线译:Optimize Cache']);
-
-    const localTestRes = await llmTranslation.testTranslateConfig({
-      state: { translateEngine: 'local' },
-      localMtWorkerFactory: makeMockMtWorker,
-    });
-    assert.equal(localTestRes.ok, true);
-    assert.equal(localTestRes.engine, 'local');
-    assert.ok(localTestRes.translated.includes('离线译:'));
-    localMt.stopLocalMtWorker();
-
-    // 7d. controller.mjs translate.local 与 state.localMt 契约
-    const ctrlDir = path.join(tmpBase, 'ctrl-local-mt');
-    fs.mkdirSync(ctrlDir, { recursive: true });
-    let removedCalled = 0;
-    const ctrlLocal = createSidecarController({
-      pluginRoot: PLUGIN_ROOT,
-      cnCore: {
-        ...cnCore,
-        readState: () => cnCore.readState(ctrlDir),
-        inspectEnvironment: (o) => cnCore.inspectEnvironment({ ...o, dataDir: ctrlDir, manualDir: 'C:/missing' }),
-        updateSettings: (p, o) => cnCore.updateSettings(p, { ...o, dataDir: ctrlDir, manualDir: 'C:/missing' }),
-      },
-      llmTranslation: {
-        ...llmTranslation,
-        getLocalMtStatus: () => ({ ready: true, downloading: false, progressPct: 100, modelId: localMt.LOCAL_MT_MODEL_ID }),
-        removeLocalMtModel: () => {
-          removedCalled++;
-          return { ready: false, downloading: false, progressPct: 0, modelId: localMt.LOCAL_MT_MODEL_ID };
-        },
-      },
-    });
-    const stLocal = await ctrlLocal.handlePanelAction('state', { force: true });
-    assert.equal(stLocal.localMt.ready, true);
-    const rmRes = await ctrlLocal.handlePanelAction('translate.local', { op: 'remove' });
-    assert.equal(rmRes.ready, false);
-    assert.equal(removedCalled, 1);
-    console.log('Test 7 (本地离线小模型占位符保真、SHA-256 门禁与全链路集成) PASSED');
-  }
-
-  // 8. 混元 Hy-MT3 1.8B 双档离线引擎：状态迁移、专用模板、HTTPS/SHA-256 校验、GPU->CPU 回退、Ollama 自动复用与双档删除隔离
+  // 6. 混元 Hy-MT3 1.8B 单一本地离线引擎：兼容忽略旧 localMtProfile、专用模板、HTTPS/SHA-256 校验、GPU->CPU 回退、全链路集成、残留清理与 Ollama 复用
   {
     const localMt = require(path.join(PLUGIN_ROOT, 'lib/local-mt.cjs'));
     const localHyMt = require(path.join(PLUGIN_ROOT, 'lib/local-hymt.cjs'));
 
-    // 8a. localMtProfile 默认 hymt3，旧版已选 local 无 profile 字段平滑迁移至 bergamot
-    const migDirNew = path.join(tmpBase, 'mig-new');
-    fs.mkdirSync(migDirNew, { recursive: true });
-    assert.equal(cnCore.readState(migDirNew).localMtProfile, 'hymt3', '新状态默认离线档位应为 hymt3');
-
+    // 6a. 旧 state.json 残留 localMtProfile 时静默忽略且不再暴露
     const migDirLegacy = path.join(tmpBase, 'mig-legacy');
     fs.mkdirSync(migDirLegacy, { recursive: true });
-    fs.writeFileSync(path.join(migDirLegacy, 'state.json'), JSON.stringify({ translateEngine: 'local' }), 'utf8');
-    assert.equal(cnCore.readState(migDirLegacy).localMtProfile, 'bergamot', '旧版已启用 local 无 localMtProfile 时应兼容迁移至 bergamot');
-    assert.throws(
-      () => cnCore.updateSettings({ localMtProfile: 'invalid-prof' }, { dataDir: migDirNew, manualDir: 'C:/missing' }),
-      /无效的本地离线模型档位/
+    fs.writeFileSync(
+      path.join(migDirLegacy, 'state.json'),
+      JSON.stringify({ translateEngine: 'local', localMtProfile: 'bergamot' }),
+      'utf8'
     );
+    const migState = cnCore.readState(migDirLegacy);
+    assert.equal(migState.translateEngine, 'local');
+    assert.equal('localMtProfile' in migState, false, 'v3.0.0 不应再保留已退役的 localMtProfile 字段');
 
-    // 8b. 官方无 system-prompt 专用模板与输出清理
+    // 6b. 官方无 system-prompt 专用模板与输出清理
     assert.equal(localHyMt.isHyMtModelName('hf.co/tencent/Hy-MT3-7B-GGUF:Q4_K_M'), true);
     assert.equal(localHyMt.isHyMtModelName('Hy-MT2-1.8B'), true);
     assert.equal(localHyMt.isHyMtModelName('deepseek-chat'), false);
@@ -639,7 +525,7 @@ try {
     assert.ok(pTitle.includes('简洁自然'));
     assert.equal(localHyMt.cleanHyMtOutput('<think>hmm</think>\n「重构鉴权中间件。」', { mode: 'title' }), '重构鉴权中间件');
 
-    // 8c. 下载安全：拒绝 HTTP 降级重定向与篡改 SHA-256，且清理临时 .part 文件
+    // 6c. 下载安全：拒绝 HTTP 降级重定向与篡改 SHA-256，且清理临时 .part 文件
     const secDir = path.join(tmpBase, 'hymt-sec');
     fs.mkdirSync(secDir, { recursive: true });
     await assert.rejects(
@@ -672,7 +558,7 @@ try {
     const badParts = fs.existsSync(hySub) ? fs.readdirSync(hySub).filter((f) => f.endsWith('.part')) : [];
     assert.equal(badParts.length, 0, 'Hy-MT3 校验失败必须清理 .part 文件');
 
-    // 8d. 自定义 API 识别 Hy-MT 模型自动切用无 system 角色模板
+    // 6d. 自定义 API 识别 Hy-MT 模型自动切用无 system 角色模板
     const customCapturedBodies = [];
     const customHyRes = await llmTranslation.requestModelTranslation({
       engine: 'custom',
@@ -692,7 +578,7 @@ try {
     assert.equal(customCapturedBodies[0].messages.length, 1, '自定义 API 调用 Hy-MT 模型时不得附带 system 角色消息');
     assert.equal(customCapturedBodies[0].messages[0].role, 'user');
 
-    // 8e. 真实本地回环 HTTP 服务端模拟 llama-server：验证 GPU 失败自动回退 CPU、零 system 角色与并发翻译
+    // 6e. 真实本地回环 HTTP 服务端模拟 llama-server：验证 GPU 失败自动回退 CPU、思考/标题/测试全链路与残留清理
     const fakeDataDir = path.join(tmpBase, 'hymt-e2e');
     const fakeHyDir = path.join(fakeDataDir, 'local-mt', 'hymt3');
     const fakeBinDir = path.join(fakeHyDir, 'bin');
@@ -709,10 +595,14 @@ try {
       }),
       'utf8'
     );
-    // Create sparse file matching exact expected model size for inspectInstalledHyMt
     const fakeModelFd = fs.openSync(path.join(fakeHyDir, localHyMt.HYMT3_MODEL_SPEC.name), 'w');
     fs.ftruncateSync(fakeModelFd, localHyMt.HYMT3_MODEL_SPEC.size);
     fs.closeSync(fakeModelFd);
+
+    const noOllamaFetch = (url, init) => {
+      if (String(url).includes(':11434/')) return Promise.reject(new Error('mock no ollama'));
+      return globalThis.fetch(url, init);
+    };
 
     const seenServerCalls = [];
     const spawnAttempts = [];
@@ -732,7 +622,6 @@ try {
         child.emit('exit', 0);
       };
 
-      // First attempt with GPU ('auto') simulates broken Vulkan driver exit -> must auto-fallback to ngl=0!
       if (ngl === 'auto') {
         setImmediate(() => {
           child.stderr.emit('data', 'vulkan init failed');
@@ -775,8 +664,8 @@ try {
         ['Fix __KDC0__ deadlock', 'Verify retry queue'],
         {
           dataDir: fakeDataDir,
-          profile: 'hymt3',
           mode: 'thought',
+          fetchFn: noOllamaFetch,
           spawnImpl: fakeSpawnLlama,
           idleTimeoutMs: 60_000,
         }
@@ -788,21 +677,81 @@ try {
       assert.equal(seenServerCalls[0].messages.length, 1, 'Hy-MT3 推理必须发送无 system 角色的单 user 消息');
       assert.equal(seenServerCalls[0].messages[0].role, 'user');
       assert.deepEqual(hyBatch.translations, ['混元译:Fix __KDC0__ deadlock', '混元译:Verify retry queue']);
-      assert.equal(hyBatch.profile, 'hymt3');
+      assert.equal(hyBatch.modelId, localHyMt.HYMT3_MODEL_ID);
 
-      // 8f. 双档删除隔离：仅删 Bergamot 绝不误删 hymt3 目录，仅删 hymt3 保留 Bergamot 文件
-      const bgFile = path.join(fakeDataDir, 'local-mt', 'bergamot-translator-3.0.wasm');
-      fs.writeFileSync(bgFile, 'dummy-wasm', 'utf8');
-      localMt.removeLocalMtModel({ dataDir: fakeDataDir, profile: 'bergamot' });
-      assert.equal(fs.existsSync(bgFile), false, '删除 bergamot 应移除其权重文件');
-      assert.equal(fs.existsSync(fakeHyDir), true, '删除 bergamot 绝不得误删 hymt3 目录');
+      // 6f. 通过 llmTranslation / titleTranslator / testTranslateConfig 验证单引擎全链路集成
+      llmTranslation.clearThoughtTranslateCache();
+      const rLocal = await llmTranslation.translateBatchToZhCN(['Debug __KDC0__ flow', 'Check worker'], {
+        state: { translateEngine: 'local' },
+        dataDir: fakeDataDir,
+        fetchFn: noOllamaFetch,
+        localMtSpawnImpl: fakeSpawnLlama,
+      });
+      assert.equal(rLocal.engine, 'local');
+      assert.equal(rLocal.modelLabel, localMt.LOCAL_MT_MODEL_LABEL);
+      assert.deepEqual(rLocal.translations, ['混元译:Debug __KDC0__ flow', '混元译:Check worker']);
 
-      fs.writeFileSync(bgFile, 'dummy-wasm-2', 'utf8');
-      localMt.removeLocalMtModel({ dataDir: fakeDataDir, profile: 'hymt3' });
-      assert.equal(fs.existsSync(fakeHyDir), false, '删除 hymt3 应清空 hymt3 目录');
-      assert.equal(fs.existsSync(bgFile), true, '删除 hymt3 绝不得误删 bergamot 文件');
+      const titleMeta = {};
+      const localTitles = await titleTranslator.translateTitlesBatch(['Fix Login Bug', 'Optimize Cache'], {
+        state: { titleTranslateEngine: 'local' },
+        dataDir: fakeDataDir,
+        fetchFn: noOllamaFetch,
+        localMtSpawnImpl: fakeSpawnLlama,
+        metaOut: titleMeta,
+      });
+      assert.equal(titleMeta.engine, 'local');
+      assert.equal(localTitles.length, 2);
+      assert.ok(localTitles[0].includes('混元译'));
 
-      // 8g. 本机 Ollama 已拉取 hy-mt3 时自动复用，免下本地 GGUF
+      const localTestRes = await llmTranslation.testTranslateConfig({
+        state: { translateEngine: 'local' },
+        dataDir: fakeDataDir,
+        fetchFn: noOllamaFetch,
+        localMtSpawnImpl: fakeSpawnLlama,
+      });
+      assert.equal(localTestRes.ok, true);
+      assert.equal(localTestRes.engine, 'local');
+      assert.ok(localTestRes.translated.includes('混元译:'));
+      localMt.stopLocalMtWorker();
+
+      // 6g. controller.mjs translate.local 与 state.localMt 契约
+      const ctrlDir = path.join(tmpBase, 'ctrl-local-mt');
+      fs.mkdirSync(ctrlDir, { recursive: true });
+      let removedCalled = 0;
+      const ctrlLocal = createSidecarController({
+        pluginRoot: PLUGIN_ROOT,
+        cnCore: {
+          ...cnCore,
+          readState: () => cnCore.readState(ctrlDir),
+          inspectEnvironment: (o) => cnCore.inspectEnvironment({ ...o, dataDir: ctrlDir, manualDir: 'C:/missing' }),
+          updateSettings: (p, o) => cnCore.updateSettings(p, { ...o, dataDir: ctrlDir, manualDir: 'C:/missing' }),
+        },
+        llmTranslation: {
+          ...llmTranslation,
+          getLocalMtStatus: () => ({ ready: true, downloading: false, progressPct: 100, modelId: localMt.LOCAL_MT_MODEL_ID }),
+          removeLocalMtModel: () => {
+            removedCalled++;
+            return { ready: false, downloading: false, progressPct: 0, modelId: localMt.LOCAL_MT_MODEL_ID };
+          },
+        },
+      });
+      const stLocal = await ctrlLocal.handlePanelAction('state', { force: true });
+      assert.equal(stLocal.localMt.ready, true);
+      const rmRes = await ctrlLocal.handlePanelAction('translate.local', { op: 'remove' });
+      assert.equal(rmRes.ready, false);
+      assert.equal(removedCalled, 1);
+
+      // 6h. 删除模型应同时清理 hymt3 目录与历史遗留的 Bergamot 旧权重文件
+      const legacyBgWasm = path.join(fakeDataDir, 'local-mt', 'bergamot-translator-3.0.wasm');
+      const legacyBgBin = path.join(fakeDataDir, 'local-mt', 'model.enzh.intgemm.alphas.bin');
+      fs.writeFileSync(legacyBgWasm, 'dummy-wasm', 'utf8');
+      fs.writeFileSync(legacyBgBin, 'dummy-bin', 'utf8');
+      localMt.removeLocalMtModel({ dataDir: fakeDataDir });
+      assert.equal(fs.existsSync(fakeHyDir), false, '删除模型应清空 hymt3 目录');
+      assert.equal(fs.existsSync(legacyBgWasm), false, '删除模型应顺手清理旧版 Bergamot wasm 残留');
+      assert.equal(fs.existsSync(legacyBgBin), false, '删除模型应顺手清理旧版 Bergamot 权重残留');
+
+      // 6i. 本机 Ollama 已拉取 hy-mt3 时自动复用，免下本地 GGUF
       localHyMt._resetHyMtTestState();
       const ollamaCalls = [];
       const ollamaMockFetch = async (url, init) => {
@@ -827,20 +776,19 @@ try {
       };
       const olRes = await localMt.translateBatchLocalMt(['Check cache'], {
         dataDir: fakeDataDir,
-        profile: 'hymt3',
         fetchFn: ollamaMockFetch,
       });
       assert.equal(olRes.translations[0], 'Ollama混元译:检查缓存');
       assert.equal(ollamaCalls.length, 1);
       assert.equal(ollamaCalls[0].keep_alive, '5m');
-      assert.equal(localMt.getLocalMtStatus({ dataDir: fakeDataDir, profile: 'hymt3' }).backend, 'ollama');
+      assert.equal(localMt.getLocalMtStatus({ dataDir: fakeDataDir }).backend, 'ollama');
     } finally {
       localHyMt._resetHyMtTestState();
       for (const s of activeMockServers) {
         try { s.close(); } catch {}
       }
     }
-    console.log('Test 8 (Hy-MT3 1.8B 双档引擎、专用模板、GPU->CPU 回退、删除隔离与 Ollama 自动复用) PASSED');
+    console.log('Test 6 (Hy-MT3 1.8B 单一本地引擎、GPU->CPU 回退、全链路集成、残留清理与 Ollama 自动复用) PASSED');
   }
 
   console.log('\nALL TRANSLATE ENGINE TESTS PASSED!');

@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const ROOT = __H_ROOT;
-const ctxMonitor = require(path.join(ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+const ctxMonitor = require(path.join(ROOT, 'lib/context-monitor.js'));
 const runtimeCoreSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-runtime-core.js'), 'utf8');
 const quotaBadgeSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-quota-badge.js'), 'utf8');
 const promptPresetsSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-prompt-presets.js'), 'utf8');
@@ -39,13 +39,10 @@ const MOCK_STATE = {
   desktop: { clientVersion: '2.39.0' },
   cnToolkit: {
     hasCnLanguageRule: true,
-    clientVersion: '2.39.0',
-    bundledCnVersion: '2.39.0',
+    clientVersion: '2.43.1',
     state: {
-      enableCn: true,
       enableContextMonitor: true,
       enableQuotaBadge: true,
-      enableProcessFold: true,
       enableFileReveal: true,
       enablePromptPresets: true,
       autoChineseTitle: true,

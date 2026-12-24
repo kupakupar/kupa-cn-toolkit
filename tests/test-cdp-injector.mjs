@@ -21,8 +21,7 @@ const {
 } = await import(`file:///${PLUGIN_ROOT.replace(/\\/g, '/')}/lib/cdp-injector.mjs`);
 
 const cdpLauncher = require(path.join(PLUGIN_ROOT, 'lib', 'cdp-launcher.cjs'));
-const locEngine = require(path.join(PLUGIN_ROOT, 'vendor', 'antigravity-desktop-cn', 'localization_engine.js'));
-const ctxMonitor = require(path.join(PLUGIN_ROOT, 'vendor', 'antigravity-desktop-cn', 'context_monitor.js'));
+const ctxMonitor = require(path.join(PLUGIN_ROOT, 'lib', 'context-monitor.js'));
 const cnCore = require(path.join(PLUGIN_ROOT, 'lib', 'cn-core.cjs'));
 
 // ---------------------------------------------------------------------------
@@ -209,19 +208,9 @@ async function test(name, fn) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Vendor module exports & syntax checks
+// 1. Context monitor exports, syntax & native ring hide/restore checks
 // ---------------------------------------------------------------------------
-await test('localization_engine.js 导出 generateJs/loadDictionary 且默认保留 Antigravity 原品牌名', async () => {
-  assert.equal(typeof locEngine.generateJs, 'function');
-  assert.equal(typeof locEngine.loadDictionary, 'function');
-  const dict = locEngine.loadDictionary();
-  assert.equal(dict.Antigravity, undefined);
-  const js = locEngine.generateJs();
-  assert.ok(js.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
-  new vm.Script(js, { filename: 'localization_generated.js' });
-});
-
-await test('context_monitor.js 导出 createContextMonitorService 与 RENDERER_INJECT_SOURCE', async () => {
+await test('context-monitor.js 导出 createContextMonitorService 与 RENDERER_INJECT_SOURCE（含原生圆环隐藏/恢复）', async () => {
   assert.equal(typeof ctxMonitor.createContextMonitorService, 'function');
   assert.equal(typeof ctxMonitor.RENDERER_INJECT_SOURCE, 'string');
   new vm.Script(ctxMonitor.RENDERER_INJECT_SOURCE, { filename: 'ctx_renderer.js' });
@@ -229,6 +218,9 @@ await test('context_monitor.js 导出 createContextMonitorService 与 RENDERER_I
   assert.ok(ctxMonitor.RENDERER_INJECT_SOURCE.includes("id: 'speed-pane'"));
   assert.ok(ctxMonitor.RENDERER_INJECT_SOURCE.includes("id: 'ctx-pane'"));
   assert.ok(!ctxMonitor.RENDERER_INJECT_SOURCE.includes("id: 'card-tps'"));
+  // v2.36+ 原生上下文圆环避让与销毁恢复样式
+  assert.ok(ctxMonitor.RENDERER_INJECT_SOURCE.includes('context-usage-indicator'));
+  assert.ok(ctxMonitor.RENDERER_INJECT_SOURCE.includes('ag-ctx-hide-native-indicator'));
 });
 
 await test('context_monitor 流式 JSON 投影器对本地 Mock LS 准确计算上下文/缓存/速率', async () => {
@@ -356,30 +348,35 @@ await test('context_monitor 流式 JSON 投影器对本地 Mock LS 准确计算�
 await test('createCdpBundleBuilder 生成全量与按需裁剪的合法 JS 注入包', async () => {
   const builder = createCdpBundleBuilder({ pluginRoot: PLUGIN_ROOT });
   const full = builder.buildBundle({
-    enableCn: true,
     enableContextMonitor: true,
+    enableQuotaBadge: true,
     enableFileReveal: true,
+    enablePromptPresets: true,
   });
   new vm.Script(full.source, { filename: 'cdp-bundle-full.js' });
   assert.ok(full.source.includes('window.__kupadeskDesktopBridge'));
   assert.ok(full.source.includes('window.__agCtxBridge'));
-  assert.ok(full.source.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
   assert.ok(full.source.includes('__agCtxMonitorInstalled'));
   assert.ok(full.source.includes('__AG_FILE_REVEAL_PLUGIN_START__'));
   assert.ok(full.source.includes('__kupadeskDesktopMounted'));
+  assert.equal(full.source.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'), false, 'v3.0.0 桌面注入包不应再包含已退役的界面汉化引擎');
+  assert.equal(full.source.includes('__agProcessFoldInstalled'), false, 'v3.0.0 桌面注入包不应再包含已退役的执行过程收纳');
   assert.equal(full.source.includes('__kupadeskMountPanel'), false, '桌面注入包不应再内嵌侧边面板 app.js');
   assert.equal(full.source.includes('__kupadeskPanelEmbedded'), false, '桌面注入包不应再依赖已废弃的 __kupadeskPanelEmbedded 浮窗豁免');
   assert.equal(full.source.includes('window.__kupadeskLogoDataUrl'), false, '桌面注入包不应再内嵌 Logo base64');
   assert.equal(full.source.includes('__agPromptPredictDestroy'), false, '桌面注入包不应再包含已下线的下一句预知');
 
   const minimal = builder.buildBundle({
-    enableCn: false,
     enableContextMonitor: false,
+    enableQuotaBadge: false,
     enableFileReveal: false,
+    enablePromptPresets: false,
   });
   new vm.Script(minimal.source, { filename: 'cdp-bundle-minimal.js' });
-  assert.ok(!minimal.source.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'));
+  assert.ok(!minimal.source.includes('__agCtxMonitorInstalled'));
   assert.ok(!minimal.source.includes('__AG_FILE_REVEAL_PLUGIN_START__'));
+  assert.equal('cn' in minimal.features, false);
+  assert.equal('processFold' in minimal.features, false);
   assert.equal('topbarWidget' in minimal.features, false);
   assert.equal('promptPredict' in minimal.features, false);
 });
@@ -418,13 +415,12 @@ await test('DevToolsActivePort 解析、目标过滤与真实 WebSocket 全链�
       return {
         source: `window.__testBundleApplied = ${encodeJsLiteral(st)};`,
         features: {
-          cn: st.enableCn !== false,
           contextMonitor: st.enableContextMonitor !== false,
           fileReveal: st.enableFileReveal !== false,
         },
       };
     },
-    getState: () => ({ enableCn: true, enableContextMonitor: true, enableFileReveal: true }),
+    getState: () => ({ enableContextMonitor: true, enableFileReveal: true }),
     onBridgeCall: async (action, payload, ctx) => {
       assert.equal(ctx?.trustedHub, true, '必须仅允许已校验可信 Hub 调用');
       bridgeCalls.push({ action, payload });
@@ -608,27 +604,35 @@ await test('cdp-launcher.cjs 隔离目录下快捷方式配置/还原与文件�
 // ---------------------------------------------------------------------------
 // 5. cn-core.cjs 状态新字段持久化与校验
 // ---------------------------------------------------------------------------
-await test('cn-core.cjs 支持 enableCn/enableContextMonitor/enableFileReveal 持久化并兼容忽略历史废字段', async () => {
+await test('cn-core.cjs 支持 enableContextMonitor/enableFileReveal 持久化并兼容忽略历史废字段', async () => {
   const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'kupa-state-'));
   try {
-    // 模拟历史 state.json 残留已下线字段，读取时应静默忽略且不报错
+    // 模拟历史 state.json 残留已下线字段（含 v3.0.0 退役项），读取时应静默忽略且不报错
     fs.writeFileSync(
       path.join(tmpData, 'state.json'),
-      JSON.stringify({ enableCn: true, enableTopbarWidget: true, enablePromptPredict: true, promptPredictModel: 'auto' }),
+      JSON.stringify({
+        enableCn: true,
+        enableProcessFold: false,
+        localMtProfile: 'bergamot',
+        enableTopbarWidget: true,
+        enablePromptPredict: true,
+        promptPredictModel: 'auto',
+      }),
       'utf8'
     );
     const def = cnCore.readState(tmpData);
-    assert.equal(def.enableCn, true);
     assert.equal(def.enableContextMonitor, true);
     assert.equal(def.enableFileReveal, true);
+    assert.equal('enableCn' in def, false);
+    assert.equal('enableProcessFold' in def, false);
+    assert.equal('localMtProfile' in def, false);
     assert.equal('enableTopbarWidget' in def, false);
     assert.equal('enablePromptPredict' in def, false);
     assert.equal(def.cdpPort, 0);
 
-    cnCore.updateSettings({ enableCn: false, enableFileReveal: false, cdpPort: 9222 }, { dataDir: tmpData });
+    cnCore.updateSettings({ enableContextMonitor: false, enableFileReveal: false, cdpPort: 9222 }, { dataDir: tmpData });
     const after = cnCore.readState(tmpData);
-    assert.equal(after.enableCn, false);
-    assert.equal(after.enableContextMonitor, true);
+    assert.equal(after.enableContextMonitor, false);
     assert.equal(after.enableFileReveal, false);
     assert.equal(after.cdpPort, 9222);
   } finally {
@@ -653,10 +657,8 @@ await test('cdp-injector 性能回归：非 Hub 负缓存防自激、增量切�
   fs.writeFileSync(portFile, `${port}\n/devtools/browser/perf-id\n`, 'utf8');
 
   let curState = {
-    enableCn: true,
     enableContextMonitor: true,
     enableQuotaBadge: true,
-    enableProcessFold: true,
     enableFileReveal: true,
     enablePromptPresets: true,
   };
@@ -726,7 +728,7 @@ await test('cdp-injector 性能回归：非 Hub 负缓存防自激、增量切�
       assert.ok(expr.length < 8 * 1024, `纯关闭开关应仅发轻量表达式 (<8KB)，实际 ${(expr.length / 1024).toFixed(1)}KB`);
     }
 
-    // 4. 重新开启单个开关（enableQuotaBadge: true）：Runtime.evaluate 应仅增量下发 quotaBadge（< 120KB，不含 600KB 汉化引擎）
+    // 4. 重新开启单个开关（enableQuotaBadge: true）：Runtime.evaluate 应仅增量下发 quotaBadge（< 120KB，不含其它整包模块）
     const cmdCountBeforeOn = mockCdp.receivedCmds.length;
     curState = { ...curState, enableQuotaBadge: true };
     const onRes = await injector.reinjectAll({ reloadPages: false });
@@ -738,7 +740,7 @@ await test('cdp-injector 性能回归：非 Hub 负缓存防自激、增量切�
     for (const ev of onEvals) {
       const expr = String(ev.params?.expression || '');
       assert.ok(expr.includes('__agQuotaBadgeInstalled'), '重新开启配额徽标应增量注入 quotaBadge 模块');
-      assert.ok(!expr.includes('__ANTIGRAVITY_CHINESE_LOCALIZATION_START__'), '增量开启单模块不得夹带 600KB 汉化整包');
+      assert.ok(!expr.includes('__agCtxMonitorInstalled'), '增量开启单模块不得夹带未变更的上下文监控模块');
       assert.ok(expr.length < 120 * 1024, `增量注入单模块应 <120KB，实际 ${(expr.length / 1024).toFixed(1)}KB`);
     }
 

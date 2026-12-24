@@ -9,8 +9,6 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const TESTS_DIR = path.join(REPO_ROOT, 'tests');
 
 const E2E_TESTS = new Set([
-  'test-cn-dict-236.mjs',
-  'test-process-fold.mjs',
   'test-prompt-presets.mjs',
   'test-motion-step3.mjs',
   'test-ux-step1.mjs',

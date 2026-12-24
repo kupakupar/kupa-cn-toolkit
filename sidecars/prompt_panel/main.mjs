@@ -50,7 +50,7 @@ function optionalRequire(spec) {
 const cnCore = optionalRequire('../../lib/cn-core.cjs');
 const cdpLauncher = optionalRequire('../../lib/cdp-launcher.cjs');
 const llmTranslation = optionalRequire('../../lib/llm-translation.cjs');
-const ctxMonitorMod = optionalRequire('../../vendor/antigravity-desktop-cn/context_monitor.js');
+const ctxMonitorMod = optionalRequire('../../lib/context-monitor.js');
 
 function resolveSidecarLsEndpoint() {
   const { addr: rawAddr, csrf } = getLsConfigFromEnv();

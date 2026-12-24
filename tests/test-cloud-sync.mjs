@@ -180,7 +180,7 @@ try {
     writeFile(
       path.join(primary.roots.dataDir, 'state.json'),
       JSON.stringify({
-        enableCn: true,
+        enableFileReveal: true,
         translateEngine: 'local',
         cdpPort: 9222,
         lastClientVersion: '2.39.0',
@@ -256,7 +256,7 @@ try {
   );
   writeFile(
     path.join(secondary.roots.dataDir, 'state.json'),
-    JSON.stringify({ cdpPort: 9555, enableCn: false }, null, 2)
+    JSON.stringify({ cdpPort: 9555, enableFileReveal: false }, null, 2)
   );
 
   const primaryEngine = createSyncEngine({
@@ -321,7 +321,7 @@ try {
   assert.equal(secMcp.mcpServers.localSrv.env.API_TOKEN, 'sk-primary-token-9876543210987654');
   const secState = JSON.parse(fs.readFileSync(path.join(secondary.roots.dataDir, 'state.json'), 'utf8'));
   assert.equal(secState.cdpPort, 9555, '副机本地 cdpPort 必须保留');
-  assert.equal(secState.enableCn, true);
+  assert.equal(secState.enableFileReveal, true);
   assert.equal(secState.customTranslateApiKey, 'sk-deepseek-key-1234567890123456');
   const secPresets = JSON.parse(fs.readFileSync(path.join(secondary.roots.dataDir, 'prompt-presets.json'), 'utf8'));
   assert.equal(secPresets.presets[0].content, longPresetBody);
@@ -1437,7 +1437,7 @@ try {
     );
     writeFile(
       path.join(e2Primary.roots.dataDir, 'state.json'),
-      JSON.stringify({ enableCn: true, customTranslateApiKey: 'sk-custom-translate-key-888888' })
+      JSON.stringify({ enableFileReveal: true, customTranslateApiKey: 'sk-custom-translate-key-888888' })
     );
     writeFile(path.join(e2Primary.roots.configDir, 'plugins', 'sec-bin', 'plugin.json'), '{"name":"sec-bin"}\n');
     writeFile(path.join(e2Primary.roots.configDir, 'plugins', 'sec-bin', 'bin', 'run.exe'), 'MZ-SEC');

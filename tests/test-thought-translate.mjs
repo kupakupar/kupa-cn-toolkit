@@ -1193,43 +1193,7 @@ try {
   assert.equal(nestScrollA.getAttribute('data-ag-localization-skip'), 'true', '思考正文滚动容器必须带汉化跳过标记');
   assert.equal(transWrapOnA?.getAttribute('data-ag-localization-skip'), 'true', '译文容器必须带汉化跳过标记');
 
-  // 验证 3.14：localization_engine.js 生成脚本文法合法性及 3 子节点(含胶囊)隔离判断
-  const locEngineSrc = fs.readFileSync(
-    path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'),
-    'utf8'
-  );
-  const startFn = locEngineSrc.indexOf('function generateJs(');
-  const markerStart = locEngineSrc.indexOf('const jsSource = `${SIGNATURE_START}', startFn);
-  const markerEnd = locEngineSrc.indexOf('\n${SIGNATURE_END}`;', markerStart);
-  assert.ok(markerStart > 0 && markerEnd > markerStart);
-  const declStmt = locEngineSrc
-    .slice(markerStart, markerEnd + '\n${SIGNATURE_END}`;'.length)
-    .replace(/^const jsSource =/, 'generatedJs =');
-  const tplBox = {
-    SIGNATURE_START: "'__ANTIGRAVITY_CHINESE_LOCALIZATION_START__';",
-    SIGNATURE_END: "'__ANTIGRAVITY_CHINESE_LOCALIZATION_END__';",
-    generatedJs: '',
-  };
-  vm.runInNewContext(declStmt, tplBox);
-  const renderedLocJs = tplBox.generatedJs
-    .replace('DICT_PLACEHOLDER', '{}')
-    .replace('REPLACEMENT_ENTRIES_PLACEHOLDER', '[]');
-  assert.doesNotThrow(() => new vm.Script(renderedLocJs, { filename: 'localization_generated.js' }));
-
-  const helperSliceStart = locEngineSrc.indexOf('function isKupaDeskOwnElement(el)');
-  const helperSliceEnd = locEngineSrc.indexOf('function markThoughtContentSibling(node)', helperSliceStart);
-  assert.ok(helperSliceStart > 0 && helperSliceEnd > helperSliceStart);
-  const helperBox = { Node: { ELEMENT_NODE: 1 } };
-  vm.runInNewContext(locEngineSrc.slice(helperSliceStart, helperSliceEnd), helperBox);
-  const hdrEl = new MockElement('button');
-  const bodyThoughtEl = new MockElement('div');
-  const kdCtrlEl = new MockElement('div', { 'data-kd-thought-ctrl': '1' });
-  const thirdSystemEl = new MockElement('div');
-  assert.equal(helperBox.hasOnlyThoughtHeaderAndBody({ children: [hdrEl, bodyThoughtEl, kdCtrlEl] }), true, '含 KupaDesk 胶囊时仍应识别为仅 2 个宿主思考子节点');
-  assert.equal(helperBox.hasOnlyThoughtHeaderAndBody({ children: [hdrEl, bodyThoughtEl, thirdSystemEl] }), false, '若出现第 3 个宿主节点则不应误放宽');
-
   // 验证 3.15：高频连续流式吐字下的防抖饥饿消除（已思考 5s..9s 持续吐字，前 2 段定型段落仍须稳定译出）
-  // 与新增 v2.35.2 动态模板及 kupadesk_extra.json 词条验证
   {
     const starvP0 = Object.assign(new MockElement('p'), {
       textContent: 'Initial planning requires parallel execution of the first two steps cleanly.',
@@ -1276,49 +1240,6 @@ try {
     pStarve.wrap.removeChild(pStarve.scrollDiv);
     observerInstance.cb([{ type: 'attributes', attributeName: 'aria-expanded', target: pStarve.btn }]);
     await new Promise((r) => setTimeout(r, 30));
-
-    // 验证 localization_engine.js loadDictionary & generateJs 与新增 v2.35.2 动态规则
-    const extraDict = JSON.parse(
-      fs.readFileSync(
-        path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop-cn/dicts/kupadesk_extra.json'),
-        'utf8'
-      )
-    );
-    assert.equal(extraDict['Inbox Mode'], '收件箱模式');
-    assert.equal(extraDict['Working Section'], '工作中分区');
-    assert.equal(extraDict['Applies to /btw and messages sent after this turn'], '适用于 /btw 及本轮之后发送的消息');
-    assert.equal(extraDict['Dictation languages'], '听写语言');
-
-    const genDynStart = renderedLocJs.indexOf('function getDynamicProductUiTranslation(value, node = null)');
-    assert.ok(genDynStart > 0);
-    // Find exact matching closing brace of getDynamicProductUiTranslation in renderedLocJs
-    let braceDepth = 0;
-    let fnCloseIdx = -1;
-    for (let i = renderedLocJs.indexOf('{', genDynStart); i < renderedLocJs.length; i++) {
-      const ch = renderedLocJs[i];
-      if (ch === '{') braceDepth++;
-      else if (ch === '}') {
-        braceDepth--;
-        if (braceDepth === 0) {
-          fnCloseIdx = i + 1;
-          break;
-        }
-      }
-    }
-    assert.ok(fnCloseIdx > genDynStart);
-    const dynBox = {
-      norm: (s) => String(s || '').replace(/\s+/g, ' ').trim(),
-      map: new Map(Object.entries(extraDict)),
-      lowerMap: new Map(Object.entries(extraDict).map(([k, v]) => [k.toLowerCase(), v])),
-      translateSideQuestionOriginAttr: () => null,
-      getSideQuestionOriginTextNodeTranslation: () => null,
-      getModelUnavailableRetryTranslation: () => null,
-      isContentBodyContainer: () => false,
-    };
-    vm.runInNewContext(renderedLocJs.slice(genDynStart, fnCloseIdx), dynBox);
-    assert.equal(dynBox.getDynamicProductUiTranslation('Resolved "Demo"'), '已解决 "Demo"');
-    assert.equal(dynBox.getDynamicProductUiTranslation('Allowed in DemoProj'), '已在 DemoProj 中允许');
-    assert.equal(locEngineSrc.includes('patchArchive'), false, 'localization_engine.js 不应残留 app.asar 改包函数');
   }
 
   // 验证 3.16：真实流式停笔场景（已思考 18 秒 标题未切回完成态，末段停笔 >650ms 后必须自动补译末段 + data-slot-out 防误判）
@@ -1769,6 +1690,27 @@ try {
     const localBody = p429.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
     assert.ok(localBody && localBody.children[0]?.textContent.includes('小模型译:'), '切换小模型后应立即自动重译');
     p429.wrap.remove();
+  }
+
+  // 验证 3.23：适配官方简体中文界面多种思考折叠标题文案（noTestId 强制走 THOUGHT_LABEL_RE 匹配）
+  {
+    for (const label of ['思考耗时 3 秒', '思考用时 2 秒', '思考时间 5 秒', '思维链', '思路']) {
+      const pZh = createThoughtBlock({
+        expanded: true,
+        noTestId: true,
+        triggerText: label,
+        blocks: [
+          Object.assign(new MockElement('p'), {
+            textContent: `Official Simplified Chinese trigger verification for label ${label} must translate cleanly.`,
+          }),
+        ],
+      });
+      observerInstance.cb([{ type: 'childList', target: pZh.wrap }]);
+      await new Promise((r) => setTimeout(r, 120));
+      const zhBody = pZh.scrollDiv.children[1]?.children.find((c) => c.classList.contains('kd-thought-body'));
+      assert.ok(zhBody && zhBody.children[0]?.textContent.includes('小模型译:'), `官方简体中文思考标题 "${label}" 应被 THOUGHT_LABEL_RE 准确识别并触发译中`);
+      pZh.wrap.remove();
+    }
   }
 
   for (const t of timers) clearTimeout(t);

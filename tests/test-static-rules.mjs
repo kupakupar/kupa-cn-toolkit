@@ -162,7 +162,10 @@ try {
   fs.writeFileSync(
     path.join(legacyDataDir, 'state.json'),
     JSON.stringify({
+      enableContextMonitor: true,
       enableCn: true,
+      enableProcessFold: true,
+      localMtProfile: 'bergamot',
       enableTaskNotify: false,
       fastMcpRule: false,
       cleanReplyRule: true,
@@ -171,7 +174,10 @@ try {
     'utf8'
   );
   const legacyState = cnCore.readState(legacyDataDir);
-  assert.equal(legacyState.enableCn, true);
+  assert.equal(legacyState.enableContextMonitor, true);
+  assert.equal('enableCn' in legacyState, false);
+  assert.equal('enableProcessFold' in legacyState, false);
+  assert.equal('localMtProfile' in legacyState, false);
   assert.equal('enableTaskNotify' in legacyState, false);
   assert.equal('fastMcpRule' in legacyState, false);
   assert.equal('cleanReplyRule' in legacyState, false);

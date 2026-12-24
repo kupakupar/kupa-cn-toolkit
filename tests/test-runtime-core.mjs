@@ -7,45 +7,7 @@ import { PLUGIN_ROOT } from './_helpers.mjs';
 
 const require = createRequire(import.meta.url);
 
-// 1. localization_engine payload reduction (~300KB savings) & reinjection __agTranslateContextMenuItems safety
-{
-  const locMod = require(path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'));
-  const js = locMod.generateJs('english');
-  const bytes = Buffer.byteLength(js, 'utf8');
-  assert.ok(bytes < 820 * 1024, `汉化注入包体积应显著瘦身 (<820KB)，当前 ${(bytes / 1024).toFixed(1)}KB`);
-  assert.ok(!js.includes('REPLACEMENT_ENTRIES_PLACEHOLDER'));
-  assert.ok(js.includes("this.hasAttribute('data-kupa-own')"));
-  new vm.Script(js, { filename: 'localization_engine_generated.js' });
-
-  // Verify reinjection does NOT delete the newly-installed __agTranslateContextMenuItems
-  const mockSandbox = {
-    location: { protocol: 'http:', hostname: '127.0.0.1' },
-    document: {
-      readyState: 'loading',
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      getElementById: () => null,
-    },
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    Element: { prototype: { attachShadow: () => ({}) } },
-    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
-    MutationObserver: class { observe() {} disconnect() {} },
-    setTimeout,
-    clearTimeout,
-  };
-  mockSandbox.globalThis = mockSandbox;
-  mockSandbox.window = mockSandbox;
-  vm.runInNewContext(js, mockSandbox, { filename: 'loc_pass_1.js' });
-  assert.equal(typeof mockSandbox.__agTranslateContextMenuItems, 'function', '首次注入应挂载右键菜单翻译函数');
-  // Re-inject without calling destroy beforehand (simulating brand toggle or hot sync)
-  vm.runInNewContext(js, mockSandbox, { filename: 'loc_pass_2.js' });
-  assert.equal(typeof mockSandbox.__agTranslateContextMenuItems, 'function', '重注入后不得误删新实例的右键菜单翻译函数');
-  mockSandbox.__agCnLocalizationDestroy();
-  assert.equal(typeof mockSandbox.__agTranslateContextMenuItems, 'undefined', '销毁当前实例后应清理右键菜单翻译函数');
-}
-
-// 2. cdp-runtime-core.js: light-page fallback, alpha transparency, Shadow-DOM isOwnNode, destroyAll
+// 1. cdp-runtime-core.js: light-page fallback, alpha transparency, Shadow-DOM isOwnNode, destroyAll
 {
   const src = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-runtime-core.js'), 'utf8');
   const makeElem = (tag, props = {}) => {

@@ -93,7 +93,7 @@
     const THOUGHT_ORIG_HIDDEN_CLS = 'kd-thought-orig-hidden';
     const LOCALIZATION_SKIP_ATTR = 'data-ag-localization-skip';
     const THOUGHT_PREFS_STORAGE_KEY = 'kd_thought_prefs_v1';
-    const THOUGHT_LABEL_RE = /^(Thought\s+for\s+\S+|Thought\s+Process|Thinking(?:\s+for\s+\S+|\s*\.{1,3}|\s*…)?|思考了\s*\S+|已思考\s*\S+|思考过程|思维过程|正在思考|思考中)/i;
+    const THOUGHT_LABEL_RE = /^(Thought\s+for\s+\S+|Thought\s+Process|Thinking(?:\s+for\s+\S+|\s*\.{1,3}|\s*…)?|思考了\s*\S+|已思考\s*\S+|思考耗时\s*\S+|思考用时\s*\S+|思考时间\s*\S+|思考过程|思维过程|思维链|思路|正在思考|思考中)/i;
     const THOUGHT_STREAMING_RE = /^(?:Thinking(?:\s*\.{1,3}|\s*…|\s+for\s+\S.*)?$|正在思考|思考中|已思考\s*\S)/i;
     const THOUGHT_BLOCK_CACHE_MAX = 1500;
     const THOUGHT_STREAM_ECHO_RETRY_MAX = 2;
@@ -1031,9 +1031,8 @@
           refreshAllThoughtCtrls();
           return;
         }
-        const activeProf = status?.activeProfile === 'bergamot' ? 'bergamot' : 'hymt3';
-        const dlLabel = activeProf === 'bergamot' ? 'Bergamot 极轻模型 (56 MB)' : '混元 Hy-MT3 1.8B (1.28 GB)';
-        await bridgeCall('translate.local', { op: 'download', profile: activeProf, background: true });
+        const dlLabel = '混元 Hy-MT3 1.8B (1.28 GB)';
+        await bridgeCall('translate.local', { op: 'download', background: true });
         if (destroyed) return;
         showHostToast(`正在后台下载 ${dlLabel}，完成后将自动切换并重译`, 'info');
         let attempts = 0;
@@ -1046,7 +1045,7 @@
           }
           attempts += 1;
           try {
-            const cur = await bridgeCall('translate.local', { op: 'status', profile: activeProf });
+            const cur = await bridgeCall('translate.local', { op: 'status' });
             if (destroyed) {
               switchingToLocalMt = false;
               localMtDownloadPct = 0;
@@ -1172,7 +1171,7 @@
       const localSwitchBtn = offerLocalSwitch
         ? switchingToLocalMt
           ? `<button type="button" class="kd-thought-tab accent" data-kd-th-act="switch-local" disabled>${localMtDownloadPct > 0 ? `下载中 ${localMtDownloadPct}%` : '下载中…'}</button>`
-          : '<button type="button" class="kd-thought-tab accent" data-kd-th-act="switch-local" title="切换至内置离线小模型（56 MB，免密钥无上限）">切小模型</button>'
+          : '<button type="button" class="kd-thought-tab accent" data-kd-th-act="switch-local" title="切换至内置混元 Hy-MT3 1.8B 离线模型（免密钥无上限）">切小模型</button>'
         : '';
       if (!hasAnyTranslated) {
         if (st.updating) {

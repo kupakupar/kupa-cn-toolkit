@@ -366,7 +366,7 @@ await test('真实 Chromium：弹窗互斥（悬停不抢点击）、预设草�
   const presetsSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-prompt-presets.js'), 'utf8');
   const quotaSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-quota-badge.js'), 'utf8');
   const revealSrc = fs.readFileSync(path.join(PLUGIN_ROOT, 'lib/cdp-file-reveal.js'), 'utf8');
-  const { RENDERER_INJECT_SOURCE: ctxSrc } = require(path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+  const { RENDERER_INJECT_SOURCE: ctxSrc } = require(path.join(PLUGIN_ROOT, 'lib/context-monitor.js'));
 
   await withHeadlessEdge(async ({ send, evalJs }) => {
     const hostHtml = `<!DOCTYPE html>

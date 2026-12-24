@@ -167,31 +167,9 @@
 
         <!-- 分组 1：汉化与翻译 -->
         <div class="section-block">
-          <div class="section-label">汉化与翻译</div>
+          <div class="section-label">翻译与语言</div>
           <section id="card-group-translate" class="card card-list">
             <div class="option-list divided">
-              <div class="option-group" data-cdp-dep="1">
-                <label class="option-row">
-                  <div class="option-info">
-                    <div class="option-title">界面中文汉化</div>
-                    <div class="option-desc">实时汉化菜单、设置与界面文案</div>
-                  </div>
-                  <span class="switch">
-                    <input type="checkbox" id="cdp-enable-cn" checked>
-                    <span class="switch-track" aria-hidden="true"></span>
-                  </span>
-                </label>
-
-                <div id="cdp-cn-reload-wrap" class="collapse-wrap" aria-hidden="true">
-                  <div class="collapse-inner">
-                    <div class="inline-action-bar">
-                      <span class="inline-action-text">关闭汉化需刷新窗口后还原为英文</span>
-                      <button type="button" id="cdp-cn-reload-btn" class="secondary-btn sm">立即刷新窗口</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
               <div class="option-group">
                 <div class="option-row">
                   <div class="option-info">
@@ -284,13 +262,9 @@
 
                       <div id="cn-translate-local-panel" class="sub-option-row sub-option-row-model hidden">
                         <div class="sub-option-head">
-                          <span class="sub-option-label">本地离线模型（英译中）</span>
+                          <span class="sub-option-label">混元 Hy-MT3 1.8B（离线英译中）</span>
                           <span id="cn-local-mt-badge" class="field-badge">未下载</span>
                         </div>
-                        <select id="cn-local-mt-profile" class="native-select native-select-full" aria-label="本地离线模型版本">
-                          <option value="hymt3">混元 Hy-MT3 1.8B（高质推荐 · 约 1.28 GB）</option>
-                          <option value="bergamot">Bergamot v2.2（极轻备选 · 约 56 MB）</option>
-                        </select>
                         <div id="cn-local-mt-progress-wrap" class="local-mt-progress-track hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                           <div id="cn-local-mt-progress-fill" class="local-mt-progress-fill" style="width: 0%"></div>
                         </div>
@@ -300,7 +274,7 @@
                           <button type="button" id="cn-local-mt-test-btn" class="secondary-btn sm hidden">测试翻译</button>
                           <button type="button" id="cn-local-mt-remove-btn" class="ghost-btn sm hidden">删除模型</button>
                         </div>
-                        <div id="cn-translate-local-status" class="diag-line">腾讯第三代专用翻译模型，支持 GPU 加速与空闲 5 分钟自动卸载</div>
+                        <div id="cn-translate-local-status" class="diag-line">腾讯第三代专用翻译模型，支持 GPU / Ollama 加速与空闲 5 分钟自动卸载</div>
                       </div>
 
                       <div id="cn-translate-agy-panel" class="sub-option-row sub-option-row-model hidden">
@@ -406,17 +380,6 @@
                 </div>
                 <span class="switch">
                   <input type="checkbox" id="cdp-enable-quota-badge" checked>
-                  <span class="switch-track" aria-hidden="true"></span>
-                </span>
-              </label>
-
-              <label class="option-row" data-cdp-dep="1">
-                <div class="option-info">
-                  <div class="option-title">执行过程自动收纳</div>
-                  <div class="option-desc">默认收起工具输出，完成后折叠思考与过程</div>
-                </div>
-                <span class="switch">
-                  <input type="checkbox" id="cdp-enable-process-fold" checked>
                   <span class="switch-track" aria-hidden="true"></span>
                 </span>
               </label>
@@ -777,10 +740,6 @@
             <div class="info-kv">
               <span class="info-kv-k">工具箱</span>
               <span id="info-plugin-ver" class="info-kv-v mono tabular-nums">v--</span>
-            </div>
-            <div class="info-kv">
-              <span class="info-kv-k">汉化词库</span>
-              <span id="info-dict-ver" class="info-kv-v mono tabular-nums">v--</span>
             </div>
             <div class="info-kv info-kv-wide">
               <span class="info-kv-k">运行通道</span>

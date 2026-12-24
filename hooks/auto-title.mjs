@@ -29,7 +29,6 @@ function readHookStateFast(overrideDir) {
     autoChineseTitle: true,
     translateEngine: 'google',
     translateModel: 'auto',
-    localMtProfile: 'hymt3',
     titleTranslateEngine: 'inherit',
     titleTranslateModel: 'auto',
     customTranslateBaseUrl: '',
@@ -48,12 +47,6 @@ function readHookStateFast(overrideDir) {
         autoChineseTitle: typeof parsed.autoChineseTitle === 'boolean' ? parsed.autoChineseTitle : true,
         translateEngine: typeof parsed.translateEngine === 'string' ? parsed.translateEngine.trim() : 'google',
         translateModel: typeof parsed.translateModel === 'string' ? parsed.translateModel.trim() : 'auto',
-        localMtProfile:
-          typeof parsed.localMtProfile === 'string' && parsed.localMtProfile.trim()
-            ? parsed.localMtProfile.trim().toLowerCase()
-            : parsed.translateEngine === 'local'
-              ? 'bergamot'
-              : 'hymt3',
         titleTranslateEngine:
           typeof parsed.titleTranslateEngine === 'string' ? parsed.titleTranslateEngine.trim() : 'inherit',
         titleTranslateModel:
@@ -193,10 +186,10 @@ export async function runAutoTitle(payload = {}, options = {}) {
   let source = 'rule';
 
   if (needTrans) {
-    // 官方 agy CLI 与本地 56MB Bergamot WASM 冷启动均需数秒，短生命周期 Hook 直接交由常驻 Sidecar 协调器复用热进程翻译
+    // 官方 agy CLI 与本地混元 Hy-MT3 1.8B 冷启动均需数秒，短生命周期 Hook 直接交由常驻 Sidecar 协调器复用热进程翻译
     if (
       ((preferredSource === 'agy' && !options.agyRunner) ||
-        (preferredSource === 'local' && !options.localMtWorkerFactory)) &&
+        (preferredSource === 'local' && !options.localMtSpawnImpl)) &&
       budget.expired(5000)
     ) {
       return { skipped: 'deferred_to_sidecar' };
@@ -211,7 +204,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
         dataDir: options.dataDir,
         fetchFn: options.fetchFn,
         agyRunner: options.agyRunner,
-        localMtWorkerFactory: options.localMtWorkerFactory,
+        localMtSpawnImpl: options.localMtSpawnImpl,
         timeoutMs: translateTimeout,
       }
     );
@@ -223,7 +216,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
     if (!nextTitle && firstPrompt && !budget.expired(400)) {
       if (
         ((preferredSource === 'agy' && !options.agyRunner) ||
-          (preferredSource === 'local' && !options.localMtWorkerFactory)) &&
+          (preferredSource === 'local' && !options.localMtSpawnImpl)) &&
         budget.expired(5000)
       ) {
         return { skipped: 'deferred_to_sidecar' };
@@ -235,7 +228,7 @@ export async function runAutoTitle(payload = {}, options = {}) {
           dataDir: options.dataDir,
           fetchFn: options.fetchFn,
           agyRunner: options.agyRunner,
-          localMtWorkerFactory: options.localMtWorkerFactory,
+          localMtSpawnImpl: options.localMtSpawnImpl,
           maxLen: 16,
           timeoutMs: translateTimeout,
         }

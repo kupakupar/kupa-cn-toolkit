@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const ROOT = __H_ROOT;
 const ARTIFACT_DIR = __getArtifactDir().dir;
-const ctxMonitor = require(path.join(ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+const ctxMonitor = require(path.join(ROOT, 'lib/context-monitor.js'));
 const runtimeCoreSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-runtime-core.js'), 'utf8');
 const quotaBadgeSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-quota-badge.js'), 'utf8');
 const promptPresetsSource = fs.readFileSync(path.join(ROOT, 'lib/cdp-prompt-presets.js'), 'utf8');
@@ -39,20 +39,17 @@ const MOCK_STATE = {
     port: 1432,
     attachedCount: 1,
     attachedTargets: [{ targetId: 'hub-1', title: 'Antigravity', url: 'https://127.0.0.1:1434/' }],
-    injectedFeatures: { cn: true, contextMonitor: true, quotaBadge: true, processFold: true, fileReveal: true },
+    injectedFeatures: { contextMonitor: true, quotaBadge: true, fileReveal: true, promptPresets: true },
     lastError: '',
   },
   shortcuts: { supported: true, anyConfigured: true, dedicatedConfigured: true, officialConfigured: true, shortcuts: [] },
-  desktop: { clientVersion: '2.37.0' },
+  desktop: { clientVersion: '2.43.1' },
   cnToolkit: {
     hasCnLanguageRule: true,
-    clientVersion: '2.37.0',
-    bundledCnVersion: '2.37.0',
+    clientVersion: '2.43.1',
     state: {
-      enableCn: true,
       enableContextMonitor: true,
       enableQuotaBadge: true,
-      enableProcessFold: true,
       enableFileReveal: true,
       enablePromptPresets: true,
       autoChineseTitle: true,

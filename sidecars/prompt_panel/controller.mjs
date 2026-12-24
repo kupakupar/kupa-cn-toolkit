@@ -126,7 +126,6 @@ function sanitizeCnToolkitForClient(cnCore, cnToolkit) {
 const TRANSLATE_SETTING_KEYS = Object.freeze([
   'translateEngine',
   'translateModel',
-  'localMtProfile',
   'titleTranslateEngine',
   'titleTranslateModel',
   'customTranslateBaseUrl',
@@ -315,10 +314,9 @@ export function createSidecarController({
         ? titleCoordinator.getRecentConversations(20)
         : [];
     const release = selfUpdater ? selfUpdater.getSnapshot() : { currentVersion: pluginVersion };
-    const activeLocalProfile = cnToolkit?.state?.localMtProfile || 'hymt3';
     const localMt =
       typeof llmTranslation?.getLocalMtStatus === 'function'
-        ? llmTranslation.getLocalMtStatus({ profile: activeLocalProfile })
+        ? llmTranslation.getLocalMtStatus()
         : null;
     const syncSummary = syncCoordinator && typeof syncCoordinator.getSummary === 'function' ? syncCoordinator.getSummary() : null;
 
@@ -330,7 +328,7 @@ export function createSidecarController({
       recentConversations.map((c) => `${c.id}:${c.title}`).join(','),
       buildReleaseQuickSig(release),
       localMt
-        ? `${localMt.activeProfile || ''}:${localMt.ready ? 1 : 0}:${localMt.downloading ? 1 : 0}:${localMt.progressPct || 0}:${localMt.workerRunning ? 1 : 0}:${localMt.backend || ''}:${localMt.error || ''}:${localMt.profiles?.hymt3?.ready ? 1 : 0}:${localMt.profiles?.bergamot?.ready ? 1 : 0}`
+        ? `${localMt.ready ? 1 : 0}:${localMt.downloading ? 1 : 0}:${localMt.progressPct || 0}:${localMt.workerRunning ? 1 : 0}:${localMt.backend || ''}:${localMt.error || ''}`
         : '',
       syncCoordinator && typeof syncCoordinator.buildQuickSig === 'function' ? syncCoordinator.buildQuickSig(syncSummary) : '',
       JSON.stringify(cdp),
@@ -444,28 +442,26 @@ export function createSidecarController({
       }
       case 'translate.local': {
         const op = String(data?.op || 'status').trim();
-        const savedProfile = cnCore?.readState?.()?.localMtProfile || 'hymt3';
-        const profile = typeof data?.profile === 'string' && data.profile.trim() ? data.profile.trim().toLowerCase() : savedProfile;
         if (op === 'download') {
           if (typeof llmTranslation?.downloadLocalMtModel !== 'function') {
             throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');
           }
           if (data?.background === true) {
-            void llmTranslation.downloadLocalMtModel({ profile }).catch(() => {});
-            return llmTranslation.getLocalMtStatus({ profile });
+            void llmTranslation.downloadLocalMtModel().catch(() => {});
+            return llmTranslation.getLocalMtStatus();
           }
           try {
-            return await llmTranslation.downloadLocalMtModel({ profile });
+            return await llmTranslation.downloadLocalMtModel();
           } catch (err) {
             throw actionError(502, err?.message || '离线小模型下载失败', 'local_mt_download_failed');
           }
         }
         if (op === 'cancel') {
           if (typeof llmTranslation?.cancelLocalMtDownload === 'function') {
-            return llmTranslation.cancelLocalMtDownload({ profile });
+            return llmTranslation.cancelLocalMtDownload();
           }
           return typeof llmTranslation?.getLocalMtStatus === 'function'
-            ? llmTranslation.getLocalMtStatus({ profile })
+            ? llmTranslation.getLocalMtStatus()
             : { ready: false, downloading: false, progressPct: 0, canceled: false };
         }
         if (op === 'remove') {
@@ -473,7 +469,7 @@ export function createSidecarController({
             throw actionError(500, '本地离线小模型模块未就绪', 'local_mt_unavailable');
           }
           try {
-            return llmTranslation.removeLocalMtModel({ profile });
+            return llmTranslation.removeLocalMtModel();
           } catch (err) {
             throw actionError(400, err?.message || '清理离线小模型失败', 'local_mt_remove_failed');
           }
@@ -482,7 +478,7 @@ export function createSidecarController({
           await llmTranslation.refreshLocalMtOllamaStatus({ force: Boolean(data?.force) }).catch(() => {});
         }
         return typeof llmTranslation?.getLocalMtStatus === 'function'
-          ? llmTranslation.getLocalMtStatus({ profile })
+          ? llmTranslation.getLocalMtStatus()
           : { ready: false, downloading: false, progressPct: 0 };
       }
       case 'translate.test': {
@@ -510,18 +506,11 @@ export function createSidecarController({
           typeof data?.customModel === 'string' && data.customModel.trim()
             ? data.customModel.trim()
             : undefined;
-        const localMtProfile =
-          typeof data?.localMtProfile === 'string' && data.localMtProfile.trim()
-            ? data.localMtProfile.trim().toLowerCase()
-            : typeof data?.profile === 'string' && data.profile.trim()
-              ? data.profile.trim().toLowerCase()
-              : undefined;
         try {
           return await llmTranslation.testTranslateConfig({
             state: fullState,
             engine,
             model,
-            localMtProfile,
             customBaseUrl,
             customApiKey,
             customModel,
@@ -660,8 +649,6 @@ export function createSidecarController({
           let needsReload = false;
           let syncWarning = '';
           if (bundleKeyChanged && cdpInjector) {
-            const cnTurnedOff = prevState?.enableCn !== false && cnStatus?.state?.enableCn === false;
-            needsReload = Boolean(cnTurnedOff && !data?.reloadPages && cdpInjector.getStatus().connected);
             if (cdpInjector.getStatus().connected) {
               const syncRes = await cdpInjector.reinjectAll({ reloadPages: Boolean(data?.reloadPages) }).catch((e) => ({
                 ok: false,
@@ -677,7 +664,7 @@ export function createSidecarController({
           return {
             ...(await buildStateResponse('')),
             cnStatus: sanitizeCnToolkitForClient(cnCore, cnStatus),
-            needsReload,
+            needsReload: false,
             ...(syncWarning ? { syncWarning } : {}),
           };
         } catch (err) {

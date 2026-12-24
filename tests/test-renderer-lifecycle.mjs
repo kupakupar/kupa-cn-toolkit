@@ -280,7 +280,7 @@ function matchesSimple(el, selector) {
         return Promise.resolve({
           ok: true,
           data: {
-            cnToolkit: { state: { enableCn: true, autoTranslateThinking: true } },
+            cnToolkit: { state: { enableFileReveal: true, autoTranslateThinking: true } },
             release: { updateAvailable: false },
           },
         });
@@ -328,7 +328,7 @@ function matchesSimple(el, selector) {
   resolveFirstState({
     ok: true,
     data: {
-      cnToolkit: { state: { enableCn: true } },
+      cnToolkit: { state: { enableFileReveal: true } },
       release: { updateAvailable: false },
     },
   });
@@ -439,7 +439,7 @@ function matchesSimple(el, selector) {
         if (action === 'state') {
           stateCalls++;
           if (stateShouldFail) return { ok: false, offline: true, error: 'offline' };
-          return { ok: true, data: { etag: 'e1', cnToolkit: { state: { enableCn: true } } } };
+          return { ok: true, data: { etag: 'e1', cnToolkit: { state: { enableFileReveal: true } } } };
         }
         return { ok: true, data: {} };
       },
@@ -747,12 +747,11 @@ function matchesSimple(el, selector) {
   let loadCalls = 0;
   let lastObservedState = null;
 
-  const baseState = (enableCn, etag) => ({
+  const baseState = (enableFileReveal, etag) => ({
     etag,
     cnToolkit: {
       state: {
-        enableCn,
-        enableBrand: false,
+        enableFileReveal,
         enableRule: true,
         autoTranslateThinking: true,
       },
@@ -760,7 +759,7 @@ function matchesSimple(el, selector) {
     },
     cdp: { active: true, port: 9222, targets: 1 },
     quota: { pools: [] },
-    release: { currentVersion: '2.3.7', updateAvailable: false },
+    release: { currentVersion: '3.0.0', updateAvailable: false },
     mcp: { enabled: true },
   });
 
@@ -776,7 +775,7 @@ function matchesSimple(el, selector) {
     }
     if (action === 'cn.settings') {
       return Promise.resolve({
-        ...baseState(Boolean(payload.enableCn), 'etag-saved'),
+        ...baseState(Boolean(payload.enableFileReveal), 'etag-saved'),
         needsReload: false,
       });
     }
@@ -822,20 +821,20 @@ function matchesSimple(el, selector) {
 
   assert.equal(typeof resolveStaleLoad, 'function', '初始化挂载应触发首次 state 拉取');
 
-  // While initial loadState (enableCn: true) is still in-flight, user toggles enableCn -> false!
-  const cnToggle = getOrCreateById('cdp-enable-cn');
-  cnToggle.checked = false;
-  cnToggle.dispatchEvent({ type: 'change', target: cnToggle });
+  // While initial loadState (enableFileReveal: true) is still in-flight, user toggles enableFileReveal -> false!
+  const revealToggle = getOrCreateById('cdp-enable-reveal');
+  revealToggle.checked = false;
+  revealToggle.dispatchEvent({ type: 'change', target: revealToggle });
 
   // Wait for saveCnSetting to complete first
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(lastObservedState?.cnToolkit?.state?.enableCn, false, '保存设置后应立即提交新状态 (enableCn=false)');
+  assert.equal(lastObservedState?.cnToolkit?.state?.enableFileReveal, false, '保存设置后应立即提交新状态 (enableFileReveal=false)');
 
-  // Now the earlier stale loadState (enableCn: true) resolves late — epoch guard MUST discard it!
+  // Now the earlier stale loadState (enableFileReveal: true) resolves late — epoch guard MUST discard it!
   resolveStaleLoad(baseState(true, 'etag-stale'));
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(
-    lastObservedState?.cnToolkit?.state?.enableCn,
+    lastObservedState?.cnToolkit?.state?.enableFileReveal,
     false,
     '早于写操作发起的迟到 loadState 必须被 stateEpoch 丢弃，禁止回滚覆盖新开关状态'
   );

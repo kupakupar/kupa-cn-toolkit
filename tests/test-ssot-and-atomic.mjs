@@ -50,30 +50,28 @@ try {
   // 2. runtime-config SSOT assertions
   const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(runtimeConfig.getPluginVersion(), pkg.version);
-  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 6);
+  assert.equal(runtimeConfig.CDP_FEATURE_SPECS.length, 4);
   const featsDefault = runtimeConfig.extractCdpFeatures({});
-  assert.deepEqual(Object.keys(featsDefault).sort(), ['cn', 'contextMonitor', 'fileReveal', 'processFold', 'promptPresets', 'quotaBadge']);
+  assert.deepEqual(Object.keys(featsDefault).sort(), ['contextMonitor', 'fileReveal', 'promptPresets', 'quotaBadge']);
   const featsAllOff = runtimeConfig.extractCdpFeatures({
-    enableCn: false,
     enableContextMonitor: false,
     enableQuotaBadge: false,
-    enableProcessFold: false,
     enableFileReveal: false,
     enablePromptPresets: false,
   });
   for (const val of Object.values(featsAllOff)) assert.equal(val, false);
 
   const teardownExpr = runtimeConfig.buildCdpTeardownExpression(['__kupadeskDesktopDestroy']);
-  assert.ok(teardownExpr.includes('__agCnLocalizationDestroy'), 'teardown 必须覆盖 __agCnLocalizationDestroy');
   assert.ok(teardownExpr.includes('__agFileRevealDestroy'), 'teardown 必须覆盖 __agFileRevealDestroy');
   assert.ok(teardownExpr.includes('__agQuotaBadgeDestroy'));
-  assert.ok(teardownExpr.includes('__agProcessFoldDestroy'));
   assert.ok(teardownExpr.includes('__agPromptPresetsDestroy'));
+  assert.equal(teardownExpr.includes('__agCnLocalizationDestroy'), false, 'teardown 不应残留已退役的 __agCnLocalizationDestroy');
+  assert.equal(teardownExpr.includes('__agProcessFoldDestroy'), false, 'teardown 不应残留已退役的 __agProcessFoldDestroy');
   assert.equal(teardownExpr.includes('__agPromptPredictDestroy'), false, 'teardown 不应残留已下线的 __agPromptPredictDestroy');
 
   // 3. cn-core strict unified boolean validation (no silent Boolean("false") -> true)
   const dataDir = path.join(tmpDir, 'cn-data');
-  for (const key of ['enableCn', 'enableContextMonitor', 'enableFileReveal', 'autoChineseTitle', 'cnLanguageRule']) {
+  for (const key of ['enableContextMonitor', 'enableQuotaBadge', 'enableFileReveal', 'enablePromptPresets', 'autoChineseTitle', 'cnLanguageRule']) {
     assert.throws(
       () => cnCore.updateSettings({ [key]: 'false' }, { dataDir, manualDir: path.join(tmpDir, 'missing') }),
       /必须为布尔值/,
@@ -138,27 +136,27 @@ try {
   {
     const cacheDataDir = path.join(tmpDir, 'state-cache-dir');
     cnCore._resetInspectCache();
-    cnCore.writeState({ enableCn: false, cdpPort: 9333 }, cacheDataDir);
+    cnCore.writeState({ enableFileReveal: false, cdpPort: 9333 }, cacheDataDir);
     const readsAfterWrite = cnCore._getInspectStats().stateReadCount;
 
     const r1 = cnCore.readState(cacheDataDir);
-    assert.equal(r1.enableCn, false);
+    assert.equal(r1.enableFileReveal, false);
     assert.equal(r1.cdpPort, 9333);
     assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite, 'writeState 更新缓存后 readState 不应重复读盘');
 
     // 修改返回值不得污染内部缓存
-    r1.enableCn = true;
+    r1.enableFileReveal = true;
     r1.cdpPort = 1234;
     const r2 = cnCore.readState(cacheDataDir);
-    assert.equal(r2.enableCn, false, 'readState 返回副本必须与缓存隔离');
+    assert.equal(r2.enableFileReveal, false, 'readState 返回副本必须与缓存隔离');
     assert.equal(r2.cdpPort, 9333);
     assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite, '重复 readState 必须命中 mtimeMs:size 缓存');
 
     // 外部直接修改磁盘 state.json 必须触发缓存失效重读
     const stateFile = path.join(cacheDataDir, 'state.json');
-    fs.writeFileSync(stateFile, JSON.stringify({ enableCn: true, cdpPort: 9444, autoChineseTitle: false }, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(stateFile, JSON.stringify({ enableFileReveal: true, cdpPort: 9444, autoChineseTitle: false }, null, 2) + '\n', 'utf8');
     const r3 = cnCore.readState(cacheDataDir);
-    assert.equal(r3.enableCn, true);
+    assert.equal(r3.enableFileReveal, true);
     assert.equal(r3.cdpPort, 9444);
     assert.equal(r3.autoChineseTitle, false);
     assert.equal(cnCore._getInspectStats().stateReadCount, readsAfterWrite + 1, '外部写盘变更后必须重读一次');
@@ -171,7 +169,7 @@ try {
     // 删除 state.json 后必须回落默认状态
     fs.unlinkSync(stateFile);
     const r5 = cnCore.readState(cacheDataDir);
-    assert.equal(r5.enableCn, true);
+    assert.equal(r5.enableFileReveal, true);
     assert.equal(r5.cdpPort, 0);
   }
 

@@ -28,7 +28,7 @@ try {
   // =========================================================================
   {
     let curState = {
-      enableCn: true,
+      enableFileReveal: true,
       enablePromptPresets: true,
       autoTranslateThinking: true,
     };
@@ -62,16 +62,16 @@ try {
     // State ETag caching
     const s1 = await ctrl.handlePanelAction('state', {});
     assert.ok(s1.etag, '首次 state 必须生成有效 etag');
-    assert.equal(s1.cnToolkit.state.enableCn, true);
+    assert.equal(s1.cnToolkit.state.enableFileReveal, true);
 
     const s2 = await ctrl.handlePanelAction('state', { etag: s1.etag });
     assert.deepEqual(s2, { unchanged: true, etag: s1.etag }, 'ETag 命中时应返回 unchanged: true');
 
-    // cn.settings turning off enableCn
+    // cn.settings turning off enableFileReveal (v3.0.0 全部剩余 CDP 模块均可热同步卸载，无需重载)
     const saved = await ctrl.handlePanelAction('cn.settings', {
-      enableCn: false,
+      enableFileReveal: false,
     });
-    assert.equal(saved.needsReload, true, 'CDP 在线关闭 enableCn 必须标记 needsReload: true');
+    assert.equal(saved.needsReload, false, 'v3.0.0 关闭文件右键定位应热卸载且 needsReload: false');
     assert.equal(reinjectCalls, 1, 'CDP 关键设置变更必须触发 reinjectAll');
     assert.notEqual(saved.etag, s1.etag, '状态变更后 etag 必须变化');
 
@@ -282,7 +282,7 @@ try {
     // 4a. controller.mjs: force granularity, async shortcut backfill, single-flight async brain scan
     let inspectEnvCalls = 0;
     let readStateCalls = 0;
-    let curState = { enableCn: true };
+    let curState = { enableFileReveal: true };
     let inspectScAsyncCalls = 0;
     let syncCfgCalls = 0;
     let asyncCfgCalls = 0;
@@ -373,9 +373,9 @@ try {
     assert.equal(inspectScAsyncCalls, 1);
 
     // Normal force:true refreshes lightweight state without busting env or shortcuts caches
-    curState = { enableCn: false };
+    curState = { enableFileReveal: false };
     const pForce = await perfCtrl.handlePanelAction('state', { force: true });
-    assert.equal(pForce.cnToolkit.state.enableCn, false, 'force:true 应轻量同步最新 state.json');
+    assert.equal(pForce.cnToolkit.state.enableFileReveal, false, 'force:true 应轻量同步最新 state.json');
     assert.equal(inspectEnvCalls, 1, '普通 force:true 不得穿透长 TTL 的 inspectEnvironment 缓存');
     assert.equal(inspectScAsyncCalls, 1, '普通 force:true 不得穿透 10 分钟快捷方式缓存');
     assert.ok(readStateCalls >= 1);

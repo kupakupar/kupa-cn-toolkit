@@ -134,10 +134,7 @@ export function runArchitectureGuard() {
         assert.equal(chk.status, 0, `${f.relPath} 语法校验失败: ${(chk.stderr || chk.stdout || '').trim()}`);
       }
     }
-    const locEngine = require(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'));
-    const generatedLoc = locEngine.generateJs();
-    new vm.Script(generatedLoc, { filename: 'generated:localization.js' });
-    const ctxMod = require(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+    const ctxMod = require(path.join(REPO_ROOT, 'lib/context-monitor.js'));
     new vm.Script(ctxMod.RENDERER_INJECT_SOURCE, { filename: 'generated:context_monitor_renderer.js' });
   });
   
@@ -208,15 +205,10 @@ export function runArchitectureGuard() {
     assert.ok(bridgeServerSrc.includes('timingSafeEqual'), 'sidecars/prompt_panel/bridge-server.mjs 必须对 x-hook-secret 使用常量时间比较');
 
     // Batch 4 browser runtime core & payload hygiene invariants
-    const locSrc = fs.readFileSync(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/localization_engine.js'), 'utf8');
-    assert.ok(!locSrc.includes('JSON.stringify(fullDict, null, 4)'), 'localization_engine.js 禁止输出缩进版词典 JSON');
-    assert.ok(!locSrc.includes('REPLACEMENT_ENTRIES_PLACEHOLDER'), 'localization_engine.js 禁止双份序列化 longEntries');
-    assert.ok(!locSrc.includes('data-kupadesk-bar'), 'localization_engine.js 禁止保留已废弃选择器 data-kupadesk-bar');
-    assert.ok(!locSrc.includes('patchArchive') && !locSrc.includes('installLocalization'), 'localization_engine.js 禁止残留 app.asar 改包逻辑');
-    const ctxSrc = fs.readFileSync(path.join(REPO_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'), 'utf8');
-    assert.ok(!ctxSrc.includes('2147483647'), 'context_monitor.js 禁止使用极值 z-index 2147483647 遮挡 Toast 与右键菜单');
-    assert.ok(ctxSrc.includes("require('../../lib/stream-json-projector.cjs')"), 'context_monitor.js 必须直接复用 lib/stream-json-projector.cjs');
-    assert.ok(!ctxSrc.includes('initAntigravityContextMonitor') && !ctxSrc.includes("process.type !== 'browser'"), 'context_monitor.js 禁止残留 Electron app.asar 注入逻辑');
+    const ctxSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/context-monitor.js'), 'utf8');
+    assert.ok(!ctxSrc.includes('2147483647'), 'lib/context-monitor.js 禁止使用极值 z-index 2147483647 遮挡 Toast 与右键菜单');
+    assert.ok(ctxSrc.includes("require('./stream-json-projector.cjs')"), 'lib/context-monitor.js 必须直接复用 lib/stream-json-projector.cjs');
+    assert.ok(!ctxSrc.includes('initAntigravityContextMonitor') && !ctxSrc.includes("process.type !== 'browser'"), 'lib/context-monitor.js 禁止残留 Electron app.asar 注入逻辑');
     assert.ok(cdpInjSrc.includes('cdp-runtime-core.js'), 'lib/cdp-injector.mjs 必须注入 lib/cdp-runtime-core.js');
 
     // Batch 5 + v2.8.0 renderer decomposition & panel CSS/state invariants
@@ -276,6 +268,11 @@ export function runArchitectureGuard() {
       'vendor/antigravity-file-reveal-plugin',
       'lib/cdp-prompt-predict.js',
       'lib/prompt-predictor.mjs',
+      'vendor/antigravity-desktop-cn',
+      'vendor/bergamot',
+      'lib/cdp-process-fold.js',
+      'lib/local-mt-worker.cjs',
+      'tools/diff-dict-asar.mjs',
     ]) {
       assert.ok(!fs.existsSync(path.join(REPO_ROOT, retired)), `已下线的废弃模块不得重新引入: ${retired}`);
     }
@@ -327,7 +324,7 @@ export function runArchitectureGuard() {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vendor/mcp-ext-apps/ext-apps-client.js')), '缺少 vendor/mcp-ext-apps/ext-apps-client.js');
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'vendor/mcp-ext-apps/LICENSE.txt')), '缺少 vendor/mcp-ext-apps/LICENSE.txt');
 
-    // v2.8.0 retired floating-window shell & prompt-prediction anti-regression guard
+    // v2.8.0 + v3.0.0 retired module anti-regression guard
     for (const slimFile of [
       'lib/cn-core.cjs',
       'lib/cdp-injector.mjs',
@@ -338,8 +335,8 @@ export function runArchitectureGuard() {
     ]) {
       const s = fs.readFileSync(path.join(REPO_ROOT, slimFile), 'utf8');
       assert.ok(
-        !/\b(?:enableTopbarWidget|enablePromptPredict|promptPredictModel|readPanelAssets|readLogoDataUrl)\b/.test(s),
-        `${slimFile} 禁止重新引入已下线的悬浮窗开关/下一句预知/面板资产读取器`
+        !/\b(?:enableTopbarWidget|enablePromptPredict|promptPredictModel|readPanelAssets|readLogoDataUrl|enableCn|enableProcessFold|localMtProfile|BUNDLED_CN_VERSION)\b/.test(s),
+        `${slimFile} 禁止重新引入已下线的废弃开关或旧模块字段`
       );
     }
     const llmTransSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib/llm-translation.cjs'), 'utf8');

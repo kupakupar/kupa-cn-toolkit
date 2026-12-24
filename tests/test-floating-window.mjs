@@ -576,10 +576,8 @@ function makeMockState(overrides = {}) {
     cnToolkit: {
       hasCnLanguageRule: true,
       clientVersion: '2.42.0',
-      bundledCnVersion: '2.42.0',
       writable: true,
       state: {
-        enableCn: true,
         enableContextMonitor: true,
         enableFileReveal: true,
         autoChineseTitle: true,

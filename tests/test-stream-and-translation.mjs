@@ -10,7 +10,7 @@ import { createDeadlineBudget } from '../lib/hook-io.mjs';
 const require = createRequire(import.meta.url);
 const projectorMod = require(path.join(PLUGIN_ROOT, 'lib/stream-json-projector.cjs'));
 const llmTranslation = require(path.join(PLUGIN_ROOT, 'lib/llm-translation.cjs'));
-const ctxMonitorMod = require(path.join(PLUGIN_ROOT, 'vendor/antigravity-desktop-cn/context_monitor.js'));
+const ctxMonitorMod = require(path.join(PLUGIN_ROOT, 'lib/context-monitor.js'));
 
 // 1. Canonical streaming JSON projector: drops non-whitelisted huge fields, preserves SCALAR/DURATION/SUMMARY_ENTRY
 {
